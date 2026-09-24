@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyStateView } from "@/components/ui/empty-state-view";
 import { useAppColors, spacing, radius, shadows } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { PressureResult } from "@/lib/bpClassification";
 
 type FamilyMember = {
   id: number;
@@ -34,6 +35,17 @@ type FamilyMember = {
   statusColor: "green" | "orange" | "red";
   avatarColor: string;
 };
+
+const PressureBadge = React.memo(({ category, colors }: { category: PressureResult; colors: ReturnType<typeof useAppColors> }) => {
+  const colorKey = category.key === "normal" ? "normal" : category.key === "elevated" ? "elevated" : "high";
+  return (
+    <Badge
+      label={category.label}
+      color={colorKey}
+      size="md"
+    />
+  );
+});
 
 export default function HomeScreen() {
   const colors = useAppColors();
@@ -239,17 +251,7 @@ export default function HomeScreen() {
                       <Text style={s.unit}>mmHg</Text>
                     </View>
                     <View style={{ alignItems: "center" }}>
-                      <Badge
-                        label={classifyPressure(last.systolic, last.diastolic).label}
-                        color={
-                          classifyPressure(last.systolic, last.diastolic).key === "normal"
-                            ? "normal"
-                            : classifyPressure(last.systolic, last.diastolic).key === "elevated"
-                            ? "elevated"
-                            : "high"
-                        }
-                        size="md"
-                      />
+                      <PressureBadge category={classifyPressure(last.systolic, last.diastolic)} colors={colors} />
                     </View>
                   </View>
                   {(last.heart_rate || last.medication_name) && (
