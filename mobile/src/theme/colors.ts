@@ -35,6 +35,7 @@ export function useAppColors() {
       gradientEnd: "#2EC4B6",
       headerBackgroundColor: isDark ? "#0D0D0D" : "#FFFFFF",
       headerTintColor: isDark ? "#FFFFFF" : "#000000",
+      isDark,
     } as const;
   } else {
     return {
@@ -64,6 +65,7 @@ export function useAppColors() {
       gradientEnd: "#2EC4B6",
       headerBackgroundColor: isDark ? "#0D0D0D" : "#FFFFFF",
       headerTintColor: isDark ? "#FFFFFF" : "#000000",
+      isDark,
     } as const;
   }
 }
