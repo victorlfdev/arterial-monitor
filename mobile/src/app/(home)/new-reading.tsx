@@ -20,6 +20,7 @@ import { updateReading as apiUpdateReading } from "@/services/api";
 import { saveReading, markSynced } from "@/services/localDB";
 import { useAppColors, spacing, radius } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { showToast } from "@/components/ui/snackbar";
 
 export default function NewReadingScreen() {
   const colors = useAppColors();
@@ -76,14 +77,33 @@ export default function NewReadingScreen() {
 
   const handleSave = async () => {
     if (!systolic || !diastolic) {
-      Alert.alert("Erro", "Pressão sistólica e diastólica são obrigatórias");
+      Alert.alert("Campo obrigatório", "Pressão sistólica e diastólica são obrigatórias");
+      return;
+    }
+    const sys = parseInt(systolic, 10);
+    const dia = parseInt(diastolic, 10);
+    const hr = heartRate ? parseInt(heartRate, 10) : null;
+    if (isNaN(sys) || sys < 20 || sys > 500) {
+      Alert.alert("Valor inválido", "A pressão sistólica deve estar entre 20 e 500 mmHg");
+      return;
+    }
+    if (isNaN(dia) || dia < 10 || dia > 300) {
+      Alert.alert("Valor inválido", "A pressão diastólica deve estar entre 10 e 300 mmHg");
+      return;
+    }
+    if (sys <= dia) {
+      Alert.alert("Valor inválido", "A pressão sistólica deve ser maior que a diastólica");
+      return;
+    }
+    if (hr && (hr < 20 || hr > 300)) {
+      Alert.alert("Valor inválido", "A frequência cardíaca deve estar entre 20 e 300 bpm");
       return;
     }
     setLoading(true);
     const reading = {
-      systolic: parseInt(systolic),
-      diastolic: parseInt(diastolic),
-      heart_rate: heartRate ? parseInt(heartRate) : null,
+      systolic: sys,
+      diastolic: dia,
+      heart_rate: hr,
       medication_used: medicationUsed ? 1 : 0,
       medication_name: medicationUsed && selectedMed ? selectedMed : null,
       symptoms: symptoms || null,
@@ -94,17 +114,23 @@ export default function NewReadingScreen() {
       if (isEditing) {
         await saveReading({ id: editingId, ...reading });
         updateReading(editingId, reading);
-        const serverResult = await apiUpdateReading(editingId, reading);
-        if (serverResult.success && serverResult.data && serverResult.data.id) {
-          await markSynced(editingId, serverResult.data.id);
+        try {
+          const serverResult = await apiUpdateReading(editingId, reading);
+          if (serverResult.success && serverResult.data && serverResult.data.id) {
+            await markSynced(editingId, serverResult.data.id);
+          }
+        } catch (syncErr) {
+          console.error("Sync update error:", syncErr);
         }
+        showToast({ message: "Medição atualizada com sucesso!" });
       } else {
         await addReading(reading);
+        showToast({ message: "Medição salva com sucesso!" });
       }
       if (router.canGoBack()) router.back();
       else router.dismiss();
     } catch {
-      Alert.alert("Erro", "Não foi possível salvar a medição");
+      Alert.alert("Erro", "Não foi possível salvar a medição. Tente novamente.");
     } finally {
       setLoading(false);
     }

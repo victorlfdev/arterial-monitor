@@ -6,6 +6,7 @@ import { initializeDB } from "@/services/localDB";
 import { useEffect } from "react";
 import { requestPermissions } from "@/services/notifications";
 import { NavigationBar } from "expo-navigation-bar";
+import { SnackbarProvider } from "@/components/ui/snackbar";
 
 initializeDB();
 
@@ -20,6 +21,7 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
       <NavigationBar style={colorScheme === "dark" ? "dark" : "light"} />
+      <SnackbarProvider />
       <NativeTabs
         backgroundColor={colors.systemBackground}
         iconColor={{ default: colors.secondaryLabel, selected: colors.coral }}

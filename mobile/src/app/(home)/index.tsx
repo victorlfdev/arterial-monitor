@@ -10,6 +10,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { Icon } from "@/components/ui/Icon";
+import { showToast } from "@/components/ui/snackbar";
 import { format, subDays } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -213,9 +214,14 @@ export default function HomeScreen() {
                 </View>
                 <TouchableOpacity
                   style={styles.heartBtn}
-                  onPress={() => {}}
+                  onPress={() =>
+                    showToast({
+                      message: "Favoritos em breve — em breve você poderá salvar suas medições favoritas",
+                      type: "info",
+                    })
+                  }
                   accessibilityRole="button"
-                  accessibilityLabel="Favoritos"
+                  accessibilityLabel="Favoritos (em breve)"
                 >
                   <Icon name="heart-outline" size={22} color={colors.pressureNormal} />
                 </TouchableOpacity>
@@ -352,7 +358,12 @@ export default function HomeScreen() {
                       lastReading={member.lastReading}
                       statusColor={member.statusColor}
                       avatarColor={member.avatarColor}
-                      onPress={() => {}}
+                      onPress={() =>
+                        showToast({
+                          message: `Perfil de ${member.name} — em breve você verá os detalhes aqui`,
+                          type: "info",
+                        })
+                      }
                     />
                   ))}
                 </Card>

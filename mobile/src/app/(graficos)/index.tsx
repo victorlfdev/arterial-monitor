@@ -19,6 +19,7 @@ import { StatsPanel } from "@/components/ui/stats-panel";
 import { Chip } from "@/components/ui/chip";
 import { useAppColors, spacing } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { showToast } from "@/components/ui/snackbar";
 
 export default function HistoryScreen() {
   const colors = useAppColors();
@@ -98,7 +99,7 @@ export default function HistoryScreen() {
     (id: number, serverId?: number) => {
       Alert.alert(
         "Excluir Medição",
-        "Tem certeza que deseja excluir esta medição?",
+        "Tem certeza que deseja excluir esta medição? Esta ação não pode ser desfeita.",
         [
           { text: "Cancelar" },
           {
@@ -108,11 +109,16 @@ export default function HistoryScreen() {
               deleteReading(id);
               try {
                 await deleteLocalReading(id);
-              } catch {
-                console.error("Error deleting reading:", error);
+                showToast({ message: "Medição excluída com sucesso" });
+              } catch (err) {
+                console.error("Error deleting reading:", err);
+                showToast({ message: "Erro ao excluir medição", type: "error" });
               }
               if (serverId) {
-                import("@/services/api").then(({ deleteReading: del }) => del(serverId));
+                try {
+                  const { deleteReading: del } = await import("@/services/api");
+                  await del(serverId);
+                } catch {}
               }
             },
           },

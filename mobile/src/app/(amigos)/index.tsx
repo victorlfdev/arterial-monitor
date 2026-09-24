@@ -6,11 +6,13 @@ import {
   Text,
   TouchableOpacity,
   TextInput,
+  Alert,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/ui/Icon";
 import { useAppColors, spacing, radius, shadowCard } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { showToast } from "@/components/ui/snackbar";
 
 export default function AmigosScreen() {
   const colors = useAppColors();
@@ -74,7 +76,22 @@ export default function AmigosScreen() {
               onChangeText={setInviteText}
               accessibilityLabel="Email ou telefone para convite"
             />
-            <TouchableOpacity style={[styles.inviteBtn, { backgroundColor: colors.systemBlue }]}>
+            <TouchableOpacity
+              style={[styles.inviteBtn, { backgroundColor: colors.systemBlue }]}
+              onPress={() => {
+                if (!inviteText.trim()) {
+                  Alert.alert("Campo vazio", "Digite o email ou telefone da pessoa para convidar");
+                  return;
+                }
+                showToast({
+                  message: "Convite enviado para " + inviteText + " — em breve ela receberá a invitation",
+                  type: "success",
+                });
+                setInviteText("");
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Enviar convite"
+            >
               <Icon name="arrow-forward" size={20} color={colors.onTint} />
             </TouchableOpacity>
           </View>

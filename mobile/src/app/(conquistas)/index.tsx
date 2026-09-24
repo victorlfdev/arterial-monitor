@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/Icon";
 import useAppStore from "@/store/useAppStore";
 import { useAppColors, spacing, radius, shadowCard } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { showToast } from "@/components/ui/snackbar";
 
 export default function ConquistasScreen() {
   const colors = useAppColors();
@@ -134,8 +135,15 @@ export default function ConquistasScreen() {
                 styles.card,
                 !a.unlocked && styles.cardLocked,
               ]}
-              disabled={true}
-              accessibilityRole="none"
+              onPress={() => {
+                if (!a.unlocked) {
+                  showToast({
+                    message: `🔒 ${a.title}: ${a.description}`,
+                    type: "info",
+                  });
+                }
+              }}
+              accessibilityRole="button"
               accessibilityLabel={a.unlocked ? `${a.title} — Desbloqueada` : `${a.title} — Bloqueada: ${a.description}`}
               accessibilityState={{ disabled: !a.unlocked }}
             >
@@ -168,6 +176,12 @@ export default function ConquistasScreen() {
                 <View style={styles.unlockedBadge}>
                   <Icon name="checkmark" size={14} color={colors.onTint} />
                   <Text style={s.unlockedText}>Desbloqueada</Text>
+                </View>
+              )}
+              {!a.unlocked && (
+                <View style={styles.lockedHint}>
+                  <Icon name="lock-closed" size={12} color={colors.tertiaryLabel} />
+                  <Text style={styles.lockedHintText}>Toque para ver detalhes</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -269,5 +283,16 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
   unlockedText: {
     fontWeight: "600" as const,
     color: c.onTint,
+  },
+  lockedHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: spacing.xs,
+  },
+  lockedHintText: {
+    fontSize: 10,
+    fontWeight: "500" as const,
+    color: c.tertiaryLabel,
   },
 });

@@ -79,6 +79,7 @@ export default function SettingsScreen() {
   const [eveningEnabled, setEveningEnabled] = useState(true);
   const [serverUrl, setServerUrlState] = useState("");
   const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -114,14 +115,44 @@ export default function SettingsScreen() {
   }, []);
 
   const handleSaveServer = async () => {
-    if (serverUrl.trim()) {
-      await setServerUrl(serverUrl.trim());
+    setServerError("");
+    if (!serverUrl.trim()) {
+      setServerError("Digite a URL do servidor");
+      Alert.alert("Campo vazio", "Digite a URL do servidor ou use Restaurar Padrão");
+      return;
+    }
+    let urlStr = serverUrl.trim();
+    if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) {
+      urlStr = "http://" + urlStr;
+    }
+    try {
+      new URL(urlStr);
+    } catch {
+      setServerError("Digite uma URL válida, ex: http://100.109.39.19:3001");
+      Alert.alert(
+        "URL inválida",
+        "Digite uma URL válida, ex: http://100.109.39.19:3001",
+      );
+      return;
+    }
+    try {
+      await setServerUrl(urlStr);
+      setServerError("");
       Alert.alert("Sucesso", "URL do servidor atualizada!");
+    } catch {
+      setServerError("Não foi possível salvar a URL do servidor");
+      Alert.alert("Erro", "Não foi possível salvar a URL do servidor");
     }
     setShowServerConfig(false);
   };
 
+  const handleCancelServer = () => {
+    setServerError("");
+    setShowServerConfig(false);
+  };
+
   const handleResetServer = async () => {
+    setServerError("");
     await resetServerUrl();
     setServerUrlState("");
     setShowServerConfig(false);
@@ -256,14 +287,25 @@ export default function SettingsScreen() {
           ) : (
             <View style={styles.serverConfig}>
               <TextInput
-                style={styles.serverInput}
+                style={[
+                  styles.serverInput,
+                  serverError && { borderColor: colors.systemRed },
+                ]}
                 value={serverUrl}
-                onChangeText={setServerUrlState}
+                onChangeText={(text) => {
+                  setServerUrlState(text);
+                  if (serverError) setServerError("");
+                }}
                 placeholder="http://seu-servidor:3001"
                 placeholderTextColor={colors.tertiaryLabel}
                 accessibilityLabel="URL do servidor"
                 accessibilityHint="Digite a URL do servidor backend"
               />
+              {serverError && (
+                <Text style={{ color: colors.systemRed, fontSize: 13, marginTop: 4, marginBottom: spacing.sm }}>
+                  {serverError}
+                </Text>
+              )}
               <View style={styles.serverActions}>
                 <TouchableOpacity style={[styles.serverBtn, styles.serverBtnCancel]} onPress={() => setShowServerConfig(false)} accessibilityRole="button" accessibilityLabel="Cancelar">
                   <Text style={s.serverBtnTextCancel}>Cancelar</Text>
