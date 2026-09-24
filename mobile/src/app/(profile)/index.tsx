@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   StyleSheet,
@@ -19,6 +20,31 @@ import {
 } from "@/constants/server";
 import { useAppColors, spacing, radius, shadowCard } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+
+const REMINDER_SETTINGS_KEY = "@pressao_arterial_reminders";
+
+async function loadReminderSettings() {
+  try {
+    const saved = await AsyncStorage.getItem(REMINDER_SETTINGS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      return {
+        morningEnabled: parsed.morningEnabled !== false,
+        eveningEnabled: parsed.eveningEnabled !== false,
+      };
+    }
+  } catch {}
+  return { morningEnabled: true, eveningEnabled: true };
+}
+
+async function saveReminderSettings(morning: boolean, evening: boolean) {
+  try {
+    await AsyncStorage.setItem(
+      REMINDER_SETTINGS_KEY,
+      JSON.stringify({ morningEnabled: morning, eveningEnabled: evening }),
+    );
+  } catch {}
+}
 
 export default function SettingsScreen() {
   const colors = useAppColors();
@@ -53,9 +79,18 @@ export default function SettingsScreen() {
   const [eveningEnabled, setEveningEnabled] = useState(true);
   const [serverUrl, setServerUrlState] = useState("");
   const [showServerConfig, setShowServerConfig] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     getServerUrl().then(setServerUrlState);
+  }, []);
+
+  useEffect(() => {
+    loadReminderSettings().then((settings) => {
+      setMorningEnabled(settings.morningEnabled);
+      setEveningEnabled(settings.eveningEnabled);
+      setLoading(false);
+    });
   }, []);
 
   const handleTestNotification = useCallback(async () => {
@@ -147,7 +182,10 @@ export default function SettingsScreen() {
             </View>
             <Switch
               value={morningEnabled}
-              onValueChange={setMorningEnabled}
+              onValueChange={(val) => {
+                setMorningEnabled(val);
+                saveReminderSettings(val, eveningEnabled);
+              }}
               trackColor={{ false: colors.separator, true: colors.systemGreen }}
               thumbColor={colors.onTint}
               accessibilityRole="switch"
@@ -169,7 +207,10 @@ export default function SettingsScreen() {
             </View>
             <Switch
               value={eveningEnabled}
-              onValueChange={setEveningEnabled}
+              onValueChange={(val) => {
+                setEveningEnabled(val);
+                saveReminderSettings(morningEnabled, val);
+              }}
               trackColor={{ false: colors.separator, true: colors.systemGreen }}
               thumbColor={colors.onTint}
               accessibilityRole="switch"
