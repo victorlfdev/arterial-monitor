@@ -33,7 +33,7 @@ export default function AmigosScreen() {
     });
   }, [fontScale, colors]);
 
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, fontScale), [colors, fontScale]);
 
   const friends = [
     { id: "1", name: "Nanci Lima", relation: "Mãe", status: "connected" as const },
@@ -72,6 +72,7 @@ export default function AmigosScreen() {
               placeholderTextColor={colors.tertiaryLabel}
               value={inviteText}
               onChangeText={setInviteText}
+              accessibilityLabel="Email ou telefone para convite"
             />
             <TouchableOpacity style={[styles.inviteBtn, { backgroundColor: colors.systemBlue }]}>
               <Icon name="arrow-forward" size={20} color={colors.onTint} />
@@ -135,7 +136,7 @@ export default function AmigosScreen() {
   );
 }
 
-const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: c.secondarySystemBackground,
@@ -192,7 +193,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    fontSize: 16,
+    fontSize: scaleFont(16, fontScale),
     color: c.label,
     borderWidth: 1,
     borderColor: c.separator,

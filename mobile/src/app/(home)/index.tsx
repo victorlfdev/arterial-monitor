@@ -159,7 +159,7 @@ export default function HomeScreen() {
   }, [readings]);
   const completedChallenges = useMemo(() => Math.min(streakDays, 7), [streakDays]);
 
-  const styles = createStyles(colors);
+  const styles = createStyles(colors, fontScale);
 
   if (initialLoading) {
     return (
@@ -338,7 +338,7 @@ export default function HomeScreen() {
                 <Card>
                   <View style={styles.familyHeader}>
                     <Text style={s.familyTitle}>Família</Text>
-                    <TouchableOpacity onPress={() => router.push("/amigos")}>
+                    <TouchableOpacity onPress={() => router.push("/amigos")} accessibilityLabel="Ver todos">
                       <Text style={s.seeAllText}>Ver todos</Text>
                     </TouchableOpacity>
                   </View>
@@ -362,7 +362,7 @@ export default function HomeScreen() {
   );
 }
 
-const createStyles = (colors: ReturnType<typeof useAppColors>) =>
+const createStyles = (colors: ReturnType<typeof useAppColors>, fontScale: number) =>
   StyleSheet.create({
      container: {
        flex: 1,
@@ -432,12 +432,12 @@ const createStyles = (colors: ReturnType<typeof useAppColors>) =>
       marginBottom: spacing.md,
     },
     lastCardLabel: {
-      fontSize: 13,
+      fontSize: scaleFont(13, fontScale),
       fontWeight: "600" as const,
       color: colors.secondaryLabel,
     },
     lastCardTime: {
-      fontSize: 13,
+      fontSize: scaleFont(13, fontScale),
       color: colors.tertiaryLabel,
     },
     lastPressureRow: {

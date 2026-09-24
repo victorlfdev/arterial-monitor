@@ -19,12 +19,14 @@ import useAppStore from "@/store/useAppStore";
 import { updateReading as apiUpdateReading } from "@/services/api";
 import { saveReading, markSynced } from "@/services/localDB";
 import { useAppColors, spacing, radius } from "@/theme";
+import { useFontScale, scaleFont } from "@/theme/fontScale";
 
 export default function NewReadingScreen() {
   const colors = useAppColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
+  const fontScale = useFontScale();
   const { medications, fetchMedications, addReading, updateReading } = useAppStore();
 
   const isEditing = params.editingId && params.editingId !== "undefined";
@@ -44,7 +46,7 @@ export default function NewReadingScreen() {
   const [loading, setLoading] = useState(false);
   const initialized = useRef(false);
 
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, fontScale), [colors, fontScale]);
 
   useEffect(() => {
     fetchMedications();
@@ -364,7 +366,8 @@ export default function NewReadingScreen() {
   );
 }
 
-const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
+const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) =>
+  StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: c.systemBackground,
@@ -377,7 +380,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     paddingTop: spacing.md,
   },
   screenTitle: {
-    fontSize: 28,
+    fontSize: scaleFont(28, fontScale),
     fontWeight: "700" as const,
     color: c.label,
     marginBottom: spacing.sm,
@@ -394,7 +397,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     padding: spacing.lg,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: scaleFont(15, fontScale),
     fontWeight: "700" as const,
     color: c.label,
     marginBottom: spacing.md,
@@ -408,12 +411,12 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     alignItems: "center",
   },
   inputLabel: {
-    fontSize: 14,
+    fontSize: scaleFont(14, fontScale),
     color: c.secondaryLabel,
     marginBottom: spacing.sm,
   },
   numberInput: {
-    fontSize: 36,
+    fontSize: scaleFont(36, fontScale),
     fontWeight: "700" as const,
     color: c.label,
     textAlign: "center",
@@ -423,7 +426,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     minWidth: 100,
   },
   inputUnit: {
-    fontSize: 12,
+    fontSize: scaleFont(12, fontScale),
     color: c.tertiaryLabel,
     marginTop: spacing.xs,
   },
@@ -438,12 +441,12 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
   },
   textInput: {
     flex: 1,
-    fontSize: 16,
+    fontSize: scaleFont(16, fontScale),
     color: c.label,
     paddingVertical: spacing.md,
   },
   suffix: {
-    fontSize: 14,
+    fontSize: scaleFont(14, fontScale),
     color: c.tertiaryLabel,
     paddingHorizontal: spacing.sm,
   },
@@ -453,7 +456,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     borderColor: c.separator,
     borderRadius: radius.md,
     padding: spacing.md,
-    fontSize: 16,
+    fontSize: scaleFont(16, fontScale),
     color: c.label,
     minHeight: 80,
   },
@@ -476,7 +479,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     borderColor: c.systemBlue,
   },
   toggleText: {
-    fontSize: 16,
+    fontSize: scaleFont(16, fontScale),
     color: c.secondaryLabel,
   },
   toggleTextActive: {
@@ -506,7 +509,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     borderColor: c.systemBlue,
   },
   medChipText: {
-    fontSize: 14,
+    fontSize: scaleFont(14, fontScale),
     color: c.secondaryLabel,
   },
   medChipTextSelected: {
