@@ -134,7 +134,10 @@ export default function ConquistasScreen() {
                 styles.card,
                 !a.unlocked && styles.cardLocked,
               ]}
-              disabled
+              disabled={true}
+              accessibilityRole="none"
+              accessibilityLabel={a.unlocked ? `${a.title} — Desbloqueada` : `${a.title} — Bloqueada: ${a.description}`}
+              accessibilityState={{ disabled: !a.unlocked }}
             >
               <View
                 style={[

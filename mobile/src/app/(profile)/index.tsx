@@ -105,7 +105,7 @@ export default function SettingsScreen() {
         {/* App Info */}
         <View style={styles.section}>
           <View style={styles.infoCard}>
-            <View style={styles.appIcon}>
+            <View style={styles.appIcon} accessible={false}>
               <Icon name="heart" size={32} color={colors.systemRed} />
             </View>
             <View style={styles.appInfo}>

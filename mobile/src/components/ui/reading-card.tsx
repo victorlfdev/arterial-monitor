@@ -95,7 +95,7 @@ export function ReadingCard({
         {onPress ? (
           <TouchableOpacity onPress={onPress} style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`Leitura de pressão ${systolic}/${diastolic} mmHg`}>{content}</TouchableOpacity>
         ) : (
-          <View accessibilityRole="text" accessibilityLabel={`Leitura de pressão ${systolic}/${diastolic} mmHg - ${cat.label}`}>{content}</View>
+          <View accessibilityRole="none" accessibilityLabel={`Leitura de pressão ${systolic}/${diastolic} mmHg - ${cat.label}`}>{content}</View>
         )}
         <View style={styles.actions}>
           {onEdit && (
