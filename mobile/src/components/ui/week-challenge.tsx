@@ -1,4 +1,3 @@
-import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useAppColors, spacing, radius } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
@@ -16,79 +15,77 @@ export function WeekChallenge({ completedCount, totalCount, streakDays }) {
     return scaleFont(base, fontScale);
   }
 
-  const styles = React.useMemo(
-    () =>
-      StyleSheet.create({
-        container: {
-          backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground,
-          borderRadius: radius.lg,
-          padding: spacing.lg,
-          marginTop: spacing.sm,
-        },
-        header: {
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: spacing.sm,
-        },
-        title: {
-          fontSize: fs(17),
-          fontWeight: "700",
-          color: colors.label,
-        },
-        count: {
-          fontSize: countSize,
-          fontWeight: "600",
-          color: colors.teal,
-        },
-        subtitle: {
-          fontSize: subtitleSize,
-          color: colors.secondaryLabel,
-          marginBottom: spacing.md,
-        },
-        badge: {
-          backgroundColor: colors.amarelo + "20",
-          borderRadius: radius.md,
-          paddingHorizontal: spacing.sm,
-          paddingVertical: spacing.xs,
-          marginBottom: spacing.sm,
-          alignSelf: "flex-end",
-        },
-        badgeText: {
-          fontSize: countSize,
-          fontWeight: "600",
-          color: colors.amarelo,
-        },
-        progressContainer: {
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: colors.separator,
-          overflow: "hidden",
-        },
-        progressBar: {
-          width: progressWidth,
-          height: "100%",
-          borderRadius: 4,
-        },
-      }),
-    [colors, fontScale, progressWidth, subtitleSize, countSize, fs]
-  );
+  const styles = StyleSheet.create({
+    container: {
+      backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      marginTop: spacing.sm,
+    },
+    header: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: spacing.sm,
+    },
+    title: {
+      fontSize: fs(17),
+      fontWeight: "700",
+      color: colors.label,
+    },
+    count: {
+      fontSize: countSize,
+      fontWeight: "600",
+      color: colors.teal,
+    },
+    subtitle: {
+      fontSize: subtitleSize,
+      color: colors.secondaryLabel,
+      marginBottom: spacing.md,
+    },
+    badge: {
+      backgroundColor: colors.amarelo + "20",
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
+      marginBottom: spacing.sm,
+      alignSelf: "flex-end",
+    },
+    badgeText: {
+      fontSize: countSize,
+      fontWeight: "600",
+      color: colors.amarelo,
+    },
+    progressContainer: {
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: colors.separator,
+      overflow: "hidden",
+    },
+    progressBar: {
+      width: progressWidth,
+      height: "100%",
+      borderRadius: 4,
+    },
+  });
 
-  return React.createElement(View, { style: styles.container },
-    React.createElement(View, { style: styles.header },
-      React.createElement(Text, { style: styles.title }, "Desafio da semana"),
-      React.createElement(Text, { style: styles.count },
-        String(completedCount) + "/" + String(totalCount) + " conclu\u00EDdos")
-    ),
-    React.createElement(Text, { style: styles.subtitle }, "Me\u00E7a sua press\u00E3o 7 dias seguidos"),
-    streakDays && streakDays >= 7
-      ? React.createElement(View, { style: styles.badge },
-          React.createElement(Text, { style: styles.badgeText },
-            String(streakDays) + " dias seguidos! \uD83D\uDD25")
-        )
-      : null,
-    React.createElement(View, { style: styles.progressContainer },
-      React.createElement(View, { style: styles.progressBar })
-    )
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Desafio da semana</Text>
+        <Text style={styles.count}>
+          {completedCount}/{totalCount} concluídos
+        </Text>
+      </View>
+      <Text style={styles.subtitle}>Meça sua pressão 7 dias seguidos</Text>
+      {streakDays && streakDays >= 7 ? (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{streakDays} dias seguidos! 🔥</Text>
+        </View>
+      ) : null}
+      <View style={styles.progressContainer}>
+        <View style={styles.progressBar} />
+      </View>
+    </View>
   );
 }
