@@ -64,7 +64,7 @@ export function FamilyMemberRow({
           style={{
             fontSize: scaleFont(16, fontScale),
             fontWeight: "700" as const,
-            color: "#ffffff",
+            color: colors.onTint,
           }}
         >
           {initial}

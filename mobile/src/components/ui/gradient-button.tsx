@@ -27,12 +27,13 @@ export function GradientButton({
   disabled,
   style,
   icon,
-  iconColor = "#ffffff",
+  iconColor,
 }: GradientButtonProps) {
   const colors = useAppColors();
   const fontScale = useFontScale();
   const textSize = useMemo(() => scaleFont(16, fontScale), [fontScale]);
   const iconSize = useMemo(() => scaleFont(18, fontScale), [fontScale]);
+  const resolvedIconColor = iconColor ?? colors.onTint;
 
   const gradientColors: [string, string] = useMemo(() => {
     if (disabled) {
@@ -79,16 +80,16 @@ export function GradientButton({
         }}
       >
         {icon && !loading && (
-          <Text style={{ fontSize: iconSize, color: iconColor }}>{icon}</Text>
+          <Text style={{ fontSize: iconSize, color: resolvedIconColor }}>{icon}</Text>
         )}
         {loading ? (
-          <ActivityIndicator color={iconColor} />
+          <ActivityIndicator color={resolvedIconColor} />
         ) : (
           <Text
             style={{
               fontSize: textSize,
               fontWeight: "700" as const,
-              color: "#ffffff",
+              color: resolvedIconColor,
             }}
           >
             {title}
