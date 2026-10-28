@@ -21,6 +21,8 @@ jest.mock('../localDB', () => ({
   saveReading: jest.fn(),
   deleteLocalReadingByServerId: jest.fn(),
   syncToLocal: jest.fn(),
+  getPendingDeletions: jest.fn(() => Promise.resolve([])),
+  completeDeletion: jest.fn(),
 }));
 
 jest.mock('../api', () => ({
@@ -28,6 +30,8 @@ jest.mock('../api', () => ({
   createMedication: jest.fn(),
   getReadings: jest.fn(),
   getMedications: jest.fn(),
+  updateReading: jest.fn(),
+  deleteReading: jest.fn(),
 }));
 
 const localDB = require('../localDB');
@@ -36,7 +40,51 @@ const { syncUp, syncDown, fullSync } = require('../sync');
 
 describe('sync.js', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    localDB.getUnsyncedReadings.mockResolvedValue([]);
+    localDB.getPendingDeletions.mockResolvedValue([]);
+    api.getReadings.mockResolvedValue({ success: true, data: [] });
+  });
+
+  it('updates existing readings using server IDs instead of creating duplicates', async () => {
+    localDB.getUnsyncedReadings.mockResolvedValue([{ id: 2, server_id: 900, systolic: 125, diastolic: 80, updated_at: 'version' }]);
+    api.updateReading.mockResolvedValue({ success: true, data: { id: 900 } });
+    expect((await syncUp()).success).toBe(true);
+    expect(api.updateReading).toHaveBeenCalledWith(900, expect.objectContaining({ systolic: 125 }));
+    expect(api.createReading).not.toHaveBeenCalled();
+    expect(localDB.markSynced).toHaveBeenCalledWith(2, 900, 'version');
+  });
+
+  it('does not report rejected uploads as successful', async () => {
+    localDB.getUnsyncedReadings.mockResolvedValue([{ id: 1 }]);
+    api.createReading.mockResolvedValue({ success: false, error: 'invalid' });
+    expect(await syncUp()).toMatchObject({ success: false, count: 0 });
+    expect(localDB.markSynced).not.toHaveBeenCalled();
+  });
+
+  it('downloads all pages and never treats a failed page as an empty success', async () => {
+    api.getReadings.mockResolvedValueOnce({ success: true, data: Array.from({ length: 500 }, (_, id) => ({ id })) });
+    api.getReadings.mockResolvedValueOnce({ success: true, data: [{ id: 501 }] });
+    expect(await syncDown()).toMatchObject({ success: true, count: 501 });
+    expect(api.getReadings).toHaveBeenNthCalledWith(2, undefined, 500, { after_id: 499 });
+    api.getReadings.mockResolvedValueOnce({ success: false, error: 'failed' });
+    expect((await syncDown()).success).toBe(false);
+  });
+
+  it('keeps failed deletions pending and accepts an already deleted server record', async () => {
+    localDB.getPendingDeletions.mockResolvedValue([{ id: 1, server_id: 300 }]);
+    api.deleteReading.mockRejectedValueOnce(new Error('offline'));
+    expect((await syncUp()).success).toBe(false);
+    expect(localDB.completeDeletion).not.toHaveBeenCalled();
+    api.deleteReading.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
+    expect((await syncUp()).success).toBe(true);
+    expect(localDB.completeDeletion).toHaveBeenCalledWith(1);
+  });
+
+  it('serializes simultaneous full sync requests', async () => {
+    await Promise.all([fullSync(), fullSync(), fullSync()]);
+    expect(localDB.getUnsyncedReadings).toHaveBeenCalledTimes(1);
+    expect(api.getReadings).toHaveBeenCalledTimes(1);
   });
 
   describe('syncUp', () => {
@@ -59,7 +107,7 @@ describe('sync.js', () => {
       expect(api.createReading).toHaveBeenCalledWith(
         expect.objectContaining({ systolic: 130, diastolic: 85 })
       );
-      expect(localDB.markSynced).toHaveBeenCalledWith(1, 101);
+      expect(localDB.markSynced).toHaveBeenCalledWith(1, 101, undefined);
       expect(result.success).toBe(true);
       expect(result.count).toBe(2);
     });

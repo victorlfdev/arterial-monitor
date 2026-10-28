@@ -22,7 +22,8 @@
       "expo-router",
       "expo-sqlite",
       "expo-notifications",
-      "expo-system-ui"
+      "expo-system-ui",
+      "expo-splash-screen"
     ]
   }
 }

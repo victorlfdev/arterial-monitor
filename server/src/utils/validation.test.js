@@ -64,7 +64,7 @@ describe('validateReading', () => {
 
   it('rejects values below minimum', () => {
     expect(validateReading({ systolic: 10, diastolic: 5 }).valid).toBe(false);
-    expect(validateReading({ systolic: 20, diastolic: 10 }).valid).toBe(false);
+    expect(validateReading({ systolic: 20, diastolic: 10 }).valid).toBe(true);
   });
 
   it('rejects values above maximum', () => {

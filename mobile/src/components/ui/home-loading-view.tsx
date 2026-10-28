@@ -12,17 +12,17 @@ export function HomeLoadingView() {
       {Array.from({ length: CARD_COUNT }, (_, i) => (
         <Animated.View key={i} style={[styles.card, { backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground }]}>
           <View style={styles.cardRow}>
-            <View style={[styles.cardCircle, { backgroundColor: `${colors.separator}4D`, opacity: 0.3 }]}>
+            <View style={[styles.cardCircle, { backgroundColor: String(colors.separator) + "4D", opacity: 0.3 }]}>
               <Animated.View
                 style={[
                   styles.shimmerOverlay,
-                  { backgroundColor: `${colors.separator}80` }
+                  { backgroundColor: String(colors.separator) + "80" }
                 ]}
               />
             </View>
             <View style={styles.cardTextBlock}>
-              <View style={[styles.cardLineLong, { backgroundColor: `${colors.separator}4D` }]} />
-              <View style={[styles.cardLineShort, { backgroundColor: `${colors.separator}4D` }]} />
+              <View style={[styles.cardLineLong, { backgroundColor: String(colors.separator) + "4D" }]} />
+              <View style={[styles.cardLineShort, { backgroundColor: String(colors.separator) + "4D" }]} />
             </View>
           </View>
         </Animated.View>

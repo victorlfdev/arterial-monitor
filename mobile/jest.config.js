@@ -1,5 +1,4 @@
-const { jest: jestPreset } = require('@react-native/jest-preset');
-const path = require('path');
+const jestPreset = require('jest-expo/jest-preset');
 
 module.exports = {
   ...jestPreset,

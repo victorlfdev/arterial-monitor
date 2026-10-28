@@ -11,7 +11,8 @@ function sanitizeString(str) {
   });
 }
 
-function sanitizeInput(body) {
+function sanitizeInput(body = {}) {
+  body = body || {};
   return {
     ...body,
     symptoms: sanitizeString(body.symptoms),
@@ -21,7 +22,8 @@ function sanitizeInput(body) {
   };
 }
 
-function sanitizeMedicationInput(body) {
+function sanitizeMedicationInput(body = {}) {
+  body = body || {};
   return {
     ...body,
     name: sanitizeString(body.name),
@@ -43,11 +45,11 @@ function validateReading(body) {
     return { valid: false, error: 'Systolic and diastolic pressure must be integers' };
   }
 
-  if (systolic < 20 || diastolic < 20) {
+  if (systolic < 20 || diastolic < 10) {
     return { valid: false, error: 'Pressure values are too low to be physiologically possible' };
   }
 
-  if (systolic > 600 || diastolic > 400) {
+  if (systolic > 500 || diastolic > 300) {
     return { valid: false, error: 'Pressure values are outside realistic physiological range' };
   }
 
@@ -55,10 +57,27 @@ function validateReading(body) {
     return { valid: false, error: 'Systolic pressure must be greater than diastolic pressure' };
   }
 
-  if (heart_rate !== undefined && (!Number.isInteger(heart_rate) || heart_rate < 20 || heart_rate > 300)) {
+  if (heart_rate != null && (!Number.isInteger(heart_rate) || heart_rate < 20 || heart_rate > 300)) {
     return { valid: false, error: 'Heart rate must be an integer between 20 and 300' };
   }
 
+  if (body.medication_used != null && ![0, 1, false, true].includes(body.medication_used)) {
+    return { valid: false, error: 'Medication used must be a boolean or 0/1' };
+  }
+  if (body.arm != null && !['', 'left', 'right'].includes(body.arm)) {
+    return { valid: false, error: 'Arm must be left or right' };
+  }
+  for (const field of ['medication_name', 'symptoms', 'notes']) {
+    if (body[field] != null && typeof body[field] !== 'string') {
+      return { valid: false, error: `${field} must be text` };
+    }
+  }
+  if (body.client_id != null && (typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 128)) {
+    return { valid: false, error: 'Invalid client ID' };
+  }
+  if (body.created_at != null && (typeof body.created_at !== 'string' || !Number.isFinite(Date.parse(body.created_at)))) {
+    return { valid: false, error: 'Invalid creation timestamp' };
+  }
   return { valid: true };
 }
 
@@ -66,27 +85,7 @@ function validateReading(body) {
  * Validate reading updates (allows partial updates).
  */
 function validateReadingUpdate(body, existing) {
-  const sys = body.systolic !== undefined ? body.systolic : existing.systolic;
-  const dia = body.diastolic !== undefined ? body.diastolic : existing.diastolic;
-
-  if (sys < 20 || dia < 20) {
-    return { valid: false, error: 'Systolic and diastolic pressure must be positive values' };
-  }
-
-  if (sys > 600 || dia > 400) {
-    return { valid: false, error: 'Pressure values are outside realistic physiological range' };
-  }
-
-  if (sys <= dia) {
-    return { valid: false, error: 'Systolic pressure must be greater than diastolic pressure' };
-  }
-
-  const hr = body.heart_rate !== undefined ? body.heart_rate : existing.heart_rate;
-  if (hr !== undefined && (!Number.isInteger(hr) || hr < 20 || hr > 300)) {
-    return { valid: false, error: 'Heart rate must be an integer between 20 and 300' };
-  }
-
-  return { valid: true };
+  return validateReading({ ...existing, ...body });
 }
 
 module.exports = {

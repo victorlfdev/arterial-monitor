@@ -16,8 +16,6 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { GradientButton } from "@/components/ui/gradient-button";
 import { Card } from "@/components/ui/card";
 import useAppStore from "@/store/useAppStore";
-import { updateReading as apiUpdateReading } from "@/services/api";
-import { saveReading, markSynced } from "@/services/localDB";
 import { useAppColors, spacing, radius } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
 import { showToast } from "@/components/ui/snackbar";
@@ -28,66 +26,47 @@ export default function NewReadingScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
   const fontScale = useFontScale();
-  const { medications, fetchMedications, addReading, updateReading } = useAppStore();
+  const { medications, fetchMedications, fetchReadings, addReading, updateReading } = useAppStore();
 
-  const isEditing = params.editingId && params.editingId !== "undefined";
-  const editingId = isEditing ? parseInt(params.editingId) : null;
+  const parsedEditingId = Number(params.editingId);
+  const isEditing = Number.isSafeInteger(parsedEditingId) && parsedEditingId > 0;
+  const editingId = isEditing ? parsedEditingId : null;
 
   const parseBool = (val: unknown) => val === 1 || val === "1" || val === true || val === "true";
   const parseNum = (val: unknown) => (val !== undefined && val !== "" ? parseInt(String(val), 10) : NaN);
 
-  const [systolic, setSystolic] = useState("");
-  const [diastolic, setDiastolic] = useState("");
-  const [heartRate, setHeartRate] = useState("");
-  const [medicationUsed, setMedicationUsed] = useState(false);
-  const [selectedMed, setSelectedMed] = useState("");
-  const [selectedArm, setSelectedArm] = useState("");
-  const [symptoms, setSymptoms] = useState("");
-  const [notes, setNotes] = useState("");
+  const initialNumber = (value: unknown) => isEditing && Number.isFinite(parseNum(value)) ? String(parseNum(value)) : "";
+  const [systolic, setSystolic] = useState(() => initialNumber(params.systolic));
+  const [diastolic, setDiastolic] = useState(() => initialNumber(params.diastolic));
+  const [heartRate, setHeartRate] = useState(() => initialNumber(params.heart_rate));
+  const [medicationUsed, setMedicationUsed] = useState(() => isEditing && parseBool(params.medication_used));
+  const [selectedMed, setSelectedMed] = useState(() => isEditing ? String(params.medication_name || "") : "");
+  const [selectedArm, setSelectedArm] = useState(() => isEditing ? String(params.arm || "") : "");
+  const [symptoms, setSymptoms] = useState(() => isEditing ? String(params.symptoms || "") : "");
+  const [notes, setNotes] = useState(() => isEditing ? String(params.notes || "") : "");
   const [loading, setLoading] = useState(false);
-  const initialized = useRef(false);
+  const saving = useRef(false);
 
   const styles = useMemo(() => createStyles(colors, fontScale), [colors, fontScale]);
 
   useEffect(() => {
     fetchMedications();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (initialized.current || !isEditing) return;
-    initialized.current = true;
-    const timer = setTimeout(() => {
-      if (params) {
-        const sys = parseNum(params.systolic);
-        const dia = parseNum(params.diastolic);
-        const hr = parseNum(params.heart_rate);
-        setSystolic(sys >= 0 ? String(sys) : "");
-        setDiastolic(dia >= 0 ? String(dia) : "");
-        setHeartRate(hr >= 0 ? String(hr) : "");
-        setMedicationUsed(parseBool(params.medication_used));
-        setSelectedMed(params.medication_name?.toString() || "");
-        setSelectedArm(params.arm?.toString() || "");
-        setSymptoms(params.symptoms?.toString() || "");
-        setNotes(params.notes?.toString() || "");
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [isEditing, params]);
+  }, [fetchMedications]);
 
   const handleSave = async () => {
+    if (saving.current) return;
     if (!systolic || !diastolic) {
       Alert.alert("Campo obrigatório", "Pressão sistólica e diastólica são obrigatórias");
       return;
     }
-    const sys = parseInt(systolic, 10);
-    const dia = parseInt(diastolic, 10);
-    const hr = heartRate ? parseInt(heartRate, 10) : null;
-    if (isNaN(sys) || sys < 20 || sys > 500) {
+    const sys = Number(systolic);
+    const dia = Number(diastolic);
+    const hr = heartRate.trim() ? Number(heartRate) : null;
+    if (!Number.isInteger(sys) || sys < 20 || sys > 500) {
       Alert.alert("Valor inválido", "A pressão sistólica deve estar entre 20 e 500 mmHg");
       return;
     }
-    if (isNaN(dia) || dia < 10 || dia > 300) {
+    if (!Number.isInteger(dia) || dia < 10 || dia > 300) {
       Alert.alert("Valor inválido", "A pressão diastólica deve estar entre 10 e 300 mmHg");
       return;
     }
@@ -95,10 +74,11 @@ export default function NewReadingScreen() {
       Alert.alert("Valor inválido", "A pressão sistólica deve ser maior que a diastólica");
       return;
     }
-    if (hr && (hr < 20 || hr > 300)) {
+    if (hr !== null && (!Number.isInteger(hr) || hr < 20 || hr > 300)) {
       Alert.alert("Valor inválido", "A frequência cardíaca deve estar entre 20 e 300 bpm");
       return;
     }
+    saving.current = true;
     setLoading(true);
     const reading = {
       systolic: sys,
@@ -112,26 +92,19 @@ export default function NewReadingScreen() {
     };
     try {
       if (isEditing) {
-        await saveReading({ id: editingId, ...reading });
-        updateReading(editingId, reading);
-        try {
-          const serverResult = await apiUpdateReading(editingId, reading);
-          if (serverResult.success && serverResult.data && serverResult.data.id) {
-            await markSynced(editingId, serverResult.data.id);
-          }
-        } catch (syncErr) {
-          console.error("Sync update error:", syncErr);
-        }
+        await updateReading(editingId, reading);
         showToast({ message: "Medição atualizada com sucesso!" });
       } else {
         await addReading(reading);
         showToast({ message: "Medição salva com sucesso!" });
       }
+      void fetchReadings();
       if (router.canGoBack()) router.back();
       else router.dismiss();
     } catch {
       Alert.alert("Erro", "Não foi possível salvar a medição. Tente novamente.");
     } finally {
+      saving.current = false;
       setLoading(false);
     }
   };
@@ -145,6 +118,8 @@ export default function NewReadingScreen() {
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 32 }]}
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
         >
           <Text style={styles.screenTitle}>
             {isEditing ? "Editar Medição" : "Nova Medição"}
@@ -218,6 +193,7 @@ export default function NewReadingScreen() {
           <View style={styles.section}>
             <Card style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Medicamento</Text>
+            <Text style={styles.helperText}>Indique se fez uso do medicamento para pressão arterial antes desta medição</Text>
             <View style={styles.toggleRow}>
               <TouchableOpacity
                 style={[
@@ -265,7 +241,7 @@ export default function NewReadingScreen() {
                 style={styles.medScroll}
                 contentContainerStyle={styles.medScrollContent}
               >
-                {medications.map((med) => (
+                {(medications as { id: number; name: string }[]).map((med: { id: number; name: string }) => (
                   <TouchableOpacity
                     key={med.id}
                     style={[
@@ -296,6 +272,7 @@ export default function NewReadingScreen() {
           <View style={styles.section}>
             <Card style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Braço</Text>
+            <Text style={styles.helperText}>Informe qual braço foi usado — medições no mesmo braço são mais comparáveis</Text>
             <View style={styles.toggleRow}>
               <TouchableOpacity
                 style={[
@@ -428,6 +405,11 @@ const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) =>
     color: c.label,
     marginBottom: spacing.md,
   },
+  helperText: {
+    fontSize: scaleFont(13, fontScale),
+    color: c.secondaryLabel,
+    marginBottom: spacing.md,
+  },
   pressureRow: {
     flexDirection: "row",
     gap: spacing.md,
@@ -501,7 +483,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) =>
     borderColor: c.separator,
   },
   toggleBtnActive: {
-    backgroundColor: `${c.systemBlue}15`,
+    backgroundColor: String(c.systemBlue) + "15",
     borderColor: c.systemBlue,
   },
   toggleText: {
@@ -531,7 +513,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) =>
     alignItems: "center",
   },
   medChipSelected: {
-    backgroundColor: `${c.systemBlue}15`,
+    backgroundColor: String(c.systemBlue) + "15",
     borderColor: c.systemBlue,
   },
   medChipText: {

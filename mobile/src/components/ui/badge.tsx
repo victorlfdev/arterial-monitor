@@ -33,7 +33,7 @@ export function Badge({ label, color = "gray", size = "md", style }: BadgeProps)
     <View
       style={[
         styles.badge,
-        { backgroundColor: `${bg}${16}` as string, paddingHorizontal: size === "sm" ? spacing.sm : spacing.md, paddingVertical: size === "sm" ? spacing.xs : spacing.sm },
+        { backgroundColor: String(bg) + "16", paddingHorizontal: size === "sm" ? spacing.sm : spacing.md, paddingVertical: size === "sm" ? spacing.xs : spacing.sm },
         style,
       ]}
     >

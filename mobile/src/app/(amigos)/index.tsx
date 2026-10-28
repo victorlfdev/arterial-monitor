@@ -40,6 +40,7 @@ export default function AmigosScreen() {
   const friends = [
     { id: "1", name: "Nanci Lima", relation: "Mãe", status: "connected" as const },
     { id: "2", name: "Francisco Fernandes", relation: "Pai", status: "pending" as const },
+    { id: "3", name: "Jonatha Fernandes", relation: "Irmão", status: "connected" as const },
   ];
 
   return (
@@ -119,9 +120,7 @@ export default function AmigosScreen() {
                 style={[
                   styles.statusBadge,
                   {
-                    backgroundColor: f.status === "connected"
-                      ? `${colors.systemGreen}20`
-                      : `${colors.systemOrange}20`,
+                    backgroundColor: f.status === "connected" ? String(colors.systemGreen) + "20" : String(colors.systemOrange) + "20",
                   },
                 ]}
               >
@@ -266,7 +265,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) => 
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    backgroundColor: `${c.systemBlue}10`,
+    backgroundColor: String(c.systemBlue) + "10",
     borderRadius: radius.md,
     padding: spacing.md,
   },

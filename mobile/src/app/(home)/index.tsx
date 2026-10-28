@@ -15,8 +15,8 @@ import { format, subDays } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import useAppStore from "@/store/useAppStore";
-import { fullSync } from "@/services/sync";
-import { classifyPressure } from "@/lib/bpClassification";
+import { classifyPressure, type PressureResult } from "@/lib/bpClassification";
+import { readingStreaks } from "@/lib/readingStats";
 import { GradientButton } from "@/components/ui/gradient-button";
 import { ProgressDay } from "@/components/ui/progress-day";
 import { WeekChallenge } from "@/components/ui/week-challenge";
@@ -26,7 +26,6 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyStateView } from "@/components/ui/empty-state-view";
 import { useAppColors, spacing, radius, shadows } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
-import { PressureResult } from "@/lib/bpClassification";
 
 type FamilyMember = {
   id: number;
@@ -37,7 +36,7 @@ type FamilyMember = {
   avatarColor: string;
 };
 
-const PressureBadge = React.memo(({ category, colors }: { category: PressureResult; colors: ReturnType<typeof useAppColors> }) => {
+const PressureBadge = React.memo(function PressureBadge({ category }: { category: PressureResult; colors: ReturnType<typeof useAppColors> }) {
   const colorKey = category.key === "normal" ? "normal" : category.key === "elevated" ? "elevated" : "high";
   return (
     <Badge
@@ -61,9 +60,9 @@ export default function HomeScreen() {
 
   const familyMembers: FamilyMember[] = useMemo(
     () => [
-      { id: 1, name: "Francisco (Pai)", relation: "Pai", lastReading: "138/85 mmHg", statusColor: "orange", avatarColor: colors.teal },
-      { id: 2, name: "Nanci (Mãe)", relation: "Mãe", lastReading: "115/75 mmHg", statusColor: "green", avatarColor: colors.amarelo },
-      { id: 3, name: "Jonatha (Irmão)", relation: "Irmão", lastReading: "125/82 mmHg", statusColor: "red", avatarColor: colors.coral },
+      { id: 1, name: "Francisco Fernandes", relation: "Pai", lastReading: "138/85 mmHg", statusColor: "orange", avatarColor: colors.teal },
+      { id: 2, name: "Nanci Lima", relation: "Mãe", lastReading: "115/75 mmHg", statusColor: "green", avatarColor: colors.amarelo },
+      { id: 3, name: "Jonatha Fernandes", relation: "Irmão", lastReading: "125/82 mmHg", statusColor: "red", avatarColor: colors.coral },
     ],
     [colors.teal, colors.amarelo, colors.coral]
   );
@@ -100,15 +99,15 @@ export default function HomeScreen() {
 
   useEffect(() => {
     fetchReadings();
-  }, []);
+  }, [fetchReadings]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await fullSync();
-    } catch {}
-    await fetchReadings();
-    setRefreshing(false);
+      await fetchReadings();
+    } finally {
+      setRefreshing(false);
+    }
   }, [fetchReadings]);
 
   const last = readings[0];
@@ -130,37 +129,15 @@ export default function HomeScreen() {
     }
   };
 
-  const streakDays = useMemo(() => {
-    const days = new Map<string, boolean>();
-    for (let i = 0; i < 30; i++) {
-      const d = subDays(new Date(), i);
-      const key = format(d, "yyyy-MM-dd");
-      days.set(key, false);
-    }
-    for (const r of readings) {
-      const key = format(new Date(r.created_at), "yyyy-MM-dd");
-      if (days.has(key)) {
-        days.set(key, true);
-      }
-    }
-    let streak = 0;
-    for (const [, has] of days) {
-      if (has) {
-        streak++;
-      } else {
-        break;
-      }
-    }
-    return streak;
-  }, [readings]);
+  const streakDays = useMemo(() => readingStreaks(readings).current, [readings]);
 
   const progressDays = useMemo(() => {
     const days: { day: string; date: string; has: boolean }[] = [];
     for (let i = 4; i >= 0; i--) {
       const d = subDays(new Date(), i);
       const key = format(d, "yyyy-MM-dd");
-      const hasMeasurement = readings.some(
-        (r) => format(new Date(r.created_at), "yyyy-MM-dd") === key
+      const hasMeasurement = (readings as { created_at: string }[]).some(
+        (r: { created_at: string }) => format(new Date(r.created_at), "yyyy-MM-dd") === key
       );
       days.push({
         day: format(d, "dd"),

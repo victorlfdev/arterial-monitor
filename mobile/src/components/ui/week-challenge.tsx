@@ -2,7 +2,7 @@ import { View, Text, StyleSheet } from "react-native";
 import { useAppColors, spacing, radius } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
 
-export function WeekChallenge({ completedCount, totalCount, streakDays }) {
+export function WeekChallenge({ completedCount, totalCount, streakDays }: { completedCount: number; totalCount: number; streakDays: number }) {
   const colors = useAppColors();
   const fontScale = useFontScale();
 
@@ -11,7 +11,7 @@ export function WeekChallenge({ completedCount, totalCount, streakDays }) {
   const subtitleSize = scaleFont(14, fontScale);
   const countSize = scaleFont(14, fontScale);
 
-  function fs(base) {
+  function fs(base: number) {
     return scaleFont(base, fontScale);
   }
 

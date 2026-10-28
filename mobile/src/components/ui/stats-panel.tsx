@@ -7,9 +7,9 @@ import { useFontScale, scaleFont } from "@/theme/fontScale";
 interface StatsPanelProps {
   stats: {
     count?: number;
-    systolic?: { avg?: number; min?: number; max?: number };
-    diastolic?: { avg?: number; min?: number; max?: number };
-    heart_rate?: { avg?: number };
+    systolic?: { avg?: number | null; min?: number | null; max?: number | null };
+    diastolic?: { avg?: number | null; min?: number | null; max?: number | null };
+    heart_rate?: { avg?: number | null };
   };
   collapsed: boolean;
   onToggle: () => void;

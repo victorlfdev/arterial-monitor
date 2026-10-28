@@ -1,93 +1,25 @@
 const request = require('supertest');
 
-// Create a test database that uses an in-memory SQLite instance
-let dbInstance = null;
-let initPromise = null;
-let initLock = false;
-
-function getTestDb() {
-  if (dbInstance) {
-    return Promise.resolve(dbInstance);
-  }
-
-  if (!initPromise) {
-    initPromise = (async () => {
-      while (initLock) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      initLock = true;
-
-      try {
-        if (dbInstance) {
-          return dbInstance;
-        }
-
+jest.mock('../db/database', () => {
+  const { initDb } = jest.requireActual('../db/database');
+  let connection;
+  return {
+    initDb,
+    getDb: jest.fn(async () => {
+      if (!connection) {
         const sqlite3 = require('sqlite3').verbose();
-
-        return new Promise((resolve, reject) => {
-          const db = new sqlite3.Database(':memory:', (err) => {
-            if (err) return reject(err);
-            db.serialize(() => {
-              db.run(`
-                CREATE TABLE medications (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  name TEXT NOT NULL UNIQUE,
-                  created_at TEXT DEFAULT (datetime('now'))
-                )
-              `, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`
-                CREATE TABLE readings (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  systolic INTEGER NOT NULL,
-                  diastolic INTEGER NOT NULL,
-                  heart_rate INTEGER,
-                  medication_used INTEGER,
-                  medication_name TEXT,
-                  symptoms TEXT,
-                  notes TEXT,
-                  arm TEXT,
-                  created_at TEXT DEFAULT (datetime('now')),
-                  updated_at TEXT DEFAULT (datetime('now'))
-                )
-              `, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`CREATE INDEX IF NOT EXISTS idx_readings_created ON readings(created_at)`, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`CREATE INDEX IF NOT EXISTS idx_readings_sync ON readings(updated_at)`, (err) => {
-                if (err) return reject(err);
-              });
-
-              // Seed medications
-              const meds = ['Losartana', 'Enalapril', 'Atenolol', 'Hidroclorotiazida', 'Amlodipina', 'Outro'];
-              const stmt = db.prepare('INSERT INTO medications (name) VALUES (?)');
-              meds.forEach(med => stmt.run(med));
-              stmt.finalize();
-
-              dbInstance = db;
-              resolve(db);
-            });
-          });
-        });
-      } finally {
-        initLock = false;
+        connection = new sqlite3.Database(':memory:');
+        await initDb(connection);
       }
-    })();
-  }
-
-  return initPromise;
-}
-
-// Override the module cache
-const originalCacheKey = require.resolve('../db/database');
-const originalModule = require.cache[originalCacheKey];
-require.cache[originalCacheKey] = { exports: { getDb: getTestDb, initDb: () => Promise.resolve() } };
+      return connection;
+    }),
+    closeTestDb: async () => {
+      if (connection) await new Promise((resolve, reject) => connection.close(error => error ? reject(error) : resolve()));
+      connection = null;
+    },
+  };
+});
+const { closeTestDb } = require('../db/database');
 
 // Load the app
 const express = require('express');
@@ -106,33 +38,8 @@ app.use('/api/medications', medicationsRoutes);
 // Unique prefix per test run to avoid UNIQUE constraint collisions
 const SUFFIX = `-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
 
-// Clean up before each test to ensure isolated state
-beforeEach(() => {
-  return new Promise((resolve) => {
-    if (dbInstance) {
-      dbInstance.run('DELETE FROM medications', (err) => {
-        if (err) return resolve(err);
-        resolve();
-      });
-    } else {
-      resolve();
-    }
-  });
-});
+afterEach(async () => { await closeTestDb(); });
 
-// Clean up after each test
-afterEach(() => {
-  if (dbInstance) {
-    dbInstance.close();
-  }
-  dbInstance = null;
-  initPromise = null;
-  initLock = false;
-  require.cache[originalCacheKey] = originalModule;
-  // Clear routes module cache to reset any internal state
-  delete require.cache[require.resolve('../routes/readings')];
-  delete require.cache[require.resolve('../routes/medications')];
-});
 describe('GET /api/medications', () => {
   it('returns all medications', async () => {
     const res = await request(app).get('/api/medications');

@@ -1,93 +1,25 @@
 const request = require('supertest');
 
-// Create a test database that uses an in-memory SQLite instance
-let dbInstance = null;
-let initPromise = null;
-let initLock = false;
-
-function getTestDb() {
-  if (dbInstance) {
-    return Promise.resolve(dbInstance);
-  }
-
-  if (!initPromise) {
-    initPromise = (async () => {
-      while (initLock) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      initLock = true;
-
-      try {
-        if (dbInstance) {
-          return dbInstance;
-        }
-
+jest.mock('../db/database', () => {
+  const { initDb } = jest.requireActual('../db/database');
+  let connection;
+  return {
+    initDb,
+    getDb: jest.fn(async () => {
+      if (!connection) {
         const sqlite3 = require('sqlite3').verbose();
-
-        return new Promise((resolve, reject) => {
-          const db = new sqlite3.Database(':memory:', (err) => {
-            if (err) return reject(err);
-            db.serialize(() => {
-              db.run(`
-                CREATE TABLE medications (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  name TEXT NOT NULL UNIQUE,
-                  created_at TEXT DEFAULT (datetime('now'))
-                )
-              `, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`
-                CREATE TABLE readings (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  systolic INTEGER NOT NULL,
-                  diastolic INTEGER NOT NULL,
-                  heart_rate INTEGER,
-                  medication_used INTEGER REFERENCES medications(id) DEFAULT 0,
-                  medication_name TEXT,
-                  symptoms TEXT,
-                  notes TEXT,
-                  arm TEXT,
-                  created_at TEXT DEFAULT (datetime('now')),
-                  updated_at TEXT DEFAULT (datetime('now'))
-                )
-              `, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`CREATE INDEX IF NOT EXISTS idx_readings_created ON readings(created_at)`, (err) => {
-                if (err) return reject(err);
-              });
-
-              db.run(`CREATE INDEX IF NOT EXISTS idx_readings_sync ON readings(updated_at)`, (err) => {
-                if (err) return reject(err);
-              });
-
-              // Seed medications
-              const meds = ['Losartana', 'Enalapril', 'Atenolol', 'Hidroclorotiazida', 'Amlodipina', 'Outro'];
-              const stmt = db.prepare('INSERT INTO medications (name) VALUES (?)');
-              meds.forEach(med => stmt.run(med));
-              stmt.finalize();
-
-              dbInstance = db;
-              resolve(db);
-            });
-          });
-        });
-      } finally {
-        initLock = false;
+        connection = new sqlite3.Database(':memory:');
+        await initDb(connection);
       }
-    })();
-  }
-
-  return initPromise;
-}
-
-// Override the module cache to use our in-memory database
-const originalCacheKey = require.resolve('../db/database');
-const originalModule = require.cache[originalCacheKey];
-require.cache[originalCacheKey] = { exports: { getDb: getTestDb, initDb: () => Promise.resolve() } };
+      return connection;
+    }),
+    closeTestDb: async () => {
+      if (connection) await new Promise((resolve, reject) => connection.close(error => error ? reject(error) : resolve()));
+      connection = null;
+    },
+  };
+});
+const { closeTestDb } = require('../db/database');
 
 // Load the app
 const express = require('express');
@@ -103,18 +35,52 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
 
-// Clean up after each test
-afterEach(() => {
-  dbInstance = null;
-  initPromise = null;
-  initLock = false;
-  require.cache[originalCacheKey] = originalModule;
-  // Clear routes module cache to reset any internal state
-  delete require.cache[require.resolve('../routes/readings')];
-  delete require.cache[require.resolve('../routes/medications')];
-});
+afterEach(async () => { await closeTestDb(); });
 
 describe('GET /api/readings', () => {
+  it('does not skip readings when earlier pages are deleted during cursor pagination', async () => {
+    const ids = [];
+    for (let i = 0; i < 3; i++) {
+      const created = await request(app).post('/api/readings').send({ systolic: 120 + i, diastolic: 80 });
+      ids.push(created.body.data.id);
+    }
+    const first = await request(app).get('/api/readings').query({ after_id: 0, limit: 2 });
+    expect(first.body.data.map(r => r.id)).toEqual(ids.slice(0, 2));
+    await request(app).delete(`/api/readings/${ids[0]}`);
+    const next = await request(app).get('/api/readings').query({ after_id: ids[1], limit: 2 });
+    expect(next.body.data.map(r => r.id)).toEqual(ids.slice(2));
+  });
+  it('preserves measurement time, accepts an empty pulse and deduplicates retries', async () => {
+    const body = { systolic: 120, diastolic: 80, heart_rate: null, medication_used: 0, created_at: '2025-01-02T12:00:00Z', client_id: 'stable-client-id' };
+    const first = await request(app).post('/api/readings').send(body);
+    const retry = await request(app).post('/api/readings').send(body);
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.id).toBe(first.body.data.id);
+    expect(first.body.data.created_at).toBe('2025-01-02T12:00:00.000Z');
+    const list = await request(app).get('/api/readings');
+    expect(list.body.count).toBe(1);
+  });
+
+  it('includes older measurements edited since the checkpoint and paginates deterministically', async () => {
+    const first = await request(app).post('/api/readings').send({ systolic: 120, diastolic: 80, created_at: '2020-01-01' });
+    await request(app).post('/api/readings').send({ systolic: 130, diastolic: 85 });
+    await request(app).put(`/api/readings/${first.body.data.id}`).send({ systolic: 125 });
+    const res = await request(app).get('/api/readings').query({ since: '2026-01-01', limit: 1, offset: 1 });
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toMatchObject({ id: first.body.data.id, systolic: 125 });
+    const deleted = await request(app).delete(`/api/readings/${first.body.data.id}`);
+    expect(deleted.status).toBe(200);
+    expect((await request(app).get(`/api/readings/${first.body.data.id}`)).status).toBe(404);
+  });
+
+  it('rejects invalid partial updates and invalid optional fields', async () => {
+    const first = await request(app).post('/api/readings').send({ systolic: 120, diastolic: 80 });
+    for (const body of [{ systolic: '140' }, { diastolic: 80.5 }, { systolic: null }, { arm: 'unknown' }, { notes: {} }]) {
+      expect((await request(app).put(`/api/readings/${first.body.data.id}`).send(body)).status).toBe(400);
+    }
+    expect((await request(app).get('/api/readings').query({ since: 'invalid' })).status).toBe(400);
+  });
   it('returns all readings when no filters', async () => {
     // Create a reading first
     await request(app)
@@ -322,7 +288,7 @@ describe('POST /api/readings', () => {
   it('rejects diastolic below minimum', async () => {
     const res = await request(app)
       .post('/api/readings')
-      .send({ systolic: 120, diastolic: 15 });
+      .send({ systolic: 120, diastolic: 5 });
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
   });

@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-package-lock.json
 
 # Expo
 .mobile/
@@ -19,10 +18,8 @@ Thumbs.db
 
 # Environment
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
 
 # Logs
 logs/
@@ -34,9 +31,13 @@ pnpm-debug.log*
 lerna-debug.log*
 
 # Data
-data/**/*.db
-data/**/*.sqlite
-data/**/*.log
+/data/**/*.db
+/data/**/*.db-*
+/data/**/*.sqlite
+/data/**/*.sqlite-*
+/data/**/*.sqlite3
+/data/**/*.sqlite3-*
+/data/**/*.log
 
 # Docker
 docker-compose.override.yml
@@ -53,6 +54,10 @@ build/
 coverage/
 .nyc_output/
 
+# Tool caches
+.eslintcache
+*.tsbuildinfo
+
 # Pnpm
 .pnpm-store/
 
@@ -64,9 +69,6 @@ coverage/
 # Opencode
 .opencode/
 .impeccable/
-
-# Git
-.git/
 
 # Windows
 desktop.ini

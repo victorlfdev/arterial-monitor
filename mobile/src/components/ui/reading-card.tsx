@@ -61,13 +61,13 @@ export function ReadingCard({
       <View style={styles.meta}>
         {heartRate ? (
           <View style={styles.metaItem}>
-            <Icon name="heart" size={16} color={colors.systemPink} />
+            <Icon name="heart" size={16} color={colors.systemPink || colors.systemRed} />
             <Text style={[styles.metaText, { fontSize: fs(13), color: colors.secondaryLabel }]}>{heartRate} bpm</Text>
           </View>
         ) : null}
         {arm && (
           <View style={styles.metaItem}>
-            <Icon name="hand" size={16} color={colors.systemPurple} />
+            <Icon name="hand" size={16} color={colors.systemPurple || colors.systemOrange} />
             <Text style={[styles.metaText, { fontSize: fs(13), color: colors.secondaryLabel }]}>{arm === "left" ? "Braço esquerdo" : "Braço direito"}</Text>
           </View>
         )}
@@ -75,13 +75,13 @@ export function ReadingCard({
       </View>
 
       {medicationName && (
-        <View style={[styles.tag, { backgroundColor: `${colors.systemBlue}1A` }]}>
+        <View style={[styles.tag, { backgroundColor: String(colors.systemBlue) + "1A" }]}>
             <Icon name="medkit" size={14} color={colors.systemBlue} />
           <Text style={[styles.tagText, { fontSize: fs(13), color: colors.systemBlue }]}>{medicationName}</Text>
         </View>
       )}
       {symptoms && (
-        <View style={[styles.tagSymptom, { backgroundColor: `${colors.systemOrange}1A` }]}>
+        <View style={[styles.tagSymptom, { backgroundColor: String(colors.systemOrange) + "1A" }]}>
             <Icon name="alert-circle-outline" size={14} color={colors.systemOrange} />
           <Text style={[styles.tagTextSymptom, { fontSize: fs(13), color: colors.systemOrange }]}>{symptoms}</Text>
         </View>

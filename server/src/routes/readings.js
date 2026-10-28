@@ -1,6 +1,6 @@
 const express = require('express');
 const { getDb } = require('../db/database');
-const { runQuery, getSingle, runInsert } = require('../utils/db-helpers');
+const { runQuery, getSingle, runInsert, run } = require('../utils/db-helpers');
 const { sanitizeInput, validateReading, validateReadingUpdate } = require('../utils/validation');
 
 const router = express.Router();
@@ -9,11 +9,25 @@ const router = express.Router();
 router.get('/', async (req, res) => {
   try {
     const db = await getDb();
-    const { date_from, limit = 100, order = 'desc', medication_name, arm, date_to, sort_by } = req.query;
+    const { date_from, limit = 100, order = 'desc', medication_name, arm, date_to, sort_by, since, offset = 0, after_id } = req.query;
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 100, 1), 1000);
+    const parsedOffset = Math.max(parseInt(offset) || 0, 0);
 
     let whereClauses = [];
     let params = [];
+
+    if (after_id !== undefined) {
+      const cursor = Number(after_id);
+      if (!Number.isSafeInteger(cursor) || cursor < 0) return res.status(400).json({ success: false, error: 'Invalid reading cursor' });
+      whereClauses.push('id > ?');
+      params.push(cursor);
+    }
+
+    if (since) {
+      if (!Number.isFinite(Date.parse(since))) return res.status(400).json({ success: false, error: 'Invalid since timestamp' });
+      whereClauses.push('julianday(updated_at) >= julianday(?)');
+      params.push(since);
+    }
 
     if (date_from) {
       whereClauses.push('created_at >= ?');
@@ -48,8 +62,9 @@ router.get('/', async (req, res) => {
       orderBy = `${safeCol} ${safeDir}`;
     }
 
-    const sql = `SELECT id, systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at FROM readings ${whereSql} ORDER BY ${orderBy} LIMIT ?`;
-    params.push(parsedLimit);
+    if (after_id !== undefined) orderBy = 'id ASC';
+    const sql = `SELECT * FROM readings ${whereSql} ORDER BY ${orderBy}, id DESC LIMIT ? OFFSET ?`;
+    params.push(parsedLimit, parsedOffset);
 
     const readings = await runQuery(db, sql, params);
     res.json({ success: true, data: readings, count: readings.length });
@@ -150,15 +165,24 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ success: false, error: validation.error });
     }
 
-    const { systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm } = body;
+    const { systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, client_id } = body;
+    // A stable client ID makes retries safe when a response is lost in transit.
+    if (client_id) {
+      const existing = await getSingle(db, 'SELECT * FROM readings WHERE client_id = ?', [client_id]);
+      if (existing) return res.status(200).json({ success: true, data: existing });
+    }
+    const createdAt = body.created_at ? new Date(body.created_at).toISOString() : new Date().toISOString();
+    const updatedAt = new Date().toISOString();
 
     const lastId = await runInsert(db,
-      `INSERT INTO readings (systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [systolic, diastolic, heart_rate || null, medication_used || 0, medication_name || null, symptoms || null, notes || null, arm || null]
+      `INSERT INTO readings (systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at, client_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(client_id) DO NOTHING`,
+      [systolic, diastolic, heart_rate ?? null, medication_used ? 1 : 0, medication_name || null, symptoms || null, notes || null, arm || null, createdAt, updatedAt, client_id || null]
     );
 
-    const newReading = await getSingle(db, 'SELECT id, systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at FROM readings WHERE id = ?', [lastId]);
+    const newReading = client_id
+      ? await getSingle(db, 'SELECT * FROM readings WHERE client_id = ?', [client_id])
+      : await getSingle(db, 'SELECT * FROM readings WHERE id = ?', [lastId]);
     res.status(201).json({ success: true, data: newReading });
   } catch (err) {
     console.error('Error creating reading:', err);
@@ -200,9 +224,10 @@ router.put('/:id', async (req, res) => {
       return res.status(400).json({ success: false, error: 'No fields to update' });
     }
 
-    updates.push("updated_at = datetime('now')");
+    updates.push('updated_at = ?');
+    params.push(new Date().toISOString());
     params.push(req.params.id);
-    await db.run(`UPDATE readings SET ${updates.join(', ')} WHERE id = ?`, params);
+    await run(db, `UPDATE readings SET ${updates.join(', ')} WHERE id = ?`, params);
 
     const updatedReading = await getSingle(db, 'SELECT id, systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at FROM readings WHERE id = ?', [req.params.id]);
     res.json({ success: true, data: updatedReading });
@@ -222,7 +247,7 @@ router.delete('/:id', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Reading not found' });
     }
 
-    await db.run('DELETE FROM readings WHERE id = ?', [req.params.id]);
+    await run(db, 'DELETE FROM readings WHERE id = ?', [req.params.id]);
     res.json({ success: true, message: 'Reading deleted successfully' });
   } catch (err) {
     console.error('Error deleting reading:', err);

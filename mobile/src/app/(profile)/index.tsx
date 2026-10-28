@@ -20,6 +20,7 @@ import {
 } from "@/constants/server";
 import { useAppColors, spacing, radius, shadowCard } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { requestPermissions, scheduleDailyAlarm, cancelAlarm } from "@/services/notifications";
 
 const REMINDER_SETTINGS_KEY = "@pressao_arterial_reminders";
 
@@ -29,21 +30,19 @@ async function loadReminderSettings() {
     if (saved) {
       const parsed = JSON.parse(saved);
       return {
-        morningEnabled: parsed.morningEnabled !== false,
-        eveningEnabled: parsed.eveningEnabled !== false,
+        morningEnabled: parsed.morningEnabled === true,
+        eveningEnabled: parsed.eveningEnabled === true,
       };
     }
   } catch {}
-  return { morningEnabled: true, eveningEnabled: true };
+  return { morningEnabled: false, eveningEnabled: false };
 }
 
 async function saveReminderSettings(morning: boolean, evening: boolean) {
-  try {
-    await AsyncStorage.setItem(
+  await AsyncStorage.setItem(
       REMINDER_SETTINGS_KEY,
       JSON.stringify({ morningEnabled: morning, eveningEnabled: evening }),
     );
-  } catch {}
 }
 
 export default function SettingsScreen() {
@@ -75,16 +74,43 @@ export default function SettingsScreen() {
 
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const [morningEnabled, setMorningEnabled] = useState(true);
-  const [eveningEnabled, setEveningEnabled] = useState(true);
+  const [morningEnabled, setMorningEnabled] = useState(false);
+  const [eveningEnabled, setEveningEnabled] = useState(false);
   const [serverUrl, setServerUrlState] = useState("");
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [savingReminder, setSavingReminder] = useState(false);
 
   useEffect(() => {
     getServerUrl().then(setServerUrlState);
   }, []);
+
+  const handleReminder = async (period: "morning" | "evening", enabled: boolean) => {
+    if (loading || savingReminder) return;
+    setSavingReminder(true);
+    try {
+      const identifier = `reading-${period}`;
+      if (enabled) {
+        if (!await requestPermissions()) {
+          Alert.alert("Permissão necessária", "Ative as notificações nas configurações do dispositivo para receber lembretes.");
+          return;
+        }
+        await scheduleDailyAlarm(period === "morning" ? 8 : 20, 0, identifier);
+      } else {
+        await cancelAlarm(identifier);
+      }
+      const morning = period === "morning" ? enabled : morningEnabled;
+      const evening = period === "evening" ? enabled : eveningEnabled;
+      await saveReminderSettings(morning, evening);
+      setMorningEnabled(morning);
+      setEveningEnabled(evening);
+    } catch {
+      Alert.alert("Não foi possível alterar o lembrete", "Verifique as permissões de notificações e tente novamente.");
+    } finally {
+      setSavingReminder(false);
+    }
+  };
 
   useEffect(() => {
     loadReminderSettings().then((settings) => {
@@ -153,8 +179,7 @@ export default function SettingsScreen() {
 
   const handleResetServer = async () => {
     setServerError("");
-    await resetServerUrl();
-    setServerUrlState("");
+    setServerUrlState(await resetServerUrl());
     setShowServerConfig(false);
     Alert.alert("Sucesso", "URL do servidor restaurada para padrão!");
   };
@@ -207,16 +232,14 @@ export default function SettingsScreen() {
               <View style={{ marginLeft: spacing.sm }}>
                 <Text style={s.settingTitle}>Lembrete Matinal</Text>
                 <Text style={s.settingDesc}>
-                  Medição pela manhã
+                  Todos os dias às 08:00
                 </Text>
               </View>
             </View>
             <Switch
               value={morningEnabled}
-              onValueChange={(val) => {
-                setMorningEnabled(val);
-                saveReminderSettings(val, eveningEnabled);
-              }}
+              disabled={loading || savingReminder}
+              onValueChange={(val) => { void handleReminder("morning", val); }}
               trackColor={{ false: colors.separator, true: colors.systemGreen }}
               thumbColor={colors.onTint}
               accessibilityRole="switch"
@@ -232,16 +255,14 @@ export default function SettingsScreen() {
               <View style={{ marginLeft: spacing.sm }}>
                 <Text style={s.settingTitle}>Lembrete Noturno</Text>
                 <Text style={s.settingDesc}>
-                  Medição à noite
+                  Todos os dias às 20:00
                 </Text>
               </View>
             </View>
             <Switch
               value={eveningEnabled}
-              onValueChange={(val) => {
-                setEveningEnabled(val);
-                saveReminderSettings(morningEnabled, val);
-              }}
+              disabled={loading || savingReminder}
+              onValueChange={(val) => { void handleReminder("evening", val); }}
               trackColor={{ false: colors.separator, true: colors.systemGreen }}
               thumbColor={colors.onTint}
               accessibilityRole="switch"
@@ -307,7 +328,7 @@ export default function SettingsScreen() {
                 </Text>
               )}
               <View style={styles.serverActions}>
-                <TouchableOpacity style={[styles.serverBtn, styles.serverBtnCancel]} onPress={() => setShowServerConfig(false)} accessibilityRole="button" accessibilityLabel="Cancelar">
+                <TouchableOpacity style={[styles.serverBtn, styles.serverBtnCancel]} onPress={handleCancelServer} accessibilityRole="button" accessibilityLabel="Cancelar">
                   <Text style={s.serverBtnTextCancel}>Cancelar</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.serverBtn, styles.serverBtnSave]} onPress={handleSaveServer} accessibilityRole="button" accessibilityLabel="Salvar URL">
@@ -375,7 +396,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: `${c.systemRed}15`,
+    backgroundColor: String(c.systemRed) + "15",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -433,7 +454,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: `${c.systemBlue}10`,
+    backgroundColor: String(c.systemBlue) + "10",
     borderRadius: radius.md,
     padding: spacing.md,
     marginTop: spacing.md,
@@ -454,7 +475,7 @@ const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: `${c.systemBlue}10`,
+    backgroundColor: String(c.systemBlue) + "10",
     borderRadius: radius.md,
     padding: spacing.md,
     marginTop: spacing.sm,

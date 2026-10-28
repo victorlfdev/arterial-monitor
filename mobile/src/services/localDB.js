@@ -1,12 +1,25 @@
 import * as SQLite from 'expo-sqlite';
+import { prepareLocalSchema } from './local-schema';
 
 let db = null;
+let opening = null;
 
 export async function getDB() {
-  if (!db) {
-    db = await SQLite.openDatabaseAsync('bp-monitor.db');
+  if (db) return db;
+  if (!opening) {
+    opening = (async () => {
+      const database = await SQLite.openDatabaseAsync('bp-monitor.db');
+      try {
+        await prepareLocalSchema(database);
+        db = database;
+        return db;
+      } catch (error) {
+        await database.closeAsync();
+        throw error;
+      }
+    })().finally(() => { opening = null; });
   }
-  return db;
+  return opening;
 }
 
 export async function initializeDB() {
@@ -103,165 +116,120 @@ export async function initializeDB() {
 }
 
 export async function getAllReadings() {
-  const db = await getDB();
-  const results = await db.getAllAsync('SELECT * FROM readings ORDER BY created_at DESC');
-  const seen = new Map();
-  for (const row of results) {
-    const localKey = String(row.id);
-    const serverKey = row.server_id ? String(row.server_id) : null;
-    if (serverKey && !seen.has(serverKey)) {
-      seen.set(serverKey, row);
-    }
-    if (!seen.has(localKey)) {
-      seen.set(localKey, row);
-    }
-  }
-  return Array.from(seen.values())
-    .map(row => ({
-      id: row.id,
-      server_id: row.server_id || null,
-      systolic: row.systolic,
-      diastolic: row.diastolic,
-      heart_rate: row.heart_rate,
-      medication_used: row.medication_used,
-      medication_name: row.medication_name,
-      symptoms: row.symptoms,
-      notes: row.notes,
-      arm: row.arm,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      synced_at: row.synced_at,
-    }));
+  const database = await getDB();
+  return database.getAllAsync('SELECT * FROM readings WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC');
 }
 
 export async function getUnsyncedReadings() {
-  const db = await getDB();
-  const results = await db.getAllAsync(
-    "SELECT * FROM readings WHERE (synced_at IS NULL OR synced_at = '') AND server_id IS NULL ORDER BY created_at ASC"
-  );
-  return results.map(row => ({
-    id: row.id,
-    systolic: row.systolic,
-    diastolic: row.diastolic,
-    heart_rate: row.heart_rate,
-    medication_used: row.medication_used,
-    medication_name: row.medication_name,
-    symptoms: row.symptoms,
-    notes: row.notes,
-    arm: row.arm,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  }));
+  const database = await getDB();
+  const rows = await database.getAllAsync("SELECT * FROM readings WHERE (synced_at IS NULL OR synced_at = '') AND deleted_at IS NULL ORDER BY created_at ASC");
+  for (const row of rows) {
+    if (!row.client_id) {
+      row.client_id = createClientId();
+      await database.runAsync('UPDATE readings SET client_id = ? WHERE id = ?', [row.client_id, row.id]);
+    }
+  }
+  return rows;
+}
+
+function createClientId() {
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+}
+
+function validateReading(data) {
+  if (!Number.isInteger(data.systolic) || data.systolic < 20 || data.systolic > 500) {
+    throw new Error('Pressão sistólica inválida. Use um número inteiro entre 20 e 500 mmHg.');
+  }
+  if (!Number.isInteger(data.diastolic) || data.diastolic < 10 || data.diastolic > 300) {
+    throw new Error('Pressão diastólica inválida. Use um número inteiro entre 10 e 300 mmHg.');
+  }
+  if (data.systolic <= data.diastolic) throw new Error('A pressão sistólica deve ser maior que a diastólica.');
+  if (data.heart_rate != null && (!Number.isInteger(data.heart_rate) || data.heart_rate < 20 || data.heart_rate > 300)) {
+    throw new Error('Frequência cardíaca inválida. Use um número inteiro entre 20 e 300 bpm.');
+  }
 }
 
 export async function saveReading(reading) {
-  const db = await getDB();
-  const { id, server_id, ...data } = reading;
-  const now = new Date().toISOString();
-
-  if (data.systolic !== undefined && (data.systolic < 20 || data.systolic > 500)) {
-    throw new Error(`Valor inválido para pressão sistólica: ${data.systolic}. Deve estar entre 20 e 500 mmHg.`);
-  }
-  if (data.diastolic !== undefined && (data.diastolic < 10 || data.diastolic > 300)) {
-    throw new Error(`Valor inválido para pressão diastólica: ${data.diastolic}. Deve estar entre 10 e 300 mmHg.`);
-  }
-  if (data.systolic !== undefined && data.diastolic !== undefined && data.systolic <= data.diastolic) {
-    throw new Error(`A pressão sistólica (${data.systolic}) deve ser maior que a diastólica (${data.diastolic}).`);
-  }
-  if (data.heart_rate !== undefined && (data.heart_rate < 20 || data.heart_rate > 300)) {
-    throw new Error(`Valor inválido para frequência cardíaca: ${data.heart_rate}. Deve estar entre 20 e 300 bpm.`);
-  }
-
-  if (id && server_id) {
-    await db.runAsync(
-      `UPDATE readings SET systolic = ?, diastolic = ?, heart_rate = ?, medication_used = ?, medication_name = ?, symptoms = ?, notes = ?, arm = ?, updated_at = ?, synced_at = NULL WHERE server_id = ?`,
-      [data.systolic, data.diastolic, data.heart_rate, data.medication_used, data.medication_name, data.symptoms, data.notes, data.arm || null, now, server_id]
+  const database = await getDB();
+  const existing = reading.id == null ? null : (await database.getAllAsync('SELECT * FROM readings WHERE id = ? AND deleted_at IS NULL', [reading.id]))[0];
+  if (reading.id != null && !existing) throw new Error('Medição não encontrada.');
+  const data = { ...existing, ...reading };
+  validateReading(data);
+  const now = new Date(Math.max(Date.now(), existing ? Date.parse(existing.updated_at) + 1 || 0 : 0)).toISOString();
+  const values = [
+    data.systolic, data.diastolic, data.heart_rate ?? null, data.medication_used ? 1 : 0,
+    data.medication_name ?? null, data.symptoms ?? null, data.notes ?? null, data.arm || null,
+  ];
+  if (existing) {
+    await database.runAsync(
+      'UPDATE readings SET systolic = ?, diastolic = ?, heart_rate = ?, medication_used = ?, medication_name = ?, symptoms = ?, notes = ?, arm = ?, updated_at = ?, synced_at = NULL WHERE id = ?',
+      [...values, now, existing.id]
     );
-    return id;
-  } else if (id && !server_id) {
-    await db.runAsync(
-      `UPDATE readings SET systolic = ?, diastolic = ?, heart_rate = ?, medication_used = ?, medication_name = ?, symptoms = ?, notes = ?, arm = ?, updated_at = ?, synced_at = NULL WHERE id = ?`,
-      [data.systolic, data.diastolic, data.heart_rate, data.medication_used, data.medication_name, data.symptoms, data.notes, data.arm || null, now, id]
-    );
-    return id;
-  } else {
-    const result = await db.runAsync(
-      `INSERT INTO readings (server_id, systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [server_id, data.systolic, data.diastolic, data.heart_rate, data.medication_used, data.medication_name, data.symptoms, data.notes, data.arm || null, now, now]
-    );
-    return result.lastInsertRowId;
+    return existing.id;
   }
+  const result = await database.runAsync(
+    'INSERT INTO readings (systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at, server_id, synced_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [...values, data.created_at || now, now, data.server_id ?? null, null, data.client_id || createClientId()]
+  );
+  return result.lastInsertRowId;
 }
 
 export async function syncToLocal(readings) {
-  const db = await getDB();
+  const database = await getDB();
   const now = new Date().toISOString();
-
   for (const reading of readings) {
-    let existing = await db.getAllAsync('SELECT * FROM readings WHERE server_id = ?', [reading.id]);
-
-    if (existing.length > 0) {
-      const localId = existing[0].id;
-      await db.runAsync(
-        `UPDATE readings SET systolic = ?, diastolic = ?, heart_rate = ?, medication_used = ?, medication_name = ?, symptoms = ?, notes = ?, arm = ?, updated_at = ?, synced_at = ?, server_id = ? WHERE id = ?`,
-        [
-          reading.systolic,
-          reading.diastolic,
-          reading.heart_rate,
-          reading.medication_used,
-          reading.medication_name,
-          reading.symptoms,
-          reading.notes,
-          reading.arm || null,
-          reading.updated_at || now,
-          now,
-          reading.id,
-          localId,
-        ]
+    const existing = (await database.getAllAsync('SELECT * FROM readings WHERE server_id = ? OR (client_id IS NOT NULL AND client_id = ?)', [reading.id, reading.client_id ?? null]))[0];
+    // Preserve local edits and durable deletion requests.
+    if (existing && (existing.deleted_at || !existing.synced_at)) continue;
+    const values = [
+      reading.systolic, reading.diastolic, reading.heart_rate ?? null, reading.medication_used ? 1 : 0,
+      reading.medication_name ?? null, reading.symptoms ?? null, reading.notes ?? null,
+      reading.arm || null, reading.created_at, reading.updated_at || reading.created_at, now,
+    ];
+    if (existing) {
+      await database.runAsync(
+        'UPDATE readings SET systolic = ?, diastolic = ?, heart_rate = ?, medication_used = ?, medication_name = ?, symptoms = ?, notes = ?, arm = ?, created_at = ?, updated_at = ?, synced_at = ? WHERE id = ? AND deleted_at IS NULL AND synced_at IS NOT NULL',
+        [...values, existing.id]
       );
     } else {
-      await db.runAsync(
-        `INSERT INTO readings (server_id, systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          reading.id,
-          reading.systolic,
-          reading.diastolic,
-          reading.heart_rate,
-          reading.medication_used,
-          reading.medication_name,
-          reading.symptoms,
-          reading.notes,
-          reading.arm || null,
-          reading.created_at,
-          reading.updated_at,
-          now,
-        ]
+      await database.runAsync(
+        'INSERT INTO readings (systolic, diastolic, heart_rate, medication_used, medication_name, symptoms, notes, arm, created_at, updated_at, synced_at, server_id, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [...values, reading.id, reading.client_id ?? null]
       );
     }
   }
 }
 
-export async function markSynced(localId, serverId) {
-  const db = await getDB();
-  const now = new Date().toISOString();
-  await db.runAsync(
-    'UPDATE readings SET synced_at = ?, server_id = ? WHERE id = ?',
-    [now, serverId, localId]
+export async function markSynced(localId, serverId, expectedUpdatedAt) {
+  const database = await getDB();
+  await database.runAsync(
+    'UPDATE readings SET server_id = ?, synced_at = CASE WHEN deleted_at IS NULL AND (? IS NULL OR updated_at = ?) THEN ? ELSE NULL END WHERE id = ?',
+    [serverId, expectedUpdatedAt ?? null, expectedUpdatedAt ?? null, new Date().toISOString(), localId]
   );
 }
 
 export async function deleteLocalReading(id) {
-  const db = await getDB();
-  await db.runAsync('DELETE FROM readings WHERE id = ?', [id]);
+  const database = await getDB();
+  await database.runAsync('UPDATE readings SET deleted_at = ?, synced_at = NULL WHERE id = ?', [new Date().toISOString(), id]);
+}
+
+export async function getPendingDeletions() {
+  const database = await getDB();
+  return database.getAllAsync('SELECT * FROM readings WHERE deleted_at IS NOT NULL');
+}
+
+export async function completeDeletion(id) {
+  const database = await getDB();
+  await database.runAsync('DELETE FROM readings WHERE id = ? AND deleted_at IS NOT NULL', [id]);
 }
 
 export async function deleteLocalReadingByServerId(serverId) {
-  const db = await getDB();
-  const result = await db.runAsync('DELETE FROM readings WHERE server_id = ?', [serverId]);
+  const database = await getDB();
+  const result = await database.runAsync('DELETE FROM readings WHERE server_id = ?', [serverId]);
   return result.changes;
 }
 
 export async function clearLocalData() {
-  const db = await getDB();
-  await db.runAsync('DELETE FROM readings');
+  const database = await getDB();
+  await database.runAsync('DELETE FROM readings');
 }

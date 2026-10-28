@@ -1,59 +1,36 @@
-'use strict';
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(),
+}));
+const storage = require('@react-native-async-storage/async-storage');
+const { getServerUrl, setServerUrl, resetServerUrl, normalizeServerUrl, DEFAULT_SERVER_URL } = require('../server');
+const originalEnv = process.env.EXPO_PUBLIC_SERVER_URL;
+beforeEach(() => {
+  jest.resetAllMocks();
+  delete process.env.EXPO_PUBLIC_SERVER_URL;
+});
+afterAll(() => {
+  if (originalEnv === undefined) delete process.env.EXPO_PUBLIC_SERVER_URL;
+  else process.env.EXPO_PUBLIC_SERVER_URL = originalEnv;
+});
 
-// Test constants without importing the module (which has native dependencies)
-describe('server.js constants', () => {
-  const DEFAULT_SERVER_URL = 'http://100.76.124.1:3001';
-  const SERVER_URL_STORAGE_KEY = '@pressao_arterial_server_url';
-
-  describe('DEFAULT_SERVER_URL', () => {
-    it('has correct default value', () => {
-      expect(DEFAULT_SERVER_URL).toBe('http://100.76.124.1:3001');
-    });
-  });
-
-  describe('SERVER_URL_STORAGE_KEY', () => {
-    it('has correct storage key', () => {
-      expect(SERVER_URL_STORAGE_KEY).toBe('@pressao_arterial_server_url');
-    });
-  });
-
-  describe('getServerUrl logic', () => {
-    it('should prefer EXPO_PUBLIC_SERVER_URL env variable', () => {
-      const envUrl = 'http://custom-server:3000';
-      const result = envUrl.startsWith('http') ? envUrl : `http://${envUrl}`;
-      expect(result).toBe('http://custom-server:3000');
-    });
-
-    it('should normalize URL without http:// prefix', () => {
-      const url = 'custom-server:3000';
-      const result = url.startsWith('http') ? url : `http://${url}`;
-      expect(result).toBe('http://custom-server:3000');
-    });
-
-    it('should preserve URL with http:// prefix', () => {
-      const url = 'http://existing-url:3000';
-      const result = url.startsWith('http') ? url : `http://${url}`;
-      expect(result).toBe('http://existing-url:3000');
-    });
-  });
-
-  describe('setServerUrl logic', () => {
-    it('should normalize URL and return it', () => {
-      const url = 'new-server:3000';
-      const normalized = url.startsWith('http') ? url : `http://${url}`;
-      expect(normalized).toBe('http://new-server:3000');
-    });
-
-    it('should preserve URL with http:// prefix', () => {
-      const url = 'http://existing-url:3000';
-      const normalized = url.startsWith('http') ? url : `http://${url}`;
-      expect(normalized).toBe('http://existing-url:3000');
-    });
-  });
-
-  describe('resetServerUrl logic', () => {
-    it('should return default URL', () => {
-      expect(DEFAULT_SERVER_URL).toBe('http://100.76.124.1:3001');
-    });
-  });
+test('uses the default when no server is configured', async () => {
+  expect(await getServerUrl()).toBe(DEFAULT_SERVER_URL);
+});
+test('preserves the HTTPS scheme of an environment URL', async () => {
+  process.env.EXPO_PUBLIC_SERVER_URL = 'https://example.com/';
+  expect(await getServerUrl()).toBe('https://example.com');
+});
+test('saved settings override build defaults and reset returns the effective default', async () => {
+  process.env.EXPO_PUBLIC_SERVER_URL = 'https://build.example';
+  storage.getItem.mockResolvedValue('http://saved.example:3001');
+  expect(await getServerUrl()).toBe('http://saved.example:3001');
+  expect(await resetServerUrl()).toBe('https://build.example');
+  expect(storage.removeItem).toHaveBeenCalled();
+});
+test('normalizes hostnames, whitespace, trailing slashes and path prefixes', async () => {
+  expect(await setServerUrl(' localhost:3001/ ')).toBe('http://localhost:3001');
+  expect(normalizeServerUrl('https://example.com/bp/')).toBe('https://example.com/bp');
+});
+test.each(['ftp://example.com', 'https://user:password@example.com', 'https://example.com?x=1', 'https://example.com#hash', ''])('rejects an invalid server URL: %s', value => {
+  expect(() => normalizeServerUrl(value)).toThrow();
 });

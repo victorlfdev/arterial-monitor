@@ -12,6 +12,7 @@ import useAppStore from "@/store/useAppStore";
 import { useAppColors, spacing, radius, shadowCard } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
 import { showToast } from "@/components/ui/snackbar";
+import { readingStreaks } from "@/lib/readingStats";
 
 export default function ConquistasScreen() {
   const colors = useAppColors();
@@ -19,7 +20,7 @@ export default function ConquistasScreen() {
   const fontScale = useFontScale();
   const { readings, fetchReadings } = useAppStore();
   const count = readings.length;
-  const has7DayStreak = count >= 7;
+  const has7DayStreak = useMemo(() => readingStreaks(readings).longest >= 7, [readings]);
   const has100Readings = count >= 100;
   const hasFirstReading = count >= 1;
 
@@ -37,7 +38,7 @@ export default function ConquistasScreen() {
 
   useEffect(() => {
     fetchReadings();
-  }, []);
+  }, [fetchReadings]);
 
   const styles = useMemo(() => createStyles(colors), [colors]);
 

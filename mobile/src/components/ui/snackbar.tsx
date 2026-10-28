@@ -5,11 +5,11 @@ import {
   Text,
   TouchableOpacity,
   ViewStyle,
-  ColorValue,
 } from "react-native";
 import { Icon } from "./Icon";
 import { useAppColors, spacing, radius } from "@/theme";
 import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ToastType = "success" | "error" | "info";
 
@@ -22,6 +22,8 @@ interface ToastEntry {
 }
 
 const queue: ToastEntry[] = [];
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach(listener => listener());
 let nextId = 0;
 
 export function showToast({
@@ -37,9 +39,11 @@ export function showToast({
 }): number {
   const id = ++nextId;
   queue.push({ id, message, type, actionLabel, onAction });
+  notify();
   setTimeout(() => {
     const idx = queue.findIndex((t) => t.id === id);
     if (idx !== -1) queue.splice(idx, 1);
+    notify();
   }, 3500);
   return id;
 }
@@ -53,21 +57,20 @@ export function SnackbarProvider({
 }: SnackbarProviderProps) {
   const colors = useAppColors();
   const fontScale = useFontScale();
-  const [entries, setEntries] = React.useState<ToastEntry[]>([]);
+  const insets = useSafeAreaInsets();
+  const [entries, setEntries] = React.useState<ToastEntry[]>(() => [...queue]);
 
   useEffect(() => {
-    const poll = setInterval(() => {
-      setEntries([...queue]);
-    }, 400);
-    return () => clearInterval(poll);
+    const update = () => setEntries([...queue]);
+    listeners.add(update);
+    update();
+    return () => { listeners.delete(update); };
   }, []);
 
-  if (entries.length === 0) return null;
-
-  const fs = (base: number) => scaleFont(base, fontScale);
   const styles = useMemo(
-    () =>
-      StyleSheet.create({
+    () => {
+      const fs = (base: number) => scaleFont(base, fontScale);
+      return StyleSheet.create({
         container: {
           position: "absolute",
           top: 0,
@@ -105,41 +108,45 @@ export function SnackbarProvider({
           fontSize: fs(14),
           fontWeight: "600" as const,
         },
-      }),
-    [colors, fontScale]
+      });
+    },
+    [fontScale]
   );
+
+  if (entries.length === 0) return null;
 
   const typeConfig: Record<
     ToastType,
-    { color: string; icon: string }
+    { color: typeof colors.systemGreen; icon: string }
   > = {
     success: {
-      color: (colors.systemGreen as string) || "#34C759",
-      icon: "checkmark-circle",
+      color: colors.systemGreen,
+      icon: "checkmarkCircle",
     },
     error: {
-      color: (colors.systemRed as string) || "#FF3B30",
-      icon: "close-circle",
+      color: colors.systemRed,
+      icon: "alert-circle-outline",
     },
     info: {
-      color: (colors.systemBlue as string) || "#0A84FF",
-      icon: "information-circle",
+      color: colors.systemBlue,
+      icon: "notifications",
     },
   };
 
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View pointerEvents="box-none" style={[styles.container, { top: insets.top }, containerStyle]}>
       {entries.map((entry) => {
         const cfg = typeConfig[entry.type];
         return (
           <View
             key={entry.id}
-            style={[styles.inner, { backgroundColor: cfg.color + "18" }]}
+            style={[styles.inner, { backgroundColor: colors.secondarySystemBackground }]}
           >
             <View style={styles.iconWrap}>
               <Icon name={cfg.icon} size={20} color={cfg.color} />
             </View>
             <Text
+              accessibilityLiveRegion="polite"
               style={[styles.text, { color: cfg.color }]}
               numberOfLines={2}
             >

@@ -41,7 +41,7 @@ router.post('/', async (req, res) => {
     const body = sanitizeMedicationInput(req.body);
     const { name } = body;
 
-    if (!name) {
+    if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ success: false, error: 'Medication name is required' });
     }
 
@@ -49,6 +49,7 @@ router.post('/', async (req, res) => {
     const medication = await getSingle(db, 'SELECT id, name, created_at FROM medications WHERE id = ?', [lastId]);
     res.status(201).json({ success: true, data: medication });
   } catch (err) {
+    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ success: false, error: 'Medication name already exists' });
     console.error('Error creating medication:', err);
     res.status(500).json({ success: false, error: 'Error creating medication' });
   }
@@ -67,7 +68,7 @@ router.put('/:id', async (req, res) => {
     const body = sanitizeMedicationInput(req.body);
     const { name } = body;
 
-    if (!name) {
+    if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ success: false, error: 'Medication name is required' });
     }
 
@@ -75,6 +76,7 @@ router.put('/:id', async (req, res) => {
     const updated = await getSingle(db, 'SELECT id, name, created_at FROM medications WHERE id = ?', [req.params.id]);
     res.json({ success: true, data: updated });
   } catch (err) {
+    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ success: false, error: 'Medication name already exists' });
     console.error('Error updating medication:', err);
     res.status(500).json({ success: false, error: 'Error updating medication' });
   }

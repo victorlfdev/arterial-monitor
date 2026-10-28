@@ -25,9 +25,6 @@ export default function RootLayout() {
       <NativeTabs
         backgroundColor={colors.systemBackground}
         iconColor={{ default: colors.secondaryLabel, selected: colors.coral }}
-        screenOptions={{
-          headerTintColor: colors.label,
-        }}
       >
         <NativeTabs.Trigger name="(home)">
           <NativeTabs.Trigger.Icon sf="house.fill" md="home" />
@@ -36,7 +33,7 @@ export default function RootLayout() {
         <NativeTabs.Trigger name="(graficos)">
           {/* @ts-expect-error - SF Symbols types are incomplete */}
           <NativeTabs.Trigger.Icon sf="chart.line" md="trending_up" />
-          <NativeTabs.Trigger.Label>Gráfico</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Label>Histórico</NativeTabs.Trigger.Label>
         </NativeTabs.Trigger>
         <NativeTabs.Trigger name="(conquistas)">
           <NativeTabs.Trigger.Icon sf="trophy" md="emoji_events" />

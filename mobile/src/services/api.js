@@ -1,26 +1,29 @@
 import { getServerUrl } from '../constants/server';
 
-async function fetchAPI(endpoint, options = {}) {
-  const url = `${await getServerUrl()}/api${endpoint}`;
-
-  const defaultOptions = {
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  };
-
-  if (options.body) {
-    options.body = JSON.stringify(options.body);
-  }
-
+async function request(endpoint, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await fetch(url, { ...defaultOptions, ...options });
+    const response = await fetch(`${await getServerUrl()}${endpoint}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...options.headers },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: controller.signal,
+    });
     const data = await response.json();
+    if (!response.ok || data.success === false) {
+      const error = new Error(data.error || `Erro HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return data;
-  } catch (error) {
-    console.error('API Error:', error);
-    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
+}
+
+function fetchAPI(endpoint, options) {
+  return request(`/api${endpoint}`, options);
 }
 
 export async function getReadings(since, limit = 100, filters = {}) {
@@ -31,6 +34,8 @@ export async function getReadings(since, limit = 100, filters = {}) {
   if (filters.date_from) params.append('date_from', filters.date_from);
   if (filters.date_to) params.append('date_to', filters.date_to);
   if (filters.pressure_order) params.append('pressure_order', filters.pressure_order);
+  if (filters.offset != null) params.append('offset', String(filters.offset));
+  if (filters.after_id != null) params.append('after_id', String(filters.after_id));
 
   return fetchAPI(`/readings?${params.toString()}`);
 }
@@ -94,8 +99,7 @@ export async function deleteMedication(id) {
 
 export async function checkHealth() {
   try {
-    const response = await fetch(`${await getServerUrl()}/health`);
-    const data = await response.json();
+    const data = await request('/health');
     return data.status === 'ok';
   } catch {
     return false;

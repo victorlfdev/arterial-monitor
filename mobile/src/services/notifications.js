@@ -1,6 +1,12 @@
 export async function requestPermissions() {
   try {
     const Notifications = await import('expo-notifications');
+    if (Notifications.setNotificationChannelAsync) {
+      await Notifications.setNotificationChannelAsync('readings', {
+        name: 'Lembretes de medição',
+        importance: Notifications.AndroidImportance.DEFAULT,
+      });
+    }
     const { status } = await Notifications.requestPermissionsAsync();
     return status === 'granted';
   } catch {
@@ -9,22 +15,20 @@ export async function requestPermissions() {
 }
 
 export async function scheduleDailyAlarm(hour, minute, identifier) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    throw new Error('Horário de lembrete inválido.');
+  }
   try {
     const Notifications = await import('expo-notifications');
 
     const triggerConfig = {
+      type: Notifications.SchedulableTriggerInputTypes.DAILY,
       hour,
       minute,
+      channelId: 'readings',
     };
 
-    if (Notifications.SchedulableTriggerInputTypes?.EVERY_DAY) {
-      triggerConfig.type = Notifications.SchedulableTriggerInputTypes.EVERY_DAY;
-    } else {
-      triggerConfig.type = 'second';
-      triggerConfig.seconds = 86400;
-    }
-
-    await Notifications.scheduleNotificationAsync({
+    return await Notifications.scheduleNotificationAsync({
       content: {
         title: '⏰ Hora da medição!',
         body: 'Registre sua pressão arterial no app',
@@ -32,17 +36,17 @@ export async function scheduleDailyAlarm(hour, minute, identifier) {
       trigger: triggerConfig,
       identifier,
     });
-  } catch {
-    console.log('Notificações não disponíveis no Expo Go');
+  } catch (error) {
+    throw new Error('Não foi possível agendar o lembrete. Verifique as permissões de notificações.', { cause: error });
   }
 }
 
 export async function cancelAlarm(identifier) {
   try {
     const Notifications = await import('expo-notifications');
-    await Notifications.cancelNotificationAsync(identifier);
-  } catch {
-    console.log('Notificações não disponíveis no Expo Go');
+    await Notifications.cancelScheduledNotificationAsync(identifier);
+  } catch (error) {
+    throw new Error('Não foi possível cancelar o lembrete.', { cause: error });
   }
 }
 

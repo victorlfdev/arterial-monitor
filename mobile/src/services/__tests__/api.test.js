@@ -23,7 +23,7 @@ describe('api.js', () => {
 
   beforeEach(() => {
     mockFetch.mockImplementation(() =>
-      Promise.resolve({ json: () => Promise.resolve({ success: true, data: [] }) })
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: [] }) })
     );
     global.fetch = mockFetch;
   });
@@ -69,7 +69,7 @@ describe('api.js', () => {
   describe('getReading', () => {
     it('fetches single reading by id', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
       );
       const { getReading } = require('../api');
       const result = await getReading(1);
@@ -85,7 +85,7 @@ describe('api.js', () => {
   describe('createReading', () => {
     it('sends POST with body', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
       );
       const { createReading } = require('../api');
       await createReading({ systolic: 120, diastolic: 80 });
@@ -103,7 +103,7 @@ describe('api.js', () => {
   describe('updateReading', () => {
     it('sends PUT with body', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: { id: 1 } }) })
       );
       const { updateReading } = require('../api');
       await updateReading(1, { systolic: 130 });
@@ -121,7 +121,7 @@ describe('api.js', () => {
   describe('deleteReading', () => {
     it('sends DELETE', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) })
       );
       const { deleteReading } = require('../api');
       await deleteReading(1);
@@ -148,7 +148,7 @@ describe('api.js', () => {
   describe('createMedication', () => {
     it('sends POST with name', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true, data: { id: 1, name: 'Test' } }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: { id: 1, name: 'Test' } }) })
       );
       const { createMedication } = require('../api');
       await createMedication('Test');
@@ -166,7 +166,7 @@ describe('api.js', () => {
   describe('updateMedication', () => {
     it('sends PUT with name', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true, data: { id: 1, name: 'New' } }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true, data: { id: 1, name: 'New' } }) })
       );
       const { updateMedication } = require('../api');
       await updateMedication(1, 'New');
@@ -184,7 +184,7 @@ describe('api.js', () => {
   describe('deleteMedication', () => {
     it('sends DELETE', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ success: true }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) })
       );
       const { deleteMedication } = require('../api');
       await deleteMedication(1);
@@ -197,9 +197,13 @@ describe('api.js', () => {
   });
 
   describe('checkHealth', () => {
+    it('returns false on an HTTP failure even when the response body says ok', async () => {
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ status: 'ok' }) });
+      expect(await require('../api').checkHealth()).toBe(false);
+    });
     it('returns true when health is ok', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ status: 'ok' }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ status: 'ok' }) })
       );
       const { checkHealth } = require('../api');
       const result = await checkHealth();
@@ -208,7 +212,7 @@ describe('api.js', () => {
 
     it('returns false when health is not ok', async () => {
       mockFetch.mockImplementation(() =>
-        Promise.resolve({ json: () => Promise.resolve({ status: 'error' }) })
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ status: 'error' }) })
       );
       const { checkHealth } = require('../api');
       const result = await checkHealth();
@@ -221,5 +225,23 @@ describe('api.js', () => {
       const result = await checkHealth();
       expect(result).toBe(false);
     });
+  });
+
+  it('rejects HTTP errors and preserves their status for synchronization', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ success: false, error: 'not found' }) });
+    await expect(require('../api').deleteReading(99)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('aborts a stalled request and clears its timeout', async () => {
+    jest.useFakeTimers();
+    mockFetch.mockImplementationOnce((_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }));
+    const pending = require('../api').getReadings();
+    const assertion = expect(pending).rejects.toThrow('aborted');
+    await jest.advanceTimersByTimeAsync(10000);
+    await assertion;
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
   });
 });

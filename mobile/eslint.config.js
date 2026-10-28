@@ -6,5 +6,11 @@ module.exports = defineConfig([
   expoConfig,
   {
     ignores: ["dist/*"],
+  },
+  {
+    files: ["**/__tests__/**/*.[jt]s?(x)"],
+    languageOptions: {
+      globals: Object.fromEntries(['jest', 'describe', 'it', 'test', 'expect', 'beforeAll', 'beforeEach', 'afterAll', 'afterEach'].map(name => [name, 'readonly'])),
+    },
   }
 ]);

@@ -1,56 +1,48 @@
-# Welcome to your Expo app 👋
+# PressãoViva — aplicativo mobile
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplicativo Expo SDK 57 / React Native 0.86.3 para registrar e acompanhar medições de pressão arterial. A interface está em português e os dados são persistidos primeiro no SQLite local.
 
-## Get started
+## Desenvolvimento
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Use Node 24 LTS (mínimo 22.13) e execute neste diretório:
 
 ```bash
-npm run reset-project
+npm ci
+npm start
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Copie `.env.example` para `.env` para definir `EXPO_PUBLIC_SERVER_URL`. Em um celular, informe o IP ou hostname do computador que executa a API. A URL salva em Perfil tem prioridade sobre o valor do build. O aplicativo aceita URLs HTTP e HTTPS e funciona sem conexão para consultar, criar, editar e excluir medições.
 
-### Other setup steps
+```bash
+npm run android
+npm run ios
+npm run web
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+O fluxo principal é nativo. Notificações locais dependem da permissão do sistema; os controles do Perfil agendam lembretes às 08:00 e 20:00 no horário do dispositivo. Um development build é necessário para recursos nativos que não estejam disponíveis no Expo Go instalado.
 
-## Learn more
+## Verificação
 
-To learn more about developing your project with Expo, look at the following resources:
+```bash
+npm test -- --runInBand
+npm run typecheck
+npm run lint
+npx expo install --check
+npx expo export --platform android --output-dir dist
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+Jest usa o preset `jest-expo`. Os testes de persistência executam SQL real em SQLite em memória via `node:sqlite`; módulos de notificações são simulados. Isso não substitui testes de permissões, horários de entrega e aparência em aparelhos Android e iOS.
 
-## Join the community
+## Organização
 
-Join our community of developers creating universal apps.
+- `src/app`: navegação e telas com Expo Router.
+- `src/services/local-schema.js`: preparação aditiva e transacional de bancos antigos.
+- `src/services/localDB.js`: persistência, fila de alterações e exclusões pendentes.
+- `src/services/sync.js`: envio por identidade do servidor, repetição idempotente e download paginado por cursor.
+- `src/store/useAppStore.js`: estado da interface; leitura local antes da rede.
+- `src/lib/readingStats.js`: estatísticas locais e sequências por dia de calendário.
+- `src/theme`: cores e tokens do visual existente.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+A migração aditiva roda antes do inicializador legado e mantém os dados existentes. Uma resposta limitada da API não é usada para excluir medições locais. Exclusões feitas diretamente por outro cliente no servidor ainda não são propagadas como eventos de exclusão para este dispositivo.
+
+Veja a [documentação geral](../README.md) e o [relatório de revisão](../REVIEW_2026-10-28.md).
