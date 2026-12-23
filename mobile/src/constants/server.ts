@@ -18,7 +18,7 @@ export function normalizeServerUrl(value: string): string {
   return url.toString().replace(/\/+$/, '');
 }
 
-function defaultServerUrl(): string {
+export function defaultServerUrl(): string {
   return normalizeServerUrl(process.env.EXPO_PUBLIC_SERVER_URL || DEFAULT_SERVER_URL);
 }
 
