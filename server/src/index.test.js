@@ -1,29 +1,28 @@
 const request = require('supertest');
 const fs = require('fs');
 const path = require('path');
-const { loadApp, cleanup, tempDir, upsert } = require('../test/helpers');
+const { loadApp, signIn, cleanup, tempDir, upsert } = require('../test/helpers');
 
 afterEach(cleanup);
 
 const silenceErrors = () => jest.spyOn(console, 'error').mockImplementation(() => {});
 
 describe('health', () => {
-  test('returns the database id and a correlation ID', async () => {
+  test('returns only the status and a correlation ID', async () => {
     const { app } = loadApp();
     const response = await request(app).get('/health');
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: 'ok', timestamp: expect.any(String), database_id: expect.stringMatching(/^[a-f\d-]{36}$/) });
+    expect(response.body).toEqual({ status: 'ok', timestamp: expect.any(String) });
     expect(response.headers['x-request-id']).toMatch(/^[a-f\d-]{36}$/);
-    expect((await request(app).get('/api/sync')).body.database_id).toBe(response.body.database_id);
   });
 
   test('is 503 when the database cannot be opened, and recovers', async () => {
     const log = silenceErrors();
     const { app, dataDir } = loadApp();
-    fs.writeFileSync(path.join(dataDir, 'readings.db'), 'isto não é um banco SQLite'.repeat(100));
+    fs.writeFileSync(path.join(dataDir, 'contas.db'), 'isto não é um banco SQLite'.repeat(100));
     expect((await request(app).get('/health')).status).toBe(503);
-    expect((await request(app).get('/api/readings')).status).toBe(500);
-    fs.rmSync(path.join(dataDir, 'readings.db'));
+    expect((await request(app).get('/api/readings').set('Authorization', `Bearer ${'a'.repeat(43)}`)).status).toBe(500);
+    fs.rmSync(path.join(dataDir, 'contas.db'));
     expect((await request(app).get('/health')).status).toBe(200);
     log.mockRestore();
   });
@@ -31,16 +30,18 @@ describe('health', () => {
   test('is 503 when an open connection stops working', async () => {
     const log = silenceErrors();
     const { app, database } = loadApp();
-    const db = await database.getDb();
+    const db = await database.accountsDb.getDb();
     await new Promise(resolve => db.close(resolve));
     expect((await request(app).get('/health')).status).toBe(503);
     log.mockRestore();
   });
 });
 
-describe('token', () => {
+describe('session', () => {
   test('protects everything under /api but not /health', async () => {
-    const { app } = loadApp({ API_TOKEN: ' segredo ' });
+    const context = loadApp();
+    const { app } = context;
+    const { api } = await signIn(context);
     for (const call of [request(app).get('/api/readings'), request(app).post('/api/sync').send({ changes: [upsert()] }),
       request(app).get('/api/medications').set('Authorization', 'Bearer errado'), request(app).get('/api/nada')]) {
       const res = await call;
@@ -48,7 +49,7 @@ describe('token', () => {
       expect(res.body.code).toBe('unauthorized');
     }
     expect((await request(app).get('/health')).status).toBe(200);
-    expect((await request(app).get('/api/readings').set('Authorization', 'Bearer segredo')).status).toBe(200);
+    expect((await api.get('/api/readings')).status).toBe(200);
   });
 });
 
@@ -86,7 +87,7 @@ test('CORS allows no origin by default and only the listed ones', async () => {
   const origin = 'http://localhost:8081';
   const closed = await request(loadApp().app).get('/').set('Origin', origin);
   expect(closed.headers['access-control-allow-origin']).toBeUndefined();
-  const { app } = loadApp({ CORS_ORIGINS: `http://outro, ${origin}`, API_TOKEN: 'x' });
+  const { app } = loadApp({ CORS_ORIGINS: `http://outro, ${origin}` });
   const preflight = await request(app).options('/api/sync').set('Origin', origin)
     .set('Access-Control-Request-Method', 'POST').set('Access-Control-Request-Headers', 'authorization,content-type');
   expect(preflight.status).toBe(204);
@@ -96,29 +97,29 @@ test('CORS allows no origin by default and only the listed ones', async () => {
 });
 
 test('the access log has neither query string nor full IP', async () => {
-  const { app } = loadApp();
+  const { api, token } = await signIn(loadApp());
   const write = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  await request(app).get('/api/readings?medication_name=Losartana');
+  await api.get('/api/readings?medication_name=Losartana');
   const lines = write.mock.calls.map(([text]) => String(text)).join('');
   write.mockRestore();
   expect(lines).toContain('GET /api/readings 200');
   expect(lines).not.toContain('Losartana');
-  expect(lines).not.toContain('127.0.0.1');
+  for (const secret of ['127.0.0.1', token, 'ana@example.com']) expect(lines).not.toContain(secret);
   const { maskIp } = require('./middleware/request-log');
   expect(['::ffff:192.168.0.15', '10.1.2.3', 'fd7a:115c:a1e0::1', undefined].map(maskIp))
     .toEqual(['192.168.0.x', '10.1.2.x', 'fd7a:115c::x', '-']);
 });
 
 test('client errors keep their status', async () => {
-  const { app } = loadApp();
-  const invalid = await request(app).post('/api/readings').set('Content-Type', 'application/json').send('{invalid');
+  const { api } = await signIn(loadApp());
+  const invalid = await api.post('/api/readings').set('Content-Type', 'application/json').send('{invalid');
   expect(invalid.status).toBe(400);
-  const large = await request(app).post('/api/readings').send({ notes: 'a'.repeat(1100000) });
+  const large = await api.post('/api/readings').send({ notes: 'a'.repeat(1100000) });
   expect(large.status).toBe(413);
-  const huge = await request(app).post('/api/sync').send({ changes: ['a'.repeat(5300000)] });
+  const huge = await api.post('/api/sync').send({ changes: ['a'.repeat(5300000)] });
   expect(huge.status).toBe(413);
-  for (const url of ['/api/readings/%E0%A4%A', '/%']) expect((await request(app).get(url)).status).toBe(400);
-  expect((await request(app).get('/api/nada')).status).toBe(404);
+  for (const url of ['/api/readings/%E0%A4%A', '/%']) expect((await api.get(url)).status).toBe(400);
+  expect((await api.get('/api/nada')).status).toBe(404);
   for (const res of [invalid, large, huge]) expect(res.body).toEqual({ success: false, error: expect.any(String) });
 });
 
@@ -127,7 +128,7 @@ itAsUser('explains how to fix a data folder without write permission', async () 
   const dataDir = tempDir();
   fs.chmodSync(dataDir, 0o555);
   try {
-    await expect(loadApp({ DATA_DIR: dataDir }).database.getDb()).rejects.toThrow(/sudo chown -R 1000:1000 \.\/data/);
+    await expect(loadApp({ DATA_DIR: dataDir }).database.accountsDb.getDb()).rejects.toThrow(/sudo chown -R 1000:1000 \.\/data/);
   } finally {
     fs.chmodSync(dataDir, 0o755);
   }

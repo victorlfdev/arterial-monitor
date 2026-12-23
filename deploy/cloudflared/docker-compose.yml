@@ -1,8 +1,9 @@
 # API publicada na internet por um Cloudflare Tunnel, sem abrir porta no servidor.
 # Crie um arquivo .env ao lado deste, com permissão 600:
-#   API_TOKEN=resultado de openssl rand -hex 24
+#   GOOGLE_CLIENT_ID=ID do cliente OAuth do tipo Web (veja o README)
+#   ALLOWED_EMAILS=e-mails que podem entrar, separados por vírgula
 #   TUNNEL_TOKEN=token do túnel criado no painel da Cloudflare
-#   DATA_PATH=/pasta/do/banco (opcional; precisa pertencer ao UID 1000)
+#   DATA_PATH=/pasta/dos/dados (opcional; precisa pertencer ao UID 1000)
 # No painel, aponte o endereço público do túnel para http://bp-api:3001
 name: pressaoviva
 
@@ -17,14 +18,15 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 100
     mem_limit: 256m
-    # Sem ports: só o cloudflared alcança a API. Por isso confiar em um proxy é seguro.
-    networks: [interna]
+    # Sem ports: de fora, só se chega à API pelo cloudflared. Por isso confiar em um proxy é seguro.
+    # A rede padrão deste arquivo tem saída para a internet: a API busca no Google as chaves que conferem o login.
     volumes:
       - ${DATA_PATH:-./data}:/app/data
     environment:
       NODE_ENV: production
       DATA_DIR: /app/data
-      API_TOKEN: ${API_TOKEN:?defina no .env; gere com openssl rand -hex 24}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?defina no .env}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:?defina no .env}
       TRUST_PROXY: "1"
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
@@ -39,15 +41,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    networks: [interna, saida]
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?defina no .env}
     depends_on:
       bp-api: { condition: service_healthy }
     logging: *logging
-
-networks:
-  # A API não tem saída para a internet.
-  interna:
-    internal: true
-  saida:

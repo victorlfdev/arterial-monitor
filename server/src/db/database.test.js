@@ -1,8 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3');
-const request = require('supertest');
-const { loadApp, cleanup, tempDir } = require('../../test/helpers');
+const { loadApp, signIn, cleanup, tempDir } = require('../../test/helpers');
 const { initDb } = require('./database');
 const { MIGRATIONS, decodeEntities } = require('./migrations');
 const { listBackups, openDatabase, closeDatabase } = require('./backup');
@@ -86,14 +85,14 @@ test.each([
 });
 
 test('never reuses the ID of a reading deleted before the migration', async () => {
-  const dataDir = tempDir();
-  const old = await openDatabase(path.join(dataDir, 'readings.db'), sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE);
+  const { api, db: person } = await signIn(loadApp());
+  fs.mkdirSync(path.dirname(person.file), { recursive: true });
+  const old = await openDatabase(person.file, sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE);
   await run(old, readingsTable());
   await run(old, 'INSERT INTO readings (id, systolic, diastolic) VALUES (9, 120, 80)');
   await run(old, 'DELETE FROM readings');
   await closeDatabase(old);
-  const { app } = loadApp({ DATA_DIR: dataDir });
-  expect((await request(app).post('/api/readings').send({ systolic: 120, diastolic: 80 })).body.data.id).toBe(10);
+  expect((await api.post('/api/readings').send({ systolic: 120, diastolic: 80 })).body.data.id).toBe(10);
 });
 
 test('keeps unreadable dates in the notes and gives a new client_id to duplicates', async () => {

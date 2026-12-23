@@ -1,5 +1,4 @@
 const express = require('express');
-const { exclusiveDb, writeDb } = require('../db/database');
 const { findByClientId, getSyncState, insertReading, updateReading, deleteReading } = require('../db/readings');
 const { runQuery } = require('../utils/db-helpers');
 const { HttpError, asyncRoute, asObject } = require('../utils/http');
@@ -20,7 +19,7 @@ function integerParam(value, fallback, name) {
 router.get('/', asyncRoute(async (req, res) => {
   const after = integerParam(req.query.after, 0, 'after');
   const limit = Math.min(Math.max(integerParam(req.query.limit, MAX_PAGE, 'limit'), 1), MAX_PAGE);
-  const { state, rows } = await exclusiveDb(async db => ({
+  const { state, rows } = await req.db.read(async db => ({
     state: await getSyncState(db),
     rows: await runQuery(db, 'SELECT * FROM readings WHERE revision > ? ORDER BY revision ASC LIMIT ?', [after, limit + 1]),
   }));
@@ -80,7 +79,7 @@ router.post('/', asyncRoute(async (req, res) => {
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) {
     throw new HttpError(400, `Envie uma lista changes com até ${MAX_CHANGES} itens.`);
   }
-  const { databaseId, results } = await writeDb(async db => {
+  const { databaseId, results } = await req.db.write(async db => {
     const { database_id: databaseId } = await getSyncState(db);
     if (expected !== null && expected !== databaseId) return { databaseId, results: null };
     const applied = [];

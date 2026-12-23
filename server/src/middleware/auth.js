@@ -1,17 +1,27 @@
-const { createHash, timingSafeEqual } = require('node:crypto');
+const { findAccountByToken } = require('../db/accounts');
+const { personDb } = require('../db/database');
 
-const digest = value => createHash('sha256').update(value).digest();
-
-/** Exige "Authorization: Bearer <token>". Sem token, deixa passar: só nos testes, pois o servidor não inicia sem ele. */
-function requireToken(token) {
-  if (!token) return (req, res, next) => next();
-  const expected = digest(token);
-  return (req, res, next) => {
-    const [, received] = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '') || [];
-    if (received && timingSafeEqual(digest(received.trim()), expected)) return next();
-    res.setHeader('WWW-Authenticate', 'Bearer');
-    res.status(401).json({ success: false, code: 'unauthorized', error: 'Código de acesso ausente ou incorreto.' });
+/**
+ * Exige "Authorization: Bearer <token>" e liga a requisição à conta da sessão.
+ * As rotas só chegam às medições por req.db; sem passar por aqui, elas falham.
+ */
+function requireSession(isAllowed) {
+  return async (req, res, next) => {
+    try {
+      const [, token] = /^Bearer +([\w-]{43})$/i.exec(req.headers.authorization || '') || [];
+      const account = token ? await findAccountByToken(token) : null;
+      if (!account || !isAllowed(account.email)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return res.status(401).json({ success: false, code: 'unauthorized', error: 'Sua sessão terminou. Entre de novo com o Google.' });
+      }
+      req.sessionToken = token;
+      req.account = account;
+      req.db = personDb(account.id);
+      next();
+    } catch (error) {
+      next(error);
+    }
   };
 }
 
-module.exports = { requireToken };
+module.exports = { requireSession };

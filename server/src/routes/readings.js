@@ -1,5 +1,4 @@
 const express = require('express');
-const { exclusiveDb, writeDb } = require('../db/database');
 const { findByClientId, findActive, insertReading, updateReading, deleteReading } = require('../db/readings');
 const { runQuery, getSingle } = require('../utils/db-helpers');
 const { parseTimestamp, isDateOnly, DAY_MS } = require('../utils/dates');
@@ -71,7 +70,7 @@ router.get('/', asyncRoute(async (req, res) => {
   if (sort_by) column = SORT_COLUMNS.includes(sort_by) ? sort_by : 'systolic';
   const orderBy = after_id !== undefined ? 'id ASC' : `${column} ${direction}, id DESC`;
 
-  const data = await exclusiveDb(db => runQuery(db,
+  const data = await req.db.read(db => runQuery(db,
     `SELECT * FROM readings WHERE ${clauses.join(' AND ')} ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...params, parsedLimit, parsedOffset]));
   res.json({ success: true, data, count: data.length });
 }));
@@ -80,7 +79,7 @@ router.get('/', asyncRoute(async (req, res) => {
 router.get('/stats', asyncRoute(async (req, res) => {
   const { clauses, params } = baseFilters(req.query);
   const columns = ['systolic', 'diastolic', 'heart_rate'];
-  const row = await exclusiveDb(db => getSingle(db, `SELECT COUNT(*) AS count, ${columns.map(name =>
+  const row = await req.db.read(db => getSingle(db, `SELECT COUNT(*) AS count, ${columns.map(name =>
     `ROUND(AVG(${name}), 1) AS avg_${name}, MIN(${name}) AS min_${name}, MAX(${name}) AS max_${name}`).join(', ')}
     FROM readings WHERE ${clauses.join(' AND ')}`, params));
   const data = { count: row.count };
@@ -90,14 +89,14 @@ router.get('/stats', asyncRoute(async (req, res) => {
 
 // GET /api/readings/:id
 router.get('/:id', asyncRoute(async (req, res) => {
-  res.json({ success: true, data: await exclusiveDb(db => findOr404(db, req.params.id)) });
+  res.json({ success: true, data: await req.db.read(db => findOr404(db, req.params.id)) });
 }));
 
 // POST /api/readings
 router.post('/', asyncRoute(async (req, res) => {
   const body = asObject(req.body);
   assertValid(validateReading(body));
-  const { created, reading } = await writeDb(async db => {
+  const { created, reading } = await req.db.write(async db => {
     // O client_id torna seguro repetir um envio cuja resposta se perdeu. Uma medição
     // excluída volta com deleted_at preenchido: reenviar não desfaz a exclusão.
     const existing = body.client_id && await findByClientId(db, body.client_id);
@@ -110,7 +109,7 @@ router.post('/', asyncRoute(async (req, res) => {
 // PUT /api/readings/:id
 router.put('/:id', asyncRoute(async (req, res) => {
   const body = asObject(req.body);
-  const data = await writeDb(async db => {
+  const data = await req.db.write(async db => {
     const reading = await findOr404(db, req.params.id);
     assertValid(validateReadingUpdate(body, reading));
     const fields = normalizeReading(body);
@@ -122,7 +121,7 @@ router.put('/:id', asyncRoute(async (req, res) => {
 
 // DELETE /api/readings/:id
 router.delete('/:id', asyncRoute(async (req, res) => {
-  await writeDb(async db => deleteReading(db, (await findOr404(db, req.params.id)).id));
+  await req.db.write(async db => deleteReading(db, (await findOr404(db, req.params.id)).id));
   res.json({ success: true, message: 'Medição excluída.' });
 }));
 

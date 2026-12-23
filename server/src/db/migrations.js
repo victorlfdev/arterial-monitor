@@ -132,11 +132,24 @@ async function toVersion1(db) {
 // A posição na lista é a versão. Só acrescente itens; nunca altere os já publicados.
 const MIGRATIONS = [toVersion1];
 
+async function accountsToVersion1(db) {
+  await run(db, `CREATE TABLE accounts (
+    id TEXT PRIMARY KEY, google_sub TEXT NOT NULL UNIQUE, email TEXT NOT NULL, name TEXT,
+    created_at TEXT NOT NULL, last_login_at TEXT NOT NULL)`);
+  // Só o SHA-256 do token: quem ler o arquivo ou uma cópia não consegue entrar.
+  await run(db, `CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    device_name TEXT, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL)`);
+}
+
+// Versões de contas.db, com a mesma regra.
+const ACCOUNT_MIGRATIONS = [accountsToVersion1];
+
 async function hasData(db) {
-  for (const table of ['readings', 'medications']) {
+  for (const table of ['readings', 'medications', 'accounts']) {
     if (await tableExists(db, table) && await getSingle(db, `SELECT 1 FROM ${table} LIMIT 1`)) return true;
   }
   return false;
 }
 
-module.exports = { MIGRATIONS, hasData, decodeEntities };
+module.exports = { MIGRATIONS, ACCOUNT_MIGRATIONS, hasData, decodeEntities };
