@@ -68,7 +68,7 @@ function assertWritable(file, backupDir) {
 }
 
 /** Um arquivo SQLite, aberto no primeiro uso e com uma só conexão. */
-function createDatabase({ name, file, backupDir, migrations, mainTable }) {
+function createDatabase({ name, file, backupDir, migrations, mainTables }) {
   let opening = null;
   let queue = Promise.resolve();
 
@@ -104,7 +104,7 @@ function createDatabase({ name, file, backupDir, migrations, mainTable }) {
     name,
     file,
     backupDir,
-    mainTable,
+    mainTables,
     getDb,
 
     /** Uso da conexão sem abrir transação (leituras e backup), nunca no meio da transação de outra requisição. */
@@ -140,12 +140,12 @@ const accountsDb = createDatabase({
   file: path.join(DATA_DIR, 'contas.db'),
   backupDir: path.join(BACKUP_DIR, 'contas'),
   migrations: ACCOUNT_MIGRATIONS,
-  mainTable: 'accounts',
+  mainTables: ['accounts'],
 });
 
 const people = new Map();
 
-/** Banco de medições de uma conta. O id precisa vir de contas.db, nunca do que o cliente enviou. */
+/** Banco de uma conta: medições e itens. O id precisa vir de contas.db, nunca do que o cliente enviou. */
 function personDb(accountId) {
   // O id vira nome de pasta: nada além de um UUID pode chegar ao caminho.
   if (typeof accountId !== 'string' || !/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(accountId)) {
@@ -157,7 +157,7 @@ function personDb(accountId) {
       file: path.join(DATA_DIR, 'pessoas', accountId, 'readings.db'),
       backupDir: path.join(BACKUP_DIR, accountId),
       migrations: MIGRATIONS,
-      mainTable: 'readings',
+      mainTables: ['readings', 'items'],
     }));
   }
   return people.get(accountId);

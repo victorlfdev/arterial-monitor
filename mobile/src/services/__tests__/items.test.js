@@ -1,0 +1,456 @@
+// Lembretes, doses, semanas, pausas e nome entre aparelhos.
+const { openDevice, DatabaseSync } = require('./support/device');
+const { FakeServer, serve } = require('./support/fake-server');
+
+const A = 'http://servidor-a';
+const originalFetch = global.fetch;
+const NOW = new Date(2026, 11, 22, 12);
+let server;
+beforeEach(() => {
+  server = new FakeServer();
+  serve({ [A]: server });
+});
+afterEach(() => { global.fetch = originalFetch; });
+
+const remind = (device, extra = {}) => device.local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true, ...extra });
+const sync = async (...devices) => { for (const device of devices) expect(await device.sync.fullSync()).toMatchObject({ status: 'ok' }); };
+/** O que a pessoa vê, sem os ids locais. */
+async function view({ local }, now = NOW) {
+  const strip = ({ id, ...rest }) => rest;
+  return {
+    doses: (await local.getDoses(now)).map(strip), taken: await local.getDosesTaken(), weeks: (await local.getWeeks()).map(strip),
+    pauses: await local.getStreakPauses(), name: await local.getProfileName(),
+  };
+}
+async function expectSame(...devices) {
+  const first = await view(devices[0]);
+  for (const device of devices) {
+    expect(await view(device)).toEqual(first);
+    expect(await device.local.getPendingCount()).toBe(0);
+  }
+  return first;
+}
+const later = () => new Promise(resolve => setTimeout(resolve, 3));
+
+describe('migração 1 para 2', () => {
+  /** Um banco como o app 2.0.0 deixa. */
+  function version1() {
+    const database = new DatabaseSync(':memory:');
+    database.exec(`
+      CREATE TABLE readings (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, server_id INTEGER, systolic INTEGER NOT NULL,
+        diastolic INTEGER NOT NULL, heart_rate INTEGER, medication_used INTEGER, medication_name TEXT, symptoms TEXT, notes TEXT, arm TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, synced_at TEXT, sync_error TEXT, deleted_at TEXT, base_json TEXT, base_revision INTEGER);
+      CREATE UNIQUE INDEX idx_readings_client_id ON readings(client_id);
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE medications_cache (name TEXT PRIMARY KEY COLLATE NOCASE, pending INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE medication_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hour INTEGER NOT NULL, minute INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE medication_doses (reminder_id INTEGER NOT NULL, day TEXT NOT NULL, taken_at TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (reminder_id, day));
+      CREATE TABLE measurement_weeks (id INTEGER PRIMARY KEY AUTOINCREMENT, started_on TEXT NOT NULL, ended_on TEXT);
+      CREATE TABLE streak_pauses (day TEXT PRIMARY KEY);
+      CREATE TABLE health_links (external_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, version TEXT NOT NULL);
+      PRAGMA user_version = 1;
+      INSERT INTO readings (client_id, systolic, diastolic, created_at, updated_at, synced_at, base_json, base_revision)
+        VALUES ('r1', 120, 80, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', '{}', 3);
+      INSERT INTO meta VALUES ('profile_name', 'Dona "Zê"'), ('health_connected', '1'), ('cursor', '3');
+      INSERT INTO medication_reminders VALUES (2, 'Losartana', 8, 0, 1), (5, 'Ácido "X" \\ 5 mg', 23, 30, 0);
+      INSERT INTO medication_doses VALUES
+        (2, '2026-12-21', '2026-12-21T11:00:00.000Z', 'Losartana'), (2, '2026-12-22', '2026-12-22T11:05:00.000Z', 'Losartana antiga'),
+        (3, '2026-12-01', '2026-12-01T11:00:00.000Z', 'Apagado'), (3, '2026-12-02', '2026-12-02T11:00:00.000Z', 'Apagado'),
+        (4, '2026-12-01', '2026-12-01T11:00:00.000Z', 'Outro apagado');
+      INSERT INTO measurement_weeks VALUES (1, '2026-12-01', '2026-12-07'), (2, '2026-12-20', NULL);
+      INSERT INTO streak_pauses VALUES ('2026-12-10');
+      INSERT INTO health_links VALUES ('x', 'r1', 'import');`);
+    return database;
+  }
+
+  test('nada do que a pessoa vê muda, nem os ids que identificam os avisos', async () => {
+    const { local, database, rows } = openDevice(version1());
+    expect(await local.getReminders()).toEqual([
+      { id: 2, name: 'Losartana', hour: 8, minute: 0, enabled: true }, { id: 5, name: 'Ácido "X" \\ 5 mg', hour: 23, minute: 30, enabled: false },
+    ]);
+    expect((await local.getDoses(NOW)).map(dose => [dose.id, dose.takenAt])).toEqual([[2, '2026-12-22T11:05:00.000Z'], [5, null]]);
+    expect(await local.getDosesTaken()).toBe(5);
+    expect(await local.getWeeks()).toEqual([
+      { id: 2, started_on: '2026-12-20', ended_on: null }, { id: 1, started_on: '2026-12-01', ended_on: '2026-12-07' },
+    ]);
+    expect([await local.getStreakPauses(), await local.getProfileName(), rows()[0].base_revision]).toEqual([['2026-12-10'], 'Dona "Zê"', 3]);
+    expect(await local.getHealthLinks()).toHaveLength(1);
+    // Uma key por lembrete, mesmo dos apagados; as dos existentes combinam com as doses.
+    const doses = database.prepare('SELECT reminder_key AS key, name, day FROM medication_doses').all();
+    expect(new Set(doses.map(dose => dose.key)).size).toBe(3);
+    expect(doses.filter(dose => dose.key === doses.find(item => item.name === 'Apagado').key)).toHaveLength(2);
+    // O próximo lembrete não reaproveita o id de um apagado.
+    expect((await remind({ local }, { hour: 9 })).id).toBe(6);
+  });
+
+  test('sobe inteiro, e um celular novo recebe o mesmo, com as doses de lembretes apagados', async () => {
+    const old = openDevice(version1());
+    const before = await view(old);
+    expect(await old.local.getPendingCount()).toBe(11);
+    await sync(old);
+    const fresh = openDevice();
+    await sync(fresh, old);
+    expect(await expectSame(fresh, old)).toEqual(before);
+    expect(server.liveItems('dose')).toHaveLength(5);
+  });
+
+  test('interrompida em qualquer comando, desfaz tudo e conclui na próxima abertura', async () => {
+    let finished = false;
+    for (let failAt = 1; !finished; failAt++) {
+      const database = version1();
+      const device = openDevice(database);
+      let calls = 0;
+      for (const method of ['execAsync', 'runAsync', 'getAllAsync']) {
+        const real = device.adapter[method];
+        device.adapter[method] = async (sql, params) => {
+          if (sql !== 'ROLLBACK' && ++calls === failAt) throw new Error('disk full');
+          return real(sql, params);
+        };
+      }
+      finished = await device.local.getReminders().then(() => calls < failAt, () => false);
+      if (!finished) {
+        const again = openDevice(database);
+        expect([(await again.local.getReminders()).length, await again.local.getDosesTaken()]).toEqual([2, 5]);
+      }
+    }
+  });
+});
+
+describe('dois aparelhos', () => {
+  test('tudo o que se cria, muda e exclui chega ao outro', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a);
+    const other = await remind(a, { name: 'Metformina', hour: 20 });
+    await a.local.setDose(id, true, NOW);
+    await a.local.insertWeek('2026-12-20');
+    await a.local.setStreakPause('2026-12-22', true);
+    await a.local.setProfileName('Ana');
+    await sync(a, b);
+    expect(await expectSame(a, b)).toMatchObject({
+      doses: [{ name: 'Losartana', enabled: true, takenAt: NOW.toISOString() }, { name: 'Metformina' }], weeks: [{ ended_on: null }], pauses: ['2026-12-22'], name: 'Ana',
+    });
+    const [onB] = await b.local.getReminders();
+    await b.local.saveReminder({ id: onB.id, hour: 9, enabled: false });
+    await b.local.setDose(onB.id, false, NOW);
+    await b.local.closeWeek((await b.local.getWeeks())[0].id, '2026-12-22');
+    await b.local.setStreakPause('2026-12-22', false);
+    await b.local.setProfileName('');
+    await sync(b, a);
+    expect(await expectSame(a, b)).toMatchObject({
+      doses: [{ name: 'Losartana', hour: 9, enabled: false, takenAt: null }, {}], taken: 0, weeks: [{ ended_on: '2026-12-22' }], pauses: [], name: '',
+    });
+    expect((await a.local.getReminders())[0].id).toBe(id);
+    await a.local.setDose(other.id, true, NOW);
+    await a.local.deleteReminder(other.id);
+    await sync(a, b);
+    // A dose de um lembrete excluído continua contando, também no outro aparelho.
+    expect(await expectSame(a, b)).toMatchObject({ doses: [{ name: 'Losartana' }], taken: 1 });
+  });
+
+  test('alteração pendente vence a remota do mesmo item, inclusive exclusão', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    for (const name of ['R1', 'R2', 'R3']) await remind(a, { name });
+    await sync(a, b);
+    const ids = async device => (await device.local.getReminders()).map(item => item.id);
+    const [a1, a2, a3] = await ids(a);
+    const [b1, b2, b3] = await ids(b);
+    await a.local.saveReminder({ id: a1, hour: 10 });
+    await b.local.saveReminder({ id: b1, hour: 11 });
+    await a.local.deleteReminder(a2);
+    await b.local.saveReminder({ id: b2, hour: 12 });
+    await a.local.saveReminder({ id: a3, hour: 13 });
+    await b.local.deleteReminder(b3);
+    await sync(a, b, a);
+    const { doses } = await expectSame(a, b);
+    expect(doses.map(({ name, hour }) => [name, hour])).toEqual([['R1', 11], ['R2', 12]]);
+  });
+
+  test('o nome nunca preenchido não apaga o da conta', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await a.local.setProfileName('Ana');
+    await sync(a, b);
+    expect(await b.local.getProfileName()).toBe('Ana');
+    expect(server.requests.filter(item => item.method === 'POST')).toHaveLength(1);
+  });
+
+  test('marcar a dose que o outro aparelho já marcou não desmarca nem troca a hora', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a);
+    await sync(a, b);
+    await a.local.setDose(id, true, NOW);
+    await sync(a, b);
+    const [onB] = await b.local.getReminders();
+    await b.local.setDose(onB.id, true, new Date(NOW.getTime() + 60_000));
+    expect(await b.local.getPendingCount()).toBe(0);
+    await sync(b, a);
+    expect((await expectSame(a, b)).doses[0].takenAt).toBe(NOW.toISOString());
+  });
+
+  test('mudanças e falhas aleatórias terminam iguais, sem item pendente', async () => {
+    let seed = 11;
+    const random = max => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return Math.floor(seed / 65536) % max; };
+    const devices = [openDevice(), openDevice()];
+    for (let step = 0; step < 250; step++) {
+      const { local, sync: { fullSync } } = devices[random(2)];
+      const reminders = await local.getReminders();
+      const { id } = reminders[random(reminders.length || 1)] ?? {};
+      const day = `2026-12-1${random(5)}`;
+      const action = random(9);
+      if (!id || action === 0) await remind({ local }, { name: `R${random(3)}`, hour: 8 + random(3) });
+      else if (action === 1) await local.saveReminder({ id, hour: random(24), enabled: !!random(2) });
+      else if (action === 2) await local.setDose(id, !!random(2), new Date(`${day}T12:00:00`));
+      else if (action === 3) await local.setStreakPause(day, !!random(2));
+      else if (action === 4) await local.setProfileName(`N${random(4)}`);
+      else if (action === 5) { if (random(2)) await local.deleteReminder(id); }
+      else if (action === 6) {
+        const open = (await local.getWeeks()).find(week => !week.ended_on);
+        if (open) await local.closeWeek(open.id, day);
+        else await local.insertWeek(day);
+      } else {
+        const failAt = random(3) ? 0 : 1 + random(6);
+        let calls = 0;
+        const fail = () => { if (++calls === failAt) throw new TypeError('Network request failed'); };
+        server.before = random(2) ? fail : null;
+        server.after = server.before ? null : fail;
+        await fullSync();
+        server.before = server.after = null;
+      }
+    }
+    await sync(...devices, ...devices, ...devices);
+    const { weeks } = await expectSame(...devices);
+    expect(weeks.filter(week => !week.ended_on).length).toBeLessThanOrEqual(1);
+    const doses = await devices[0].local.getDosesTaken();
+    expect(server.liveItems('dose')).toHaveLength(doses);
+    expect(server.liveItems('reminder')).toHaveLength((await devices[0].local.getReminders()).length);
+  });
+});
+
+describe('duplicatas criadas antes de sincronizar', () => {
+  test.each([[['a', 'b', 'a']], [['b', 'a', 'b']]])('o mesmo lembrete vira um só, com as doses dos dois (%s)', async order => {
+    const devices = { a: openDevice(), b: openDevice() };
+    const { a, b } = devices;
+    const onA = await remind(a, { name: 'Ácido fólico' });
+    const onB = await remind(b, { name: ' ACIDO  FOLICO' });
+    await remind(b, { name: 'Ácido fólico', hour: 20 });
+    await a.local.setDose(onA.id, true, new Date(2026, 11, 20, 9));
+    await b.local.setDose(onB.id, true, new Date(2026, 11, 21, 9));
+    for (const name of order) await sync(devices[name]);
+    const { doses, taken } = await expectSame(a, b);
+    expect(doses.map(dose => dose.hour)).toEqual([8, 20]);
+    expect(taken).toBe(2);
+    expect([server.liveItems('reminder').length, server.liveItems('dose').length]).toEqual([2, 2]);
+    // O id que já tinha o aviso agendado continua.
+    expect([(await a.local.getReminders())[0].id, (await b.local.getReminders())[0].id]).toEqual([onA.id, onB.id]);
+  });
+
+  test('a mesma dose marcada nos dois conta uma vez, e juntar não cala um aviso ligado', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await a.local.setDose((await remind(a, { enabled: false })).id, true, NOW);
+    await b.local.setDose((await remind(b)).id, true, new Date(NOW.getTime() + 60_000));
+    await sync(a, b, a);
+    expect(await expectSame(a, b)).toMatchObject({ taken: 1, doses: [{ enabled: true, takenAt: NOW.toISOString() }] });
+  });
+
+  test('já sincronizados não são unidos, nem quando o servidor muda', async () => {
+    const a = openDevice();
+    await remind(a);
+    await sync(a);
+    server.setItem('reminder', '33333333-3333-4333-8333-333333333333', { name: 'Losartana', hour: 8, minute: 0, enabled: true });
+    await sync(a);
+    expect(await a.local.getReminders()).toHaveLength(2);
+    server.databaseId = 'outro';
+    await sync(a);
+    expect(await a.local.getReminders()).toHaveLength(2);
+  });
+
+  test('enviado sem que a resposta voltasse não é tratado como nunca enviado', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await remind(a);
+    server.after = ({ method }) => { if (method === 'POST') { server.after = null; throw new TypeError('Network request failed'); } };
+    expect((await a.sync.fullSync()).status).toBe('offline');
+    await remind(b);
+    await sync(b, a, b);
+    await expectSame(a, b);
+    expect(server.liveItems('reminder')).toHaveLength(1);
+  });
+
+  test('a mesma semana vira uma; encerrar e recomeçar no mesmo dia não se perde', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await a.local.insertWeek('2026-12-20');
+    await a.local.closeWeek((await a.local.getWeeks())[0].id, '2026-12-20');
+    await sync(a);
+    await a.local.insertWeek('2026-12-20');
+    await sync(a);
+    expect((await a.local.getWeeks()).map(week => week.ended_on)).toEqual([null, '2026-12-20']);
+    await b.local.insertWeek('2026-12-20');
+    await sync(b, a);
+    expect((await expectSame(a, b)).weeks.map(week => week.ended_on)).toEqual([null, '2026-12-20']);
+  });
+
+  test.each([[['a', 'b', 'a']], [['b', 'a', 'b']]])('duas semanas abertas: fica a mais recente (%s)', async order => {
+    const devices = { a: openDevice(), b: openDevice() };
+    await devices.a.local.insertWeek('2026-12-19');
+    await devices.b.local.insertWeek('2026-12-21');
+    for (const name of order) await sync(devices[name]);
+    expect((await expectSame(devices.a, devices.b)).weeks).toEqual([
+      { started_on: '2026-12-21', ended_on: null }, { started_on: '2026-12-19', ended_on: '2026-12-21' },
+    ]);
+  });
+});
+
+describe('interrupções', () => {
+  test('edição e exclusão durante o envio continuam pendentes e sobem na mesma chamada', async () => {
+    const a = openDevice();
+    const one = await remind(a, { name: 'R1' });
+    const two = await remind(a, { name: 'R2' });
+    await a.local.setDose(one.id, true, NOW);
+    server.after = async ({ method }) => {
+      if (method !== 'POST') return;
+      server.after = null;
+      await a.local.saveReminder({ id: one.id, hour: 10 });
+      await a.local.deleteReminder(two.id);
+      await a.local.setDose(one.id, false, NOW);
+    };
+    await sync(a);
+    expect(server.liveItems('reminder').map(item => item.data)).toEqual([{ name: 'R1', hour: 10, minute: 0, enabled: true }]);
+    expect([server.liveItems('dose'), await a.local.getPendingCount()]).toEqual([[], 0]);
+  });
+
+  test('dose desmarcada e lembrete excluído depois de um envio sem resposta não reaparecem', async () => {
+    const a = openDevice();
+    const one = await remind(a, { name: 'R1' });
+    const two = await remind(a, { name: 'R2' });
+    await a.local.setDose(one.id, true, NOW);
+    server.after = ({ method }) => { if (method === 'POST') { server.after = null; throw new TypeError('Network request failed'); } };
+    expect((await a.sync.fullSync()).status).toBe('offline');
+    expect(server.liveItems('dose')).toHaveLength(1);
+    await a.local.setDose(one.id, false, NOW);
+    await a.local.deleteReminder(two.id);
+    const again = openDevice(a.database);
+    await sync(again);
+    expect(await view(again)).toMatchObject({ doses: [{ name: 'R1', takenAt: null }], taken: 0 });
+    expect(server.liveItems('dose')).toEqual([]);
+    expect(server.liveItems('reminder')).toHaveLength(1);
+  });
+
+  test('erro ao gravar uma página desfaz a página e o cursor; mais de uma página chega inteira', async () => {
+    const key = '33333333-3333-4333-8333-333333333333';
+    const start = Date.parse('2024-01-01T12:00:00Z');
+    server.setItem('reminder', key, { name: 'Losartana', hour: 8, minute: 0, enabled: true });
+    for (let i = 0; i < 700; i++) {
+      const at = new Date(start + i * 86_400_000).toISOString();
+      server.setItem('dose', `${key}|${at.slice(0, 10)}`, { name: 'Losartana', taken_at: at });
+    }
+    const a = openDevice();
+    await a.local.getReminders();
+    const run = a.adapter.runAsync;
+    a.adapter.runAsync = async (sql, params) => {
+      if (params?.[0] === 'items_cursor') throw new Error('disk full');
+      return run(sql, params);
+    };
+    expect((await a.sync.fullSync()).status).toBe('error');
+    expect(await a.local.getReminders()).toEqual([]);
+    a.adapter.runAsync = run;
+    await sync(a);
+    expect([await a.local.getDosesTaken(), (await a.local.getReminders()).length, server.count('POST', '/api/items')]).toEqual([700, 1, 0]);
+  });
+
+  test('um item recusado não trava os outros e continua pendente', async () => {
+    const a = openDevice();
+    await remind(a, { name: 'RECUSAR' });
+    await remind(a, { name: 'Aceito' });
+    expect(await a.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 1 });
+    expect(server.liveItems('reminder').map(item => item.data.name)).toEqual(['Aceito']);
+    expect(await a.local.getPendingCount()).toBe(1);
+  });
+
+  test('item malformado do servidor não vira lembrete; tipo desconhecido é ignorado', async () => {
+    const a = openDevice();
+    server.setItem('novidade', 'x', { valor: 1 });
+    await sync(a);
+    server.setItem('reminder', '33333333-3333-4333-8333-333333333333', { name: 'Losartana', hour: 99, minute: 0, enabled: true });
+    expect((await a.sync.fullSync()).status).toBe('error');
+    expect(await a.local.getReminders()).toEqual([]);
+  });
+});
+
+describe('servidor', () => {
+  test('sem /api/items: medições sincronizam sem erro, e os itens sobem quando ele for atualizado', async () => {
+    server.hasItems = false;
+    const a = openDevice();
+    await a.local.saveReading({ systolic: 120, diastolic: 80 });
+    await remind(a);
+    expect(await a.sync.fullSync()).toMatchObject({ status: 'ok', message: null });
+    expect([server.live().length, await a.local.getPendingCount()]).toEqual([1, 1]);
+    server.hasItems = true;
+    await sync(a);
+    expect([server.liveItems('reminder').length, await a.local.getPendingCount()]).toEqual([1, 0]);
+  });
+
+  test('restaurado de um backup recebe de volta o que perdeu e não reverte o que é mais novo', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a);
+    await a.local.setProfileName('Ana');
+    await sync(a, b);
+    const backup = server.snapshot();
+    await later();
+    await a.local.saveReminder({ id, hour: 10 });
+    await a.local.setDose(id, true, NOW);
+    await a.local.setProfileName('');
+    await sync(a, b);
+    const before = await expectSame(a, b);
+    server.restore(backup);
+    await sync(b, a, b);
+    expect(await expectSame(a, b)).toEqual(before);
+    expect(server.liveItems('reminder')[0].data.hour).toBe(10);
+  });
+
+  test('banco trocado, inclusive entre baixar e enviar: reenvia tudo uma vez', async () => {
+    const a = openDevice();
+    await a.local.saveReading({ systolic: 120, diastolic: 80 });
+    const { id } = await remind(a);
+    await sync(a);
+    await a.local.setDose(id, true, NOW);
+    server.before = ({ method }) => {
+      if (method !== 'POST') return;
+      server.before = null;
+      server.restore({ rows: [], items: new Map(), revision: 0, nextId: 1, databaseId: 'novo' });
+    };
+    await sync(a);
+    expect([server.live().length, server.liveItems('reminder').length, server.liveItems('dose').length]).toEqual([1, 1, 1]);
+    expect(await a.local.getPendingCount()).toBe(0);
+  });
+
+  test('o cursor das medições não pula nem relê por causa das revisões dos itens', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    for (let i = 0; i < 3; i++) {
+      await a.local.saveReading({ systolic: 120 + i, diastolic: 80 });
+      await remind(a, { hour: 8 + i });
+      await sync(a, b);
+    }
+    expect([(await b.local.getAllReadings()).length, (await b.local.getReminders()).length]).toEqual([3, 3]);
+    server.requests = [];
+    await sync(b);
+    expect(server.count('POST') + server.count('POST', '/api/items')).toBe(0);
+  });
+});
+
+test('5 mil doses: contar o que falta e sincronizar em tempo aceitável', async () => {
+  const a = openDevice();
+  const { id } = await remind(a);
+  const { key } = a.database.prepare('SELECT key FROM medication_reminders WHERE id = ?').get(id);
+  const insert = a.database.prepare('INSERT INTO medication_doses VALUES (?, ?, ?, ?)');
+  for (let i = 0; i < 5000; i++) {
+    const at = new Date(Date.parse('2010-01-01T12:00:00Z') + i * 86_400_000).toISOString();
+    insert.run(key, at.slice(0, 10), at, 'Losartana');
+  }
+  const time = async task => { const start = performance.now(); await task(); return performance.now() - start; };
+  const upload = await time(() => sync(a));
+  const count = await time(() => a.local.getPendingCount());
+  const b = openDevice();
+  const download = await time(() => sync(b));
+  console.log(`5 mil doses: enviar ${upload.toFixed(0)} ms, contar pendências ${count.toFixed(0)} ms, baixar ${download.toFixed(0)} ms`);
+  expect(await b.local.getDosesTaken()).toBe(5000);
+  expect([upload < 15_000, count < 200, download < 5000]).toEqual([true, true, true]);
+}, 40_000);

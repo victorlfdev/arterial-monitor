@@ -9,7 +9,7 @@ describe('migração', () => {
   test('banco novo nasce na versão atual e reabrir não refaz nada', async () => {
     const device = openDevice();
     await device.local.saveReading({ systolic: 120, diastolic: 80 });
-    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(1);
+    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(2);
     const again = openDevice(device.database);
     expect(await again.local.getAllReadings()).toHaveLength(1);
   });
@@ -140,18 +140,18 @@ test('remédios funcionam sem rede, sem repetir por maiúsculas, com "Outro" no 
 test('doses, semanas e pausas são por dia', async () => {
   const { local } = openDevice();
   const { id } = await local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
-  await local.toggleDose(id, new Date(2026, 0, 1, 12));
+  await local.setDose(id, true, new Date(2026, 0, 1, 12));
   expect((await local.getDoses(new Date(2026, 0, 1, 12)))[0].takenAt).toEqual(expect.any(String));
   expect((await local.getDoses(new Date(2026, 0, 2, 12)))[0].takenAt).toBeNull();
-  await local.toggleDose(id, new Date(2026, 0, 2, 12));
-  await local.toggleDose(id, new Date(2026, 0, 2, 12));
+  await local.setDose(id, true, new Date(2026, 0, 2, 12));
+  await local.setDose(id, false, new Date(2026, 0, 2, 12));
   await local.deleteReminder(id);
   expect(await local.getDosesTaken()).toBe(1);
-  await expect(local.toggleDose(99, new Date(2026, 0, 1, 12))).rejects.toThrow('Lembrete não encontrado.');
+  await expect(local.setDose(99, true, new Date(2026, 0, 1, 12))).rejects.toThrow('Lembrete não encontrado.');
   await expect(local.saveReminder({ name: 'X', hour: 24, minute: 0, enabled: true })).rejects.toThrow('Horário');
-  await local.toggleStreakPause('2026-01-01');
+  await local.setStreakPause('2026-01-01', true);
   expect(await local.getStreakPauses()).toEqual(['2026-01-01']);
-  await local.toggleStreakPause('2026-01-01');
+  await local.setStreakPause('2026-01-01', false);
   expect(await local.getStreakPauses()).toEqual([]);
 });
 
@@ -160,10 +160,10 @@ test('a dose da noite tomada depois da meia-noite conta para o dia do horário d
   const night = await local.saveReminder({ name: 'Losartana', hour: 23, minute: 0, enabled: true });
   const late = await local.saveReminder({ name: 'Outro', hour: 0, minute: 30, enabled: true });
   const taken = async (...when) => Object.fromEntries((await local.getDoses(new Date(2026, 11, ...when))).map(dose => [dose.name, !!dose.takenAt]));
-  await local.toggleDose(night.id, new Date(2026, 11, 23, 0, 10));
+  await local.setDose(night.id, true, new Date(2026, 11, 23, 0, 10));
   expect(await taken(22, 23, 30)).toMatchObject({ Losartana: true });
   expect(await taken(23, 22)).toMatchObject({ Losartana: false });
-  await local.toggleDose(late.id, new Date(2026, 11, 22, 23, 50));
+  await local.setDose(late.id, true, new Date(2026, 11, 22, 23, 50));
   expect(await taken(23, 1)).toMatchObject({ Outro: true });
   expect(await taken(23, 21)).toMatchObject({ Outro: false });
 });

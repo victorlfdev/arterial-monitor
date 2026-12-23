@@ -25,7 +25,7 @@ jest.mock('@/services/health', () => ({
 }));
 jest.mock('@/services/notifications', () => ({
   getReminderState: jest.fn(), setMeasurementReminder: jest.fn(async () => {}), sendTestNotification: jest.fn(async () => {}),
-  restoreMedicationReminders: jest.fn(async () => {}),
+  askPermission: jest.fn(async () => 'blocked'),
 }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
 
@@ -92,7 +92,7 @@ beforeEach(() => {
     readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], loading: false, loadError: null,
     syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' },
     fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveReminder: jest.fn(async () => {}),
-    deleteReminder: jest.fn(async () => {}), toggleDose: jest.fn(async () => {}),
+    deleteReminder: jest.fn(async () => {}), toggleDose: jest.fn(async () => {}), restoreReminders: jest.fn(async () => {}),
   }, true);
 });
 afterEach(() => appStateSpy.mockRestore());
@@ -124,7 +124,7 @@ describe('lembretes de medição', () => {
     expect(seen('Os avisos estão bloqueados')).toBe(false);
     await fireEvent.press(toggle('Medir à noite'));
     expect(notifications.setMeasurementReminder).toHaveBeenCalledWith('evening', true);
-    await press('Abrir ajustes do aparelho');
+    await press('Permitir avisos');
     expect(Linking.openSettings).toHaveBeenCalled();
   });
 });
@@ -212,7 +212,7 @@ describe('conta', () => {
     expect(seen('ana@example.com')).toBe(true);
     confirm.mockResolvedValueOnce(false);
     await press('Sair da conta');
-    expect(confirm.mock.lastCall[0].message).toMatch(/^2 medições ainda não foram enviadas[^]*não são apagados[^]*ana@example\.com/);
+    expect(confirm.mock.lastCall[0].message).toMatch(/^2 alterações ainda não foram enviadas[^]*não são apagados[^]*ana@example\.com/);
     expect(useAppStore.getState().signOut).not.toHaveBeenCalled();
     await press('Sair da conta');
     expect(useAppStore.getState().signOut).toHaveBeenCalledTimes(1);
@@ -306,7 +306,7 @@ describe('remédios', () => {
     await fireEvent.press(rntl.screen.getByRole('checkbox', { name: 'Tomei Losartana, 08:00' }));
     expect(useAppStore.getState().toggleDose).toHaveBeenCalledWith(7);
     await fireEvent.press(toggle('Losartana'));
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ ...losartana, enabled: false });
+    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, enabled: false });
   });
 
   test('valida nome e horário e cria com o atalho', async () => {
@@ -356,6 +356,53 @@ describe('remédios', () => {
     await open(ReminderScreen);
     await act(async () => useAppStore.setState({ dataOwner: 1, reminders: [{ ...losartana, name: 'Remédio da Bia' }] }));
     expect(seen('Lembrete não encontrado')).toBe(true);
+  });
+
+  test('mudado em outro aparelho com o formulário aberto: avisa, mostra o novo e salva só o que a pessoa mexeu', async () => {
+    params.id = '7';
+    useAppStore.setState({ account: ANA, reminders: [losartana] });
+    await open(ReminderScreen);
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Outro' }));
+    await type('Nome do remédio', 'Losartana 50');
+    await act(async () => useAppStore.setState({ reminders: [{ ...losartana, hour: 9 }] }));
+    expect(seen('Este lembrete mudou em outro aparelho')).toBe(true);
+    expect(rntl.screen.getByLabelText('Hora').props.value).toBe('09');
+    await press('Salvar');
+    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, name: 'Losartana 50' });
+  });
+
+  test('excluído em outro aparelho com o formulário aberto: explica, sem gravar em outro item', async () => {
+    params.id = '7';
+    useAppStore.setState({ reminders: [losartana, { ...losartana, id: 8, name: 'Outro' }] });
+    await open(ReminderScreen);
+    await act(async () => useAppStore.setState({ reminders: [{ ...losartana, id: 8, name: 'Outro' }] }));
+    expect(seen('Lembrete não encontrado')).toBe(true);
+    expect(rntl.screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+  });
+
+  test('salvo sem permissão neste aparelho não promete aviso', async () => {
+    params.id = '7';
+    notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
+    useAppStore.setState({ account: ANA, reminders: [losartana] });
+    await open(ReminderScreen);
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: '12h' }));
+    await press('Salvar');
+    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, hour: 12, minute: 0 });
+    expect(showToast).toHaveBeenCalledWith({ message: 'Lembrete salvo, mas os avisos estão bloqueados neste aparelho.' });
+  });
+
+  test('celular novo sem permissão: a tela avisa, e permitir agenda o que faltava', async () => {
+    notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
+    useAppStore.setState({ account: ANA, reminders: [losartana], doses: [{ ...losartana, takenAt: null }] });
+    await open(MedicationsScreen);
+    expect(seen('Os avisos estão bloqueados') && seen(/vale em todos os aparelhos em que você usa esta conta/)).toBe(true);
+    notifications.askPermission.mockResolvedValueOnce('granted');
+    notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
+    await press('Permitir avisos');
+    await act(async () => {});
+    expect(Linking.openSettings).not.toHaveBeenCalled();
+    expect(useAppStore.getState().restoreReminders).toHaveBeenCalled();
+    expect(seen('Os avisos estão bloqueados')).toBe(false);
   });
 
   test('editar preenche o formulário; excluir só com confirmação', async () => {

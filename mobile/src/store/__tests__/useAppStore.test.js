@@ -44,6 +44,7 @@ beforeEach(() => {
   serve({ [url]: server });
   notifications = {
     configureNotifications: jest.fn(async () => {}), restoreMedicationReminders: jest.fn(async () => {}),
+    getReminderState: jest.fn(async () => ({ morning: false, evening: false, permission: true })),
     scheduleMedicationReminder: jest.fn(async () => {}), cancelMedicationReminders: jest.fn(async () => {}), cancelMedicationReminder: jest.fn(async () => {}),
   };
 });

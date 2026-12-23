@@ -40,7 +40,7 @@ async function main() {
   for (const { id } of accounts) {
     const database = personDb(id);
     if (fs.existsSync(database.file)) await backup(database, backupKeep);
-    else console.log(`A conta ${id} ainda não tem medições no servidor.`);
+    else console.log(`A conta ${id} ainda não tem dados no servidor.`);
   }
 }
 

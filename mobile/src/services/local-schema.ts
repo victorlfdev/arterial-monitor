@@ -4,7 +4,7 @@ import { decodeEntities } from '../lib/htmlEntities';
 import type { Reading } from '../types';
 import { createClientId } from './client-id';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 type SqlValue = string | number | null;
 
@@ -41,6 +41,7 @@ export async function writeRows(db: LocalDatabase, rows: (Omit<StoredReading, 'i
   }
 }
 
+/** Versão 1, já publicada: não altere. O que veio depois está nas migrações seguintes. */
 const CREATE_SCHEMA = `
   CREATE TABLE readings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,13 +160,62 @@ async function migrateToV1(db: LocalDatabase): Promise<void> {
   await db.runAsync("INSERT INTO meta (key, value) VALUES ('linking', '1')");
 }
 
+/**
+ * Lembretes, doses, semanas, pausas e nome passam a sincronizar. Para isso, lembretes e semanas
+ * ganham uma key igual em todos os aparelhos, e as doses apontam para ela em vez do id local.
+ */
+async function migrateToV2(db: LocalDatabase): Promise<void> {
+  // Doses de um lembrete já apagado também precisam de uma key, a mesma para todas dele.
+  const reminders = await db.getAllAsync<{ id: number }>(
+    'SELECT id FROM medication_reminders UNION SELECT reminder_id FROM medication_doses');
+  const weeks = await db.getAllAsync<{ id: number }>('SELECT id FROM measurement_weeks');
+  const keyed = (rows: { id: number }[]) => JSON.stringify(rows.map(({ id }) => ({ id, key: createClientId() })));
+  const reminderKeys = keyed(reminders);
+  const setKeys = (table: string) => `UPDATE ${table} SET key = (
+    SELECT json_extract(value, '$.key') FROM json_each(?) WHERE json_extract(value, '$.id') = ${table}.id)`;
+  await db.execAsync(`
+    ALTER TABLE medication_reminders ADD COLUMN key TEXT;
+    ALTER TABLE measurement_weeks ADD COLUMN key TEXT;
+    ALTER TABLE medication_doses RENAME TO medication_doses_v1;
+    CREATE TABLE medication_doses (
+      reminder_key TEXT NOT NULL,
+      day TEXT NOT NULL,
+      taken_at TEXT NOT NULL,
+      name TEXT NOT NULL,
+      PRIMARY KEY (reminder_key, day)
+    );
+    CREATE TABLE item_base (
+      kind TEXT NOT NULL,
+      key TEXT NOT NULL,
+      data TEXT NOT NULL,
+      revision INTEGER,
+      updated_at TEXT,
+      fresh INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (kind, key)
+    );`);
+  await db.runAsync(setKeys('medication_reminders'), [reminderKeys]);
+  await db.runAsync(setKeys('measurement_weeks'), [keyed(weeks)]);
+  await db.runAsync(
+    `INSERT INTO medication_doses (reminder_key, day, taken_at, name)
+     SELECT json_extract(value, '$.key'), day, taken_at, name FROM json_each(?)
+     JOIN medication_doses_v1 ON reminder_id = json_extract(value, '$.id')`, [reminderKeys]);
+  const [{ before, after }] = await db.getAllAsync<{ before: number; after: number }>(
+    'SELECT (SELECT COUNT(*) FROM medication_doses_v1) AS before, (SELECT COUNT(*) FROM medication_doses) AS after');
+  if (after !== before) throw new Error('A conversão do banco local não preservou todas as doses.');
+  await db.execAsync(`
+    DROP TABLE medication_doses_v1;
+    CREATE UNIQUE INDEX idx_medication_reminders_key ON medication_reminders(key);
+    CREATE UNIQUE INDEX idx_measurement_weeks_key ON measurement_weeks(key);`);
+}
+
 /** Leva o banco local à versão atual, tudo ou nada. */
 export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   const [{ user_version: version }] = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
   if (version >= SCHEMA_VERSION) return;
   await db.execAsync('BEGIN IMMEDIATE');
   try {
-    await migrateToV1(db);
+    if (version < 1) await migrateToV1(db);
+    await migrateToV2(db);
     await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     await db.execAsync('COMMIT');
   } catch (error) {

@@ -167,7 +167,7 @@ test('SyncStatus explica a falta de conexão e deixa tentar de novo', async () =
   Object.assign(useAppStore.state, { syncStatus: 'offline', pendingCount: 2 });
   const view = await render(h(SyncStatus));
   expect(rntl.screen.getByText('Sem conexão com o servidor')).toBeTruthy();
-  expect(rntl.screen.getByText('2 medições esperam envio.')).toBeTruthy();
+  expect(rntl.screen.getByText('2 alterações esperam envio.')).toBeTruthy();
   await fireEvent.press(rntl.screen.getByRole('button', { name: 'Tentar sincronizar de novo' }));
   expect(useAppStore.state.fetchReadings).toHaveBeenCalledTimes(1);
   Object.assign(useAppStore.state, { syncStatus: 'ok', pendingCount: 0, lastSync: new Date().toISOString() });

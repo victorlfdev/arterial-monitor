@@ -18,6 +18,7 @@ const accountRoutes = require('./routes/account');
 const readingsRoutes = require('./routes/readings');
 const medicationsRoutes = require('./routes/medications');
 const syncRoutes = require('./routes/sync');
+const itemsRoutes = require('./routes/items');
 
 const config = loadConfig();
 const isAllowed = email => config.allowedEmails.includes(normalizeEmail(email));
@@ -79,6 +80,7 @@ app.use('/api', accountRoutes);
 app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
 app.use('/api/sync', syncRoutes);
+app.use('/api/items', itemsRoutes);
 
 // Sem sessão, então não revela a versão nem as rotas.
 app.get('/', (req, res) => {

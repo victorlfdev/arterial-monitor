@@ -62,6 +62,24 @@ export async function requestPermissions(): Promise<boolean> {
   }
 }
 
+/**
+ * Pede permissão por vontade da pessoa. 'blocked': o sistema não mostra mais o pedido, e só
+ * os ajustes do aparelho resolvem.
+ */
+export async function askPermission(): Promise<'granted' | 'denied' | 'blocked'> {
+  const notifications = await load();
+  if (!notifications) return 'blocked';
+  try {
+    const before = await notifications.getPermissionsAsync();
+    if (await requestPermissions()) return 'granted';
+    if (!before.canAskAgain) return 'blocked';
+    // Desligadas nos ajustes do Android, elas só se mostram bloqueadas depois de um pedido que não aparece.
+    return Platform.OS === 'android' && !(await notifications.getPermissionsAsync()).canAskAgain ? 'blocked' : 'denied';
+  } catch {
+    return 'blocked';
+  }
+}
+
 /** Estado real: o que está agendado no sistema e se ele permite avisar. */
 export async function getReminderState(): Promise<{ morning: boolean; evening: boolean; permission: boolean }> {
   const notifications = await load();
@@ -130,9 +148,19 @@ export async function scheduleMedicationReminder(reminder: MedicationReminder): 
   }
 }
 
+const medicationBody = (name: string) => `${name}. Depois de tomar, marque no app.`;
+
 function scheduleMedication(notifications: Notifications, reminder: MedicationReminder): Promise<void> {
   return scheduleDaily(notifications, `${MEDICATION_PREFIX}${reminder.id}`, reminder.hour, reminder.minute,
-    'Hora do remédio', `${reminder.name}. Depois de tomar, marque no app.`);
+    'Hora do remédio', medicationBody(reminder.name));
+}
+
+type Scheduled = Awaited<ReturnType<Notifications['getAllScheduledNotificationsAsync']>>[number];
+
+/** O que está no sistema já é este lembrete? O Android devolve a hora solta; o iOS, em dateComponents. */
+function isUpToDate({ content, trigger }: Scheduled, reminder: MedicationReminder): boolean {
+  const at = (trigger && 'dateComponents' in trigger ? trigger.dateComponents : trigger) as { hour?: number; minute?: number } | null;
+  return at?.hour === reminder.hour && at.minute === reminder.minute && content?.body === medicationBody(reminder.name);
 }
 
 export async function cancelMedicationReminder(id: number): Promise<void> {
@@ -165,31 +193,39 @@ function mayBeLate(hour: number, minute: number, now: Date): boolean {
 }
 
 /**
- * Refaz os avisos e remove os de remédios apagados. Refazer também torna pontual o
- * que foi agendado antes de a pessoa permitir alarmes. Nunca pede permissão.
+ * Deixa os avisos agendados iguais aos lembretes: remove os que sobraram, agenda os que faltam e
+ * os que mudaram, mesmo perto da hora. Um aviso já certo não é tocado, a não ser com `renew`: aí é
+ * refeito, o que torna pontual o que foi agendado antes de a pessoa permitir alarmes. Nunca pede
+ * permissão.
  */
-export async function restoreMedicationReminders(reminders: MedicationReminder[], now = new Date()): Promise<void> {
+export async function restoreMedicationReminders(
+  reminders: MedicationReminder[], { renew = false, now = new Date() }: { renew?: boolean; now?: Date } = {},
+): Promise<void> {
   const notifications = await load();
   if (!notifications) return;
+  /** A falha em um aviso não pode deixar os outros sem tocar; tenta de novo no próximo sync ou abertura. */
+  const attempt = (task: Promise<void>) => task.catch(error => console.warn('Aviso não atualizado:', error));
   try {
-    const scheduled = new Set((await notifications.getAllScheduledNotificationsAsync()).map(item => item.identifier));
+    const scheduled = new Map((await notifications.getAllScheduledNotificationsAsync()).map(item => [item.identifier, item]));
     const wanted = reminders.filter(reminder => reminder.enabled);
     const wantedIds = new Set(wanted.map(reminder => `${MEDICATION_PREFIX}${reminder.id}`));
-    for (const id of scheduled) {
-      if (id.startsWith(MEDICATION_PREFIX) && !wantedIds.has(id)) await notifications.cancelScheduledNotificationAsync(id);
+    for (const id of scheduled.keys()) {
+      if (id.startsWith(MEDICATION_PREFIX) && !wantedIds.has(id)) await attempt(notifications.cancelScheduledNotificationAsync(id));
     }
     if (!await hasPermission(notifications)) return;
     for (const reminder of wanted) {
-      if (scheduled.has(`${MEDICATION_PREFIX}${reminder.id}`) && mayBeLate(reminder.hour, reminder.minute, now)) continue;
-      await scheduleMedication(notifications, reminder);
+      const existing = scheduled.get(`${MEDICATION_PREFIX}${reminder.id}`);
+      if (existing && isUpToDate(existing, reminder) && (!renew || mayBeLate(reminder.hour, reminder.minute, now))) continue;
+      await attempt(scheduleMedication(notifications, reminder));
     }
+    if (!renew) return;
     for (const period of ['morning', 'evening'] as const) {
       if (scheduled.has(measurementId(period)) && !mayBeLate(MEASUREMENT_HOURS[period], 0, now)) {
-        await scheduleMeasurement(notifications, period);
+        await attempt(scheduleMeasurement(notifications, period));
       }
     }
   } catch {
-    // Os lembretes continuam salvos; tenta de novo na próxima abertura.
+    // Os lembretes continuam salvos; tenta de novo no próximo sync ou abertura.
   }
 }
 

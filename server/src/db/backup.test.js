@@ -11,6 +11,8 @@ const SERVER_DIR = path.resolve(__dirname, '..', '..');
 afterEach(cleanup);
 
 const add = api => api.post('/api/sync').send({ changes: [upsert()] });
+const pause = key => ({ op: 'upsert', kind: 'pause', key, data: {} });
+const addItem = (api, key) => api.post('/api/items').send({ changes: [pause(key)] });
 const runScript = env => spawnSync('npm', ['run', '--silent', 'backup'], { cwd: SERVER_DIR, env: { ...process.env, ...env }, encoding: 'utf8' });
 
 const allBackups = (dataDir, kind) => fs.readdirSync(path.join(dataDir, 'backups'))
@@ -42,7 +44,7 @@ test('npm run backup copies every account of the running server and keeps the ne
     const files = listBackups(db.backupDir, 'manual');
     expect(files).toHaveLength(2);
     expect(await query(files[1], 'SELECT COUNT(*) AS count FROM readings')).toEqual({ count });
-    expect(await query(files[1], 'PRAGMA user_version')).toEqual({ user_version: 1 });
+    expect(await query(files[1], 'PRAGMA user_version')).toEqual({ user_version: 2 });
   }
   const accounts = listBackups(path.join(dataDir, 'backups', 'contas'), 'manual', 'contas');
   expect(accounts).toHaveLength(2);
@@ -97,6 +99,35 @@ test('a restored backup has another database_id, so phones resend what is missin
   const res = await api.post('/api/sync').send({ database_id: before, changes: [upsert()] });
   expect(res.status).toBe(409);
   expect((await api.get('/api/sync')).body.data).toHaveLength(1);
+});
+
+test('a backup brings the items back, and phones notice that the database changed', async () => {
+  const context = loadApp();
+  const { api, db } = await signIn(context);
+  await add(api);
+  await addItem(api, '2026-01-02');
+  const before = (await api.get('/api/items')).body;
+  const file = await db.read(connection => createBackup(connection, db.backupDir, { kind: 'manual' }));
+  await addItem(api, '2026-01-03');
+
+  await db.close();
+  fs.copyFileSync(file, db.file);
+  const restored = (await api.get('/api/items')).body;
+  expect(restored).toEqual({ ...before, database_id: expect.any(String) });
+  expect(restored.database_id).not.toBe(before.database_id);
+  const res = await api.post('/api/items').send({ database_id: before.database_id, changes: [pause('2026-01-03')] });
+  expect(res.status).toBe(409);
+  expect((await api.get('/api/items')).body.data).toHaveLength(1);
+});
+
+test('the daily backup also covers a person who has only items', async () => {
+  const context = loadApp();
+  const { api, db } = await signIn(context);
+  await addItem(api, '2026-01-02');
+  const { backupAllIfDue } = require('../daily-backup');
+  const [, file] = await backupAllIfDue(1);
+  expect(path.dirname(file)).toBe(db.backupDir);
+  expect(await query(file, 'SELECT kind, key, data FROM items')).toEqual({ kind: 'pause', key: '2026-01-02', data: '{}' });
 });
 
 test('the daily backup runs once a day per account, skips empty databases and prunes only its own kind', async () => {

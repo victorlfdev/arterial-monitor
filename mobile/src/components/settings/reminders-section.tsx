@@ -18,6 +18,7 @@ export function RemindersSection() {
   const type = useType();
   const router = useRouter();
   const doses = useAppStore(state => state.doses);
+  const account = useAppStore(state => state.account);
   const { state, refresh } = useReminderState();
   const [busy, setBusy] = useState<MeasurementPeriod | "test" | null>(null);
   /** A pessoa tentou ligar algo e o aparelho recusou. */
@@ -57,7 +58,7 @@ export function RemindersSection() {
   return (
     <Section title="Lembretes">
       {canNotify && state && !permission && wanted && (
-        <BlockedNotice message="Para receber lembretes, permita as notificações do PressãoViva nos ajustes do aparelho e volte aqui." />
+        <BlockedNotice message="Nenhum lembrete vai tocar neste aparelho enquanto as notificações do PressãoViva não forem permitidas." onChange={refresh} />
       )}
       {!canNotify && (
         <Text style={[type.callout, { color: colors.secondaryLabel }]}>
@@ -66,6 +67,9 @@ export function RemindersSection() {
       )}
       {row("morning", "Medir de manhã", "Todos os dias, às 8h")}
       {row("evening", "Medir à noite", "Todos os dias, às 20h")}
+      {account && canNotify && (
+        <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Os lembretes de medir valem só neste aparelho.</Text>
+      )}
       <LinkRow
         title="Remédios"
         icon="pill"

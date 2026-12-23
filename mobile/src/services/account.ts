@@ -15,7 +15,7 @@ function explain(error: unknown, email: string): UserError {
     return new UserError(`O e-mail ${email} não está autorizado neste servidor. Peça a quem cuida do servidor para autorizar, ou entre com outra conta.`);
   }
   if (error.kind === 'offline') {
-    return new UserError('Sem conexão com o servidor. Confira a internet e tente de novo. Suas medições continuam neste aparelho.');
+    return new UserError('Sem conexão com o servidor. Confira a internet e tente de novo. Seus dados continuam neste aparelho.');
   }
   if (error.status === 404) return new UserError('Este servidor é antigo e não aceita contas. Avise quem cuida dele.');
   if (error.status === 429) return new UserError('Foram muitas tentativas. Espere alguns minutos e tente de novo.');

@@ -6,7 +6,7 @@ jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
   useNavigation: () => mockNavigation,
   useLocalSearchParams: () => mockParams,
-  useFocusEffect: () => {},
+  useFocusEffect: effect => require('react').useEffect(effect, [effect]),
 }));
 jest.mock('expo-router/react-navigation', () => ({
   useHeaderHeight: () => 0,
@@ -14,6 +14,7 @@ jest.mock('expo-router/react-navigation', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true) }));
+jest.mock('@/services/notifications', () => ({ getReminderState: jest.fn(), askPermission: jest.fn() }));
 jest.mock('@/services/ocr', () => ({ isOcrAvailable: jest.fn(() => false), readMonitor: jest.fn() }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
 
@@ -22,6 +23,7 @@ const { Linking } = require('react-native');
 const { act, fireEvent, render } = require('@testing-library/react-native');
 const rntl = require('@testing-library/react-native');
 const { confirm } = require('@/lib/confirm');
+const { getReminderState } = require('@/services/notifications');
 const { isOcrAvailable, readMonitor } = require('@/services/ocr');
 const store = require('@/store/useAppStore').default;
 const Home = require('@/app/(home)/index').default;
@@ -50,6 +52,7 @@ beforeEach(() => {
   mockParams = {};
   confirm.mockResolvedValue(true);
   isOcrAvailable.mockReturnValue(false);
+  getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
   store.setState({
     readings: [], medications: ['Losartana', 'Outro'], loadError: null, syncStatus: 'ok', lastSync: null, pendingCount: 0,
     reminders: [], doses: [], week: null, profile: { name: '' }, streakPauses: [], today: '2026-12-22',
@@ -70,6 +73,16 @@ describe('Início', () => {
     expect(rntl.screen.getAllByRole('button')).toHaveLength(1);
     await press(button('Nova medição'));
     expect(mockRouter.push).toHaveBeenCalledWith('/new-reading');
+  });
+
+  test('lembretes ligados sem permissão neste aparelho: o Início avisa', async () => {
+    getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
+    store.setState({ doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null }] });
+    await render(h(Home));
+    await act(async () => {});
+    expect(rntl.screen.getByText('Os avisos estão bloqueados')).toBeTruthy();
+    await act(async () => store.setState({ doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: false, takenAt: null }] }));
+    expect(rntl.screen.queryByText('Os avisos estão bloqueados')).toBeNull();
   });
 
   test('mostra hoje, a última medição, os remédios e a semana', async () => {

@@ -22,6 +22,8 @@ class FakeServer {
     this.before = null;
     this.after = null;
     this.hasSync = true;
+    this.hasItems = true;
+    this.items = new Map();
   }
 
   live() { return this.rows.filter(row => !row.deleted_at); }
@@ -43,7 +45,15 @@ class FakeServer {
   edit(clientId, changes) { return this.touch(Object.assign(this.find(clientId), changes)); }
   remove(clientId) { const row = this.touch(this.find(clientId)); row.deleted_at = row.updated_at; return row; }
 
-  snapshot() { return structuredClone({ rows: this.rows, revision: this.revision, nextId: this.nextId, databaseId: this.databaseId }); }
+  /** Grava um item como se viesse de outro aparelho; `data` nulo exclui. */
+  setItem(kind, key, data) {
+    const item = { kind, key, data, deleted: data === null, updated_at: new Date().toISOString(), revision: ++this.revision };
+    this.items.set(`${kind}:${key}`, item);
+    return item;
+  }
+  liveItems(kind) { return [...this.items.values()].filter(item => item.kind === kind && !item.deleted); }
+
+  snapshot() { return structuredClone({ items: this.items, rows: this.rows, revision: this.revision, nextId: this.nextId, databaseId: this.databaseId }); }
   restore(snapshot) { Object.assign(this, structuredClone(snapshot)); }
 
   validate(reading) {
@@ -72,6 +82,15 @@ class FakeServer {
     return { client_id, status: 'ok', reading: { ...this.touch(Object.assign(row, fields)) } };
   }
 
+  applyItem({ op, kind, key, data }) {
+    const existing = this.items.get(`${kind}:${key}`);
+    if (data?.name === 'RECUSAR') return { kind, key, status: 'invalid', error: 'Nome recusado' };
+    if (op === 'delete' && !existing) return { kind, key, status: 'ok' };
+    const content = op === 'delete' ? null : data;
+    const item = existing && JSON.stringify(existing.data) === JSON.stringify(content) ? existing : this.setItem(kind, key, content);
+    return { kind, key, status: 'ok', item: { ...item } };
+  }
+
   route(method, url, body, headers) {
     if (this.token && headers.Authorization !== `Bearer ${this.token}`) return { status: 401, body: { success: false, code: 'unauthorized' } };
     if (url.pathname === '/api/medications') {
@@ -82,11 +101,12 @@ class FakeServer {
       }
       return { status: 200, body: { success: true, data: this.medications.map((name, id) => ({ id, name })) } };
     }
-    if (url.pathname !== '/api/sync' || !this.hasSync) return { status: 404, body: { success: false, error: 'Not found' } };
+    const isItems = url.pathname === '/api/items';
+    if (isItems ? !this.hasItems : url.pathname !== '/api/sync' || !this.hasSync) return { status: 404, body: { success: false, error: 'Not found' } };
     if (method === 'GET') {
       const after = Number(url.searchParams.get('after'));
       const limit = Number(url.searchParams.get('limit'));
-      const pending = this.rows.filter(row => row.revision > after).sort((a, b) => a.revision - b.revision);
+      const pending = (isItems ? [...this.items.values()] : this.rows).filter(row => row.revision > after).sort((a, b) => a.revision - b.revision);
       const data = pending.slice(0, limit).map(row => ({ ...row }));
       return {
         status: 200,
@@ -100,7 +120,7 @@ class FakeServer {
     if (body.database_id && body.database_id !== this.databaseId) {
       return { status: 409, body: { success: false, code: 'database_changed', database_id: this.databaseId } };
     }
-    return { status: 200, body: { success: true, database_id: this.databaseId, results: body.changes.map(change => this.apply(change)) } };
+    return { status: 200, body: { success: true, database_id: this.databaseId, results: body.changes.map(change => (isItems ? this.applyItem(change) : this.apply(change))) } };
   }
 
   async handle(href, options) {

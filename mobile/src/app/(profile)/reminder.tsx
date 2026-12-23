@@ -5,6 +5,7 @@ import { BlockedNotice } from "@/components/settings/blocked-notice";
 import { errorMessage, formatTime } from "@/components/settings/format";
 import { Screen } from "@/components/settings/screen";
 import { canNotify, useReminderState } from "@/components/settings/use-reminder-state";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -14,6 +15,7 @@ import { showToast } from "@/components/ui/snackbar";
 import { SwitchRow } from "@/components/ui/switch-row";
 import { useOwnerChanged } from "@/components/use-owner-changed";
 import { confirm } from "@/lib/confirm";
+import { comparableName } from "@/lib/names";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
 import type { MedicationReminder } from "@/types";
@@ -21,7 +23,7 @@ import type { MedicationReminder } from "@/types";
 const OTHER = "Outro";
 const SHORTCUTS = [8, 12, 20];
 const two = (value: number) => String(value).padStart(2, "0");
-const same = (a: string, b: string) => a.trim().toLocaleLowerCase("pt-BR") === b.trim().toLocaleLowerCase("pt-BR");
+const same = (a: string, b: string) => comparableName(a) === comparableName(b);
 
 /** Número inteiro de 0 a max, ou null. */
 function parsePart(text: string, max: number): number | null {
@@ -60,16 +62,21 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
-  const { medications, reminders, saveReminder, deleteReminder } = useAppStore();
+  const { account, medications, reminders, saveReminder, deleteReminder } = useAppStore();
   const { refresh } = useReminderState();
   const known = medications.filter(name => !same(name, OTHER));
 
-  const [choice, setChoice] = useState<string | null>(() =>
-    reminder ? known.find(name => same(name, reminder.name)) ?? OTHER : null);
-  const [custom, setCustom] = useState(choice === OTHER && reminder ? reminder.name : "");
-  const [hour, setHour] = useState(reminder ? two(reminder.hour) : "");
-  const [minute, setMinute] = useState(reminder ? two(reminder.minute) : "");
-  const [enabled, setEnabled] = useState(reminder?.enabled ?? true);
+  // Só o que a pessoa mexeu fica no rascunho. O resto mostra o lembrete como ele está agora: outro
+  // aparelho pode mudá-lo com esta tela aberta, e salvar não pode desfazer isso sem ela ver.
+  const [nameDraft, setNameDraft] = useState<{ choice: string; custom: string } | null>(null);
+  const [timeDraft, setTimeDraft] = useState<{ hour: string; minute: string } | null>(null);
+  const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null);
+  const [opened, setOpened] = useState(reminder);
+  const savedChoice = reminder ? known.find(name => same(name, reminder.name)) ?? OTHER : null;
+  const choice = nameDraft?.choice ?? savedChoice;
+  const custom = nameDraft?.custom ?? (savedChoice === OTHER && reminder ? reminder.name : "");
+  const { hour, minute } = timeDraft ?? (reminder ? { hour: two(reminder.hour), minute: two(reminder.minute) } : { hour: "", minute: "" });
+  const enabled = enabledDraft ?? reminder?.enabled ?? true;
   const [errors, setErrors] = useState<{ name?: string; hour?: string; minute?: string; repeated?: string }>({});
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -80,6 +87,9 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
     setErrors({});
     setBlocked(false);
   };
+
+  const changedElsewhere = !busy && !!reminder && !!opened && (reminder.name !== opened.name || reminder.hour !== opened.hour
+    || reminder.minute !== opened.minute || reminder.enabled !== opened.enabled);
 
   const save = async (withAlert: boolean) => {
     if (busy) return;
@@ -101,9 +111,13 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
     }
     setBusy("save");
     try {
-      await saveReminder({ ...(reminder ? { id: reminder.id } : {}), name, ...time, enabled: withAlert });
+      await saveReminder(reminder ? {
+        id: reminder.id, ...(nameDraft ? { name } : {}), ...(timeDraft ? time : {}), ...(withAlert === reminder.enabled ? {} : { enabled: withAlert }),
+      } : { name, ...time, enabled: withAlert });
+      const silent = withAlert && canNotify && !(await refresh()).permission;
       showToast({
-        message: withAlert && canNotify ? `Lembrete salvo. Aviso todos os dias às ${formatTime(time)}.` : "Remédio salvo, sem aviso.",
+        message: silent ? "Lembrete salvo, mas os avisos estão bloqueados neste aparelho."
+          : withAlert && canNotify ? `Lembrete salvo. Aviso todos os dias às ${formatTime(time)}.` : "Remédio salvo, sem aviso.",
       });
       leave();
     } catch (error) {
@@ -118,7 +132,7 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
     if (!reminder || busy) return;
     const sure = await confirm({
       title: "Excluir este lembrete?",
-      message: `${reminder.name}, às ${formatTime(reminder)}. O aviso deixa de tocar. As doses já marcadas continuam contando nas conquistas.`,
+      message: `${reminder.name}, às ${formatTime(reminder)}. O aviso deixa de tocar${account ? " em todos os aparelhos desta conta" : ""}. As doses já marcadas continuam contando nas conquistas.`,
       confirmLabel: "Excluir",
       destructive: true,
     });
@@ -143,14 +157,19 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
 
   return (
     <Screen>
+      {changedElsewhere && (
+        <Banner tone="info" title="Este lembrete mudou em outro aparelho" message="Confira o remédio e o horário antes de salvar.">
+          <Button title="Entendi" variant="ghost" onPress={() => setOpened(reminder)} />
+        </Banner>
+      )}
       <Section title="Qual remédio?">
         <View accessibilityRole="radiogroup" accessibilityLabel="Remédio" style={styles.chips}>
           {[...known, OTHER].map(name => (
-            <Chip key={name} label={name} selected={choice === name} onPress={() => edit(() => setChoice(name))} />
+            <Chip key={name} label={name} selected={choice === name} onPress={() => edit(() => setNameDraft({ choice: name, custom }))} />
           ))}
         </View>
         {choice === OTHER
-          ? <Field label="Nome do remédio" value={custom} onChangeText={text => edit(() => setCustom(text))} error={errors.name} maxLength={100} autoCapitalize="sentences" />
+          ? <Field label="Nome do remédio" value={custom} onChangeText={text => edit(() => setNameDraft({ choice: OTHER, custom: text }))} error={errors.name} maxLength={100} autoCapitalize="sentences" />
           : problem(errors.name)}
       </Section>
 
@@ -161,7 +180,7 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
               key={value}
               label={`${value}h`}
               selected={parsePart(hour, 23) === value && parsePart(minute, 59) === 0}
-              onPress={() => edit(() => { setHour(two(value)); setMinute("00"); })}
+              onPress={() => edit(() => setTimeDraft({ hour: two(value), minute: "00" }))}
             />
           ))}
         </View>
@@ -170,26 +189,26 @@ function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; on
             <Field
               label="Hora" large value={hour} error={errors.hour} placeholder="08" maxLength={2} inputMode="numeric"
               selectTextOnFocus returnKeyType="next" onSubmitEditing={() => minuteField.current?.focus()}
-              onChangeText={text => edit(() => setHour(text.replace(/\D/g, "")))}
+              onChangeText={text => edit(() => setTimeDraft({ hour: text.replace(/\D/g, ""), minute }))}
             />
           </View>
           <View style={styles.part}>
             <Field
               ref={minuteField} label="Minutos" large value={minute} error={errors.minute} placeholder="00" maxLength={2} inputMode="numeric"
               selectTextOnFocus returnKeyType="done"
-              onChangeText={text => edit(() => setMinute(text.replace(/\D/g, "")))}
+              onChangeText={text => edit(() => setTimeDraft({ hour, minute: text.replace(/\D/g, "") }))}
             />
           </View>
         </View>
         {problem(errors.repeated)}
         {canNotify && (
-          <SwitchRow label="Avisar todos os dias" description="Uma notificação neste horário" value={enabled} onValueChange={value => edit(() => setEnabled(value))} />
+          <SwitchRow label="Avisar todos os dias" description={account ? "Uma notificação neste horário, em todos os aparelhos desta conta" : "Uma notificação neste horário"} value={enabled} onValueChange={value => edit(() => setEnabledDraft(value))} />
         )}
       </Section>
 
       <View style={styles.actions}>
         {blocked && (
-          <BlockedNotice message="O lembrete ainda não foi salvo. Permita as notificações do PressãoViva e salve de novo, ou guarde o remédio na lista sem aviso.">
+          <BlockedNotice message="O lembrete ainda não foi salvo. Permita as notificações do PressãoViva e salve de novo, ou guarde o remédio na lista sem aviso." onChange={refresh}>
             <Button title="Salvar sem aviso" variant="ghost" onPress={() => save(false)} />
           </BlockedNotice>
         )}

@@ -1,9 +1,13 @@
 import type { SyncStatus } from '../types';
-import { ApiError, createMedication, getMedications, pullPage, pushChanges, type Connection, type SyncChange } from './api';
 import {
-  applyPushResults, applyRemotePage, cacheMedications, getFileAccount, getPendingMedications, getPendingRows, getPendingRowsByClientId,
+  ApiError, createMedication, getMedications, pullItemsPage, pullPage, pushChanges, pushItems, type Connection, type ItemChange, type SyncChange,
+} from './api';
+import {
+  applyItemPushResults, applyPushResults, applyRemoteItemsPage, applyRemotePage, cacheMedications, getFileAccount, getPendingItems,
+  getPendingMedications, getPendingRows, getPendingRowsByClientId,
   getSyncState, getUserChangeCount, markMedicationSent, resetSyncLinks, setMeta, syncFields, type PushResult,
 } from './localDB';
+import type { PendingItem } from './local-items';
 import type { StoredReading } from './local-schema';
 import { readSession } from './session';
 
@@ -17,7 +21,7 @@ export interface SyncResult {
   status: Exclude<SyncStatus, 'syncing'>;
   /** Explicação em pt-BR quando algo deu errado. */
   message: string | null;
-  /** Medições recusadas pelo servidor; cada uma guarda o motivo em sync_error. */
+  /** Medições e itens recusados pelo servidor. Cada medição guarda o motivo em sync_error; um item só continua pendente. */
   rejected: number;
   /** Espera pedida pelo servidor antes de tentar de novo. */
   retryAfterMs: number | null;
@@ -34,21 +38,25 @@ let medicationsCheck: { url: string; at: number } | null = null;
 /** O banco do servidor mudou no meio do envio: é preciso baixar e religar tudo antes de continuar. */
 class DatabaseChanged extends Error {}
 
+function checkOrder(page: { next: number; hasMore: boolean }, cursor: number): void {
+  if (page.next < cursor || (page.hasMore && page.next === cursor)) {
+    throw new ApiError('protocol', 'O servidor enviou uma página fora de ordem. Nada foi alterado neste aparelho.');
+  }
+}
+
 /** Baixa o que mudou desde o último cursor e devolve o banco com que estamos falando. */
 async function pull(connection: Connection): Promise<string> {
   let resets = 0;
   while (true) {
-    const { databaseId, cursor } = await getSyncState();
+    const { databaseId, cursor, itemsCursor } = await getSyncState();
     const page = await pullPage(connection, cursor);
-    // Outro banco, ou o mesmo banco restaurado de um backup mais antigo.
-    if ((databaseId && page.databaseId !== databaseId) || page.latestRevision < cursor) {
+    // Outro banco, ou o mesmo restaurado de um backup mais antigo. A contagem de revisões é uma só para medições e itens.
+    if ((databaseId && page.databaseId !== databaseId) || page.latestRevision < Math.max(cursor, itemsCursor)) {
       if (++resets > 2) throw new ApiError('protocol', 'O servidor mudou várias vezes durante a sincronização. Tente de novo.');
       await resetSyncLinks(page.databaseId);
       continue;
     }
-    if (page.next < cursor || (page.hasMore && page.next === cursor)) {
-      throw new ApiError('protocol', 'O servidor enviou uma página fora de ordem. Nada foi alterado neste aparelho.');
-    }
+    checkOrder(page, cursor);
     await applyRemotePage(page);
     if (!page.hasMore) return page.databaseId;
   }
@@ -61,18 +69,20 @@ function toChange(row: StoredReading, restore: ReadonlySet<string>): SyncChange 
 }
 
 /** Se o servidor recusar o lote inteiro, divide até isolar o item com problema. */
-async function sendBatch(connection: Connection, databaseId: string, changes: SyncChange[]): Promise<PushResult[]> {
+async function sendBatch<Change, Result>(
+  changes: Change[], send: (changes: Change[]) => Promise<Result[]>, refuse: (change: Change, error: string) => Result,
+): Promise<Result[]> {
   try {
-    return await pushChanges(connection, databaseId, changes);
+    return await send(changes);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     if (error.code === 'database_changed') throw new DatabaseChanged();
     if (![400, 413, 422].includes(error.status)) throw error;
-    if (changes.length === 1) return [{ client_id: changes[0].client_id, status: 'invalid', error: error.message }];
+    if (changes.length === 1) return [refuse(changes[0], error.message)];
     const half = Math.ceil(changes.length / 2);
     return [
-      ...await sendBatch(connection, databaseId, changes.slice(0, half)),
-      ...await sendBatch(connection, databaseId, changes.slice(half)),
+      ...await sendBatch(changes.slice(0, half), send, refuse),
+      ...await sendBatch(changes.slice(half), send, refuse),
     ];
   }
 }
@@ -83,7 +93,10 @@ async function push(connection: Connection, databaseId: string): Promise<{ sent:
   let retry: string[] = [];
   const restore = new Set<string>();
   const send = async (rows: StoredReading[]) => {
-    const outcome = await applyPushResults(rows, await sendBatch(connection, databaseId, rows.map(row => toChange(row, restore))));
+    const results = await sendBatch<SyncChange, PushResult>(
+      rows.map(row => toChange(row, restore)), changes => pushChanges(connection, databaseId, changes),
+      ({ client_id }, error) => ({ client_id, status: 'invalid', error }));
+    const outcome = await applyPushResults(rows, results);
     sent += rows.length;
     rejected += outcome.rejected;
     outcome.restore.forEach(id => restore.add(id));
@@ -107,6 +120,53 @@ async function push(connection: Connection, databaseId: string): Promise<{ sent:
     retry = again;
   }
   return { sent, rejected };
+}
+
+/** Baixa lembretes, doses, semanas, pausas e nome. */
+async function pullItems(connection: Connection): Promise<string> {
+  while (true) {
+    const { databaseId, itemsCursor } = await getSyncState();
+    const page = await pullItemsPage(connection, itemsCursor);
+    if (page.databaseId !== databaseId || page.latestRevision < itemsCursor) {
+      // Trocado logo depois de baixar as medições: elas também precisam ser religadas.
+      await resetSyncLinks(page.databaseId);
+      throw new DatabaseChanged();
+    }
+    checkOrder(page, itemsCursor);
+    await applyRemoteItemsPage(page);
+    if (!page.hasMore) return page.databaseId;
+  }
+}
+
+const toItemChange = ({ kind, key, data }: PendingItem): ItemChange =>
+  (data === null ? { op: 'delete', kind, key } : { op: 'upsert', kind, key, data: JSON.parse(data) });
+
+async function syncItems(connection: Connection): Promise<number> {
+  let rejected = 0;
+  try {
+    // Baixar pode criar pendências, como encerrar uma semana repetida: repete até não haver o que enviar.
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const databaseId = await pullItems(connection);
+      let accepted = 0;
+      let last: PendingItem | null = null;
+      rejected = 0;
+      while (true) {
+        const items: PendingItem[] = await getPendingItems(last, PUSH_BATCH);
+        if (!items.length) break;
+        const outcome = await applyItemPushResults(items, await sendBatch(
+          items.map(toItemChange), changes => pushItems(connection, databaseId, changes),
+          ({ kind, key }, error) => ({ kind, key, status: 'invalid' as const, error })));
+        accepted += outcome.accepted;
+        rejected += outcome.rejected;
+        last = items[items.length - 1];
+      }
+      if (!accepted) break;
+    }
+  } catch (error) {
+    // Servidor ainda sem /api/items: as medições sincronizam e os itens esperam ele ser atualizado.
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+  }
+  return rejected;
 }
 
 /** A lista de remédios é só uma ajuda ao digitar: uma falha aqui não invalida o sync. */
@@ -134,7 +194,7 @@ async function syncOnce(connection: Connection): Promise<number> {
       const { sent, rejected } = await push(connection, databaseId);
       // Avança o cursor sobre as revisões que acabamos de criar.
       if (sent) await pull(connection);
-      return rejected;
+      return rejected + await syncItems(connection);
     } catch (error) {
       if (!(error instanceof DatabaseChanged)) throw error;
     }
@@ -166,7 +226,7 @@ async function run(connection: Connection): Promise<SyncResult> {
   } catch (error) {
     if (paused) return IDLE;
     if (!(error instanceof ApiError)) {
-      return failure('error', 'Não foi possível sincronizar. Suas medições continuam salvas neste aparelho.');
+      return failure('error', 'Não foi possível sincronizar. Seus dados continuam salvos neste aparelho.');
     }
     if (error.retryAfterMs !== null) {
       blocked = { url: connection.url, until: Date.now() + error.retryAfterMs };
@@ -174,7 +234,7 @@ async function run(connection: Connection): Promise<SyncResult> {
     }
     if (error.kind === 'offline' || error.kind === 'unauthorized') return failure(error.kind, error.message);
     if (error.status === 404) {
-      return failure('error', 'Este servidor é antigo e precisa ser atualizado para sincronizar. Suas medições continuam salvas neste aparelho.');
+      return failure('error', 'Este servidor é antigo e precisa ser atualizado para sincronizar. Seus dados continuam salvos neste aparelho.');
     }
     if (error.status === 429) return failure('error', 'O servidor está ocupado. Tente de novo em alguns minutos.');
     return failure('error', error.message);
@@ -183,7 +243,7 @@ async function run(connection: Connection): Promise<SyncResult> {
 
 /**
  * A sessão só vale para o arquivo da mesma conta. Sem isto, uma troca interrompida poderia
- * mandar as medições de uma pessoa para a conta de outra.
+ * mandar os dados de uma pessoa para a conta de outra.
  */
 async function readConnection(): Promise<Connection | SyncResult> {
   const owner = await getFileAccount();
@@ -225,7 +285,7 @@ export function fullSync(): Promise<SyncResult> {
       // Depois de uma falha, só insiste se a sessão mudou.
       if (!renewed && (result.status !== 'ok' || (!requestedAgain && changes === getUserChangeCount()))) return result;
     }
-  })().catch(() => failure('error', 'Não foi possível ler os dados deste aparelho. Suas medições não foram apagadas.')).finally(() => {
+  })().catch(() => failure('error', 'Não foi possível ler os dados deste aparelho. Eles não foram apagados.')).finally(() => {
     running = null;
   });
   return running;

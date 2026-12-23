@@ -10,13 +10,13 @@ import useAppStore, { type OwnershipAnswer, type OwnershipQuestion } from "@/sto
 import { spacing, useAppColors, useType } from "@/theme";
 import { errorMessage, plural } from "./format";
 
-/** Só a pessoa sabe se as medições feitas sem conta são dela: a pergunta diz para quem elas vão. */
+/** Só a pessoa sabe se os dados feitos sem conta são dela: a pergunta diz para quem elas vão. */
 function askOwnership({ account, readings }: OwnershipQuestion): Promise<OwnershipAnswer | null> {
   const what = readings ? plural(readings, "medição feita", "medições feitas") : "lembretes e outros dados feitos";
   const one = readings === 1;
   return choose<OwnershipAnswer>({
     title: one ? "Esta medição é sua?" : readings ? "Estas medições são suas?" : "Estes dados são seus?",
-    message: `Este aparelho tem ${what} sem conta.\n\nSe responder sim, ${one ? "ela vai" : "tudo vai"} para a conta ${account.email}.\n\n` +
+    message: `Este aparelho tem ${what} sem conta.\n\nSe responder sim, ${one ? "ela vai" : "tudo vai"} para a conta ${account.email}${readings ? ", junto com lembretes, doses e nome" : ""}.\n\n` +
       `Se for de outra pessoa, responda não: ${one ? "ela continua" : "tudo continua"} neste aparelho, fora da sua conta.`,
     options: [{ label: "Não", value: "other" }, { label: "Sim", value: "mine" }],
   });
@@ -63,11 +63,11 @@ export function AccountBlock() {
   const leave = () => run("out", "Você não saiu da conta", async () => {
     const unsent = await countUnsent();
     const waiting = unsent === 0 ? "" : unsent === 1
-      ? "1 medição ainda não foi enviada ao servidor. Ela será enviada quando você entrar de novo neste aparelho.\n\n"
-      : `${unsent} medições ainda não foram enviadas ao servidor. Elas serão enviadas quando você entrar de novo neste aparelho.\n\n`;
+      ? "1 alteração ainda não foi enviada ao servidor. Ela será enviada quando você entrar de novo neste aparelho.\n\n"
+      : `${unsent} alterações ainda não foram enviadas ao servidor. Elas serão enviadas quando você entrar de novo neste aparelho.\n\n`;
     const sure = await confirm({
       title: "Sair da conta?",
-      message: `${waiting}Suas medições e lembretes não são apagados: ficam guardados neste aparelho e reaparecem quando você entrar de novo com ${account?.email}. Até lá, os lembretes de remédio desta conta não tocam.`,
+      message: `${waiting}Suas medições e lembretes não são apagados: ficam guardados neste aparelho e reaparecem quando você entrar de novo com ${account?.email}. Até lá, os lembretes de remédio desta conta não tocam aqui.`,
       confirmLabel: "Sair",
     });
     if (!sure) return;
@@ -89,8 +89,8 @@ export function AccountBlock() {
             <Text style={[type.body, { color: colors.label }]}>{account.email}</Text>
           </View>
         </View>
-      ) : text("Entrar é opcional. Com uma conta Google autorizada, suas medições também ficam guardadas no servidor da família e aparecem em outros aparelhos seus.")}
-      {account && expired && text("Entre de novo para continuar enviando. Suas medições continuam aqui.")}
+      ) : text("Entrar é opcional. Com uma conta Google autorizada, suas medições, lembretes de remédio e doses também ficam guardados no servidor da família e aparecem em outros aparelhos seus.")}
+      {account && expired && text("Entre de novo para continuar enviando. Seus dados continuam aqui.")}
       {notice && <Banner {...notice} />}
       {canEnter && (supported
         ? <Button title={account ? "Entrar de novo com Google" : "Entrar com Google"} icon="user" variant="secondary" loading={busy === "in"} disabled={busy === "out"} onPress={() => { void enter(); }} />
