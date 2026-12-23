@@ -14,8 +14,8 @@ test('traz período, médias, comparação, tabela, remédios e avisos', () => {
   });
   expect(html).toContain('01/10/2026 a 31/10/2026');
   expect(html).toContain('31/10/2026 às 22:05');
-  expect(html).toContain('<th scope="row">Geral</th><td class="value">128/78</td><td>2</td><td>Média na referência residencial (130/80)</td>');
-  expect(html).toContain('<td class="value">135/85</td><td>1</td><td>Média acima da referência residencial (130/80)</td>');
+  expect(html).toContain('<th scope="row">Geral</th><td class="value">128/78</td><td>2</td><td>Média abaixo da referência residencial (130/80)</td>');
+  expect(html).toContain('<td class="value">135/85</td><td>1</td><td>Média igual ou acima da referência residencial (130/80)</td>');
   expect(html.indexOf('01/10/2026 20:00')).toBeLessThan(html.indexOf('02/10/2026 08:00'));
   expect(html).toContain('Esquerdo');
   expect(html).toContain('08:05');

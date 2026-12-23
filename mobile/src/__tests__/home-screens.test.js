@@ -278,7 +278,7 @@ describe('Semana guiada', () => {
     await act(async () => store.setState({ readings: fullDays(start, 4) }));
     await view.rerender(h(Week));
     expect(rntl.screen.getByText('118/76')).toBeTruthy();
-    expect(rntl.screen.getByText(/Média na referência residencial \(130\/80\), em 24 medidas/)).toBeTruthy();
+    expect(rntl.screen.getByText(/Média abaixo da referência residencial \(130\/80\), em 24 medidas/)).toBeTruthy();
     await press(button('Abrir relatório para o médico'));
     expect(mockRouter.push).toHaveBeenCalledWith('/(graficos)/report');
   });

@@ -30,15 +30,15 @@ type FieldName = (typeof FIELD_ORDER)[number];
 type NumberField = (typeof NUMBER_FIELDS)[number];
 
 export default function NewReadingScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
-  return <WhenReady key={id ?? "new"}>{() => (id ? <EditReading id={Number(id)} /> : <ReadingForm original={null} />)}</WhenReady>;
+  const { id, from } = useLocalSearchParams<{ id?: string; from?: string }>();
+  return <WhenReady key={id ?? "new"}>{() => (id ? <EditReading id={Number(id)} from={from} /> : <ReadingForm original={null} />)}</WhenReady>;
 }
 
-function EditReading({ id }: { id: number }) {
+function EditReading({ id, from }: { id: number; from?: string }) {
   const router = useRouter();
   // Congela a medição ao abrir: um sync no meio da edição não troca o que está na tela.
   const [original] = useState(() => useAppStore.getState().readings.find(reading => reading.id === id) ?? null);
-  if (original) return <ReadingForm original={original} />;
+  if (original) return <ReadingForm original={original} from={from} />;
   return (
     <Page>
       <EmptyState
@@ -49,7 +49,7 @@ function EditReading({ id }: { id: number }) {
   );
 }
 
-function ReadingForm({ original }: { original: Reading | null }) {
+function ReadingForm({ original, from }: { original: Reading | null; from?: string }) {
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
@@ -167,7 +167,7 @@ function ReadingForm({ original }: { original: Reading | null }) {
       if (original) await store.updateReading(original.id, input);
       saved = true;
       Keyboard.dismiss();
-      setDestination({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new" } });
+      setDestination({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new", ...(from ? { from } : {}) } });
     } catch (error) {
       setSaveError((error as Error).message);
     } finally {
@@ -194,7 +194,8 @@ function ReadingForm({ original }: { original: Reading | null }) {
   );
 
   const symptoms = joinSymptoms(values.symptoms, values.otherSymptoms);
-  const showEmergency = canAssess(values) && needsEmergencyNotice(Number(values.systolic), Number(values.diastolic), symptoms);
+  const [systolic, diastolic] = canAssess(values) ? [Number(values.systolic), Number(values.diastolic)] : [NaN, NaN];
+  const showEmergency = needsEmergencyNotice(systolic, diastolic, symptoms);
   // No iOS a barra de abas flutua sobre a tela; no Android e na web ela já ocupa o próprio espaço.
   const footerInset = Platform.OS === "ios" && !keyboardOpen ? insets.bottom : 0;
 

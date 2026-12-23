@@ -79,7 +79,7 @@ export function assessHomeAverage(sys: number, dia: number): { above: boolean; l
   const above = sys >= HOME_AVERAGE_THRESHOLD.systolic || dia >= HOME_AVERAGE_THRESHOLD.diastolic;
   return {
     above,
-    label: above ? 'Média acima da referência residencial (130/80)' : 'Média na referência residencial (130/80)',
+    label: above ? 'Média igual ou acima da referência residencial (130/80)' : 'Média abaixo da referência residencial (130/80)',
   };
 }
 

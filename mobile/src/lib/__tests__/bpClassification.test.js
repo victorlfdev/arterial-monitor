@@ -39,8 +39,8 @@ test('a orientação urgente traz o 192 e nenhuma sugere mudar remédio ou dose'
 
 test('média residencial usa 130/80', () => {
   expect(HOME_AVERAGE_THRESHOLD).toEqual({ systolic: 130, diastolic: 80 });
-  expect(assessHomeAverage(129.9, 79.9)).toEqual({ above: false, label: 'Média na referência residencial (130/80)' });
-  expect(assessHomeAverage(130, 70)).toEqual({ above: true, label: 'Média acima da referência residencial (130/80)' });
+  expect(assessHomeAverage(129.9, 79.9)).toEqual({ above: false, label: 'Média abaixo da referência residencial (130/80)' });
+  expect(assessHomeAverage(130, 70)).toEqual({ above: true, label: 'Média igual ou acima da referência residencial (130/80)' });
   expect(assessHomeAverage(110, 80).above).toBe(true);
   expect(REFERENCE_NOTE).toContain('não fecha diagnóstico');
 });

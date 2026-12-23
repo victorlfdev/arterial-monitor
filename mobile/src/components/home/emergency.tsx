@@ -33,14 +33,14 @@ function list(items: string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
 }
 
-/** Sintoma grave junto com pressão alterada. */
+/** Sintoma que pode pedir socorro. Pressão normal não afasta o risco. */
 export function SevereSymptomNotice({ symptoms }: { symptoms: string | null }) {
   const named = list(severeSymptoms(symptoms).map(symptom => symptom.toLocaleLowerCase("pt-BR")));
   return (
     <Banner
       tone="urgent"
       title="Procure ajuda agora"
-      message={`Você marcou ${named}, e sua pressão está fora do esperado. Se estiver sentindo isso agora, ligue 192 e não dirija.`}
+      message={`Você marcou ${named}. Se estiver sentindo isso agora, ligue 192 e não dirija, qualquer que seja a pressão.`}
     >
       <Call192Button />
     </Banner>

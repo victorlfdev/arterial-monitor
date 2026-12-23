@@ -74,7 +74,11 @@ test('sintoma grave só alerta com pressão alterada', () => {
   expect(needsEmergencyNotice(142, 88, 'Dor no peito')).toBe(true);
   expect(needsEmergencyNotice(85, 55, 'visão embaçada')).toBe(true);
   expect(needsEmergencyNotice(142, 88, 'Dor de cabeça')).toBe(false);
-  expect(needsEmergencyNotice(118, 76, 'Falta de ar')).toBe(false);
+  // Dor no peito e falta de ar pedem socorro com qualquer pressão, ou sem ela.
+  expect(needsEmergencyNotice(118, 76, 'Falta de ar')).toBe(true);
+  expect(needsEmergencyNotice(NaN, NaN, 'Dor no peito')).toBe(true);
+  expect(needsEmergencyNotice(118, 76, 'Visão embaçada')).toBe(false);
+  expect(needsEmergencyNotice(NaN, NaN, 'Visão embaçada')).toBe(false);
   expect(splitSymptoms(null)).toEqual({ symptoms: [], otherSymptoms: '' });
 });
 

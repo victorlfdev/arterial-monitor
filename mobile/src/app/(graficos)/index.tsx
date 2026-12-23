@@ -84,7 +84,7 @@ export default function HistoryScreen() {
   const clear = useCallback(() => setFilters(current => ({ ...noFilters, order: current.order })), []);
   const add = useCallback(() => router.push("/new-reading"), [router]);
   const report = useCallback(() => router.push("/report"), [router]);
-  const edit = useCallback((id: number) => router.push({ pathname: "/new-reading", params: { id: String(id) } }), [router]);
+  const edit = useCallback((id: number) => router.push({ pathname: "/new-reading", params: { id: String(id), from: "history" } }), [router]);
   const remove = useCallback(async (reading: Reading) => {
     const sure = await confirm({
       title: "Excluir esta medição?",

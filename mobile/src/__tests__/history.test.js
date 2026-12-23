@@ -92,7 +92,7 @@ describe('lista', () => {
     const { deleteReading } = useAppStore.getState();
     await render(h(HistoryScreen));
     await press(/^Editar medição/);
-    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/new-reading', params: { id: '1' } });
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/new-reading', params: { id: '1', from: 'history' } });
     mockConfirm.mockResolvedValueOnce(false);
     await press(/^Excluir medição/);
     expect(deleteReading).not.toHaveBeenCalled();

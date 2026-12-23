@@ -5,6 +5,8 @@ import type { Reading, ReadingInput } from "@/types";
 /** Regras do formulário de medição, sem tela: tudo aqui é texto digitado entrando e dados saindo. */
 
 export const SYMPTOMS = ["Dor de cabeça", "Tontura", "Falta de ar", "Visão embaçada", "Palpitação", "Dor no peito", "Cansaço"];
+/** Pedem socorro com qualquer pressão. */
+const ALWAYS_SEVERE = ["dor no peito", "falta de ar"];
 const SEVERE = ["dor no peito", "falta de ar", "visao embacada"];
 
 export interface FormValues {
@@ -49,13 +51,15 @@ export function joinSymptoms(symptoms: string[], other: string): string | null {
   return [...SYMPTOMS.filter(symptom => symptoms.includes(symptom)), other.trim()].filter(Boolean).join(", ") || null;
 }
 
-/** Sintomas que, com a pressão alterada, pedem socorro. */
+/** Sintomas que podem pedir socorro. */
 export function severeSymptoms(text: string | null): string[] {
   return (text ?? "").split(",").map(part => part.trim()).filter(part => SEVERE.some(symptom => plain(part).startsWith(symptom)));
 }
 
 export function needsEmergencyNotice(systolic: number, diastolic: number, symptoms: string | null): boolean {
-  return severeSymptoms(symptoms).length > 0 && guidanceFor(systolic, diastolic).level !== "info";
+  const found = severeSymptoms(symptoms).map(plain);
+  if (found.some(symptom => ALWAYS_SEVERE.some(name => symptom.startsWith(name)))) return true;
+  return found.length > 0 && guidanceFor(systolic, diastolic).level !== "info";
 }
 
 export function initialValues(original: Reading | null, lastArm: Reading["arm"]): FormValues {

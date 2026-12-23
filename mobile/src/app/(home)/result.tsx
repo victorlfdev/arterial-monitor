@@ -22,14 +22,18 @@ import { spacing, useAppColors, useType } from "@/theme";
 import type { Reading } from "@/types";
 
 export default function ResultScreen() {
-  const { id, mode } = useLocalSearchParams<{ id?: string; mode?: string }>();
-  return <WhenReady key={id}>{() => <Result id={Number(id)} justSaved={mode === "new"} />}</WhenReady>;
+  const { id, mode, from } = useLocalSearchParams<{ id?: string; mode?: string; from?: string }>();
+  return <WhenReady key={id}>{() => <Result id={Number(id)} justSaved={mode === "new"} fromHistory={from === "history"} />}</WhenReady>;
 }
 
-function Result({ id, justSaved }: { id: number; justSaved: boolean }) {
+function Result({ id, justSaved, fromHistory }: { id: number; justSaved: boolean; fromHistory: boolean }) {
   const router = useRouter();
   const reading = useAppStore(state => state.readings.find(item => item.id === id));
-  const finish = () => router.dismissTo("/");
+  const finish = () => {
+    router.dismissTo("/");
+    // Quem veio do Histórico volta para lá, com a pilha de Início já limpa.
+    if (fromHistory) router.navigate("/(graficos)");
+  };
 
   if (!reading) {
     return (
