@@ -182,9 +182,14 @@ function averageRow(label: string, average: PeriodAverage | null): string {
     `<td>${assessHomeAverage(average.systolic, average.diastolic).label}</td></tr>`;
 }
 
-function readingRow({ time, reading }: Point): string {
+/** Até a versão 2, o app já vinha com "Não" marcado: pular a pergunta gravava "não tomou". */
+const MEDICATION_ANSWER_SINCE = Date.UTC(2026, 11, 23);
+const doubtfulMedication = ({ time, reading }: Point) => reading.medication_used === 0 && time < MEDICATION_ANSWER_SINCE;
+
+function readingRow(point: Point): string {
+  const { time, reading } = point;
   const date = new Date(time);
-  const medication = reading.medication_used === 0 ? 'Não' : reading.medication_name || (reading.medication_used ? 'Sim' : '–');
+  const medication = reading.medication_used === 0 ? (doubtfulMedication(point) ? 'Não*' : 'Não') : reading.medication_name || (reading.medication_used ? 'Sim' : '–');
   const notes = [reading.symptoms, reading.notes].map(text => text?.trim()).filter(Boolean).join('. ');
   return `<tr><td class="fixed">${formatDate(date)} ${formatTime(date)}</td><td class="fixed"><b>${reading.systolic}/${reading.diastolic}</b></td>` +
     `<td>${formatNumber(reading.heart_rate)}</td><td>${classifyPressure(reading.systolic, reading.diastolic).label}</td>` +
@@ -251,7 +256,7 @@ ${reminders.length ? `<section class="keep">
     `<tr><td>${escapeHtml(medication)}</td><td>${times.join(', ')}</td></tr>`).join('')}</tbody></table>
 </section>` : ''}
 ${count ? `<h2>Todas as medições (${count})</h2>
-<p class="small">O sinal – quer dizer não informado.</p>
+<p class="small">O sinal – quer dizer não informado.${points.some(doubtfulMedication) ? ' * Medição feita na versão antiga do aplicativo, que marcava “Não” quando a pergunta ficava sem resposta.' : ''}</p>
 <table class="readings">
 <thead><tr><th style="width:16%">Data e hora</th><th style="width:11%">Pressão (mmHg)</th><th style="width:7%">Pulso (bpm)</th><th style="width:14%">Faixa</th><th style="width:9%">Braço</th><th style="width:19%">Remédio tomado</th><th>Sintomas e observações</th></tr></thead>
 <tbody>${points.map(readingRow).join('\n')}</tbody>

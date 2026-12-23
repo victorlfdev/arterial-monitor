@@ -40,7 +40,7 @@ export function SevereSymptomNotice({ symptoms }: { symptoms: string | null }) {
     <Banner
       tone="urgent"
       title="Procure ajuda agora"
-      message={`Você marcou ${named}. Se estiver sentindo isso agora, ligue 192 e não dirija, qualquer que seja a pressão.`}
+      message={`Você informou: ${named}. Se estiver sentindo isso agora, ligue 192 e não dirija, qualquer que seja a pressão.`}
     >
       <Call192Button />
     </Banner>

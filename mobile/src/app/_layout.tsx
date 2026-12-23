@@ -46,7 +46,7 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={theme}>
-      <NavigationBar style={colors.isDark ? "dark" : "light"} />
+      <NavigationBar style="auto" />
       <AppTabs />
       <SnackbarProvider />
     </ThemeProvider>

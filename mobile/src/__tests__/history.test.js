@@ -16,7 +16,7 @@ const rntl = require('@testing-library/react-native');
 const useAppStore = require('@/store/useAppStore').default;
 const { dayKey } = require('@/lib/dates');
 const { historySections, noFilters } = require('@/components/history/history-data');
-const HistoryScreen = require('../app/(graficos)/index').default;
+const HistoryScreen = require('../app/(graficos)/historico').default;
 const ReportScreen = require('../app/(graficos)/report').default;
 
 const h = React.createElement;

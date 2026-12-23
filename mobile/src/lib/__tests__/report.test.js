@@ -79,3 +79,13 @@ test('junta os horários do mesmo remédio', () => {
   const at = (id, name, hour) => ({ id, name, hour, minute: 0, enabled: true });
   expect(groupReminders([at(1, 'B', 20), at(2, 'A', 9), at(3, 'B', 8)])).toEqual([{ name: 'B', times: ['08:00', '20:00'] }, { name: 'A', times: ['09:00'] }]);
 });
+
+test('o "Não" que a versão antiga gravava sozinha vem com ressalva', () => {
+  const old = buildReportHtml({ ...range, readings: [reading(2, 8, 120, 80, { medication_used: 0 })] });
+  expect(old).toContain('Não*');
+  expect(old).toContain('versão antiga do aplicativo');
+  const current = { ...reading(2, 8, 120, 80, { medication_used: 0 }), created_at: new Date(2027, 0, 5, 8).toISOString() };
+  const html = buildReportHtml({ from: new Date(2027, 0, 1), to: new Date(2027, 0, 9), now: new Date(2027, 0, 9), readings: [current] });
+  expect(html).toContain('<td>Não</td>');
+  expect(html).not.toContain('versão antiga');
+});

@@ -27,6 +27,16 @@ export function dayToDate(day: string): Date {
 }
 
 /**
+ * Dia a que pertence a dose de um remédio marcada agora. A das 23h tomada à
+ * 0h10 ainda é a de ontem; a da 0h30 tomada às 23h50 já é a de amanhã.
+ */
+export function doseDay(reminderHour: number, now: Date): string {
+  const today = dayKey(now);
+  if (reminderHour >= 4) return now.getHours() < 4 ? addDays(today, -1) : today;
+  return now.getHours() >= 20 ? addDays(today, 1) : today;
+}
+
+/**
  * Lê um horário gravado pelo app ou pelo servidor. O formato do SQLite
  * ("yyyy-MM-dd HH:mm:ss") não traz fuso, mas é sempre UTC.
  */

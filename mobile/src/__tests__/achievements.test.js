@@ -9,7 +9,7 @@ const useAppStore = require('@/store/useAppStore').default;
 const { achievements } = require('@/lib/achievements');
 const { nextGoals, streakMessage, weekMessage } = require('@/components/history/goals');
 const { weeklyGoal } = require('@/lib/readingStats');
-const AchievementsScreen = require('../app/(conquistas)/index').default;
+const AchievementsScreen = require('../app/(conquistas)/conquistas').default;
 
 const now = new Date(2026, 11, 22, 21); // terça-feira
 const on = (...daysAgo) => daysAgo.map(days => ({ id: days, systolic: 190, diastolic: 115, created_at: new Date(2026, 11, 22 - days, 8).toISOString() }));

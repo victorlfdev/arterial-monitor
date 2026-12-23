@@ -17,6 +17,7 @@
       },
       "package": "com.pressaoarterial.app",
       "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.health.READ_BLOOD_PRESSURE",
         "android.permission.health.WRITE_BLOOD_PRESSURE",
         "android.permission.health.READ_HEART_RATE",

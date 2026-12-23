@@ -11,7 +11,7 @@ App para registrar a pressão medida em casa e gerar um relatório para o médic
 
 ## Estrutura
 
-- `src/app`: rotas do Expo Router. 4 abas, definidas em `src/components/tabs.ts`: Início `(home)`, Histórico `(graficos)`, Conquistas `(conquistas)`, Ajustes `(profile)`.
+- `src/app`: rotas do Expo Router. 4 abas, definidas em `src/components/tabs.ts`: Início `(home)`, Histórico `(graficos)`, Conquistas `(conquistas)`, Ajustes `(profile)`. Só `(home)` tem `index`: as outras telas iniciais têm nome próprio (`/historico`, `/conquistas`, `/ajustes`), senão duas abas disputam a rota `/`.
 - `src/components/ui`: componentes compartilhados. Os de uma só área ficam em `src/components/<área>`.
 - `src/store/useAppStore.ts`: estado e ações (Zustand). As ações rejeitam com mensagem em português pronta para mostrar.
 - `src/services`: banco local, sync, API, notificações, app de saúde, foto e relatório.

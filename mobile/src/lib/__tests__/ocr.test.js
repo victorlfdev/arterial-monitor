@@ -47,3 +47,9 @@ describe('nunca inventa', () => {
     expect(parseMonitorText(['SYS 128', 'SYS 138', 'DIA 82'])).toMatchObject({ systolic: null, confident: false });
   });
 });
+
+test('números em linhas de tamanhos diferentes não têm ordem garantida', () => {
+  expect(parseMonitorText(['128 72', '82']).confident).toBe(false);
+  expect(parseMonitorText(['SYS PUL', 'DIA', '128 72', '82']).confident).toBe(false);
+  expect(parseMonitorText(['128', '82', '72'])).toEqual({ systolic: 128, diastolic: 82, heartRate: 72, confident: true });
+});

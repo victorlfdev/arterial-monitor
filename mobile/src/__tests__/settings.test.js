@@ -42,7 +42,7 @@ const notifications = require('@/services/notifications');
 const useAppStore = require('@/store/useAppStore').default;
 const { isInsecureUrl } = require('@/components/settings/server-connection');
 const { formatWhen } = require('@/components/settings/format');
-const SettingsScreen = require('../app/(profile)/index').default;
+const SettingsScreen = require('../app/(profile)/ajustes').default;
 const MedicationsScreen = require('../app/(profile)/medications').default;
 const ReminderScreen = require('../app/(profile)/reminder').default;
 

@@ -57,6 +57,12 @@ function tokenize(line: string): Token[] {
   return tokens;
 }
 
+/** "128 72" numa linha e "82" na outra: não dá para saber se as linhas são colunas do visor. */
+function uneven(rows: Token[][]): boolean {
+  const sizes = rows.map(tokens => tokens.filter(token => 'value' in token).length).filter(Boolean);
+  return new Set(sizes).size > 1;
+}
+
 /** Liga rótulos a números só quando a disposição não deixa dúvida. */
 function pair(tokens: Token[]): Partial<Record<Field, number>> | null {
   const labels = tokens.filter((token): token is { field: Field } => 'field' in token);
@@ -109,17 +115,18 @@ export function parseMonitorText(lines: string[]): MonitorReading {
     }
   };
   const all = rows.map(tokenize);
-  const pending: Token[] = [];
+  const pendingRows: Token[][] = [];
   for (const tokens of all) {
     const values = pair(tokens);
     if (values) assign(values);
-    else pending.push(...tokens);
+    else pendingRows.push(tokens);
   }
+  const pending = pendingRows.flat();
   const labels = all.flat().filter((token): token is { field: Field } => 'field' in token);
   const numbers = all.flat().flatMap(token => ('value' in token ? [token.value] : []));
 
   let leftovers = pending.some(token => 'value' in token);
-  const rest = pair(pending);
+  const rest = uneven(pendingRows) ? null : pair(pending);
   if (rest) {
     assign(rest);
     leftovers = false;
@@ -127,7 +134,7 @@ export function parseMonitorText(lines: string[]): MonitorReading {
 
   // Sem rótulos (ou com rótulos incompletos), vale a ordem de cima para baixo:
   // sistólica, diastólica, pulso. Exige exatamente os três números.
-  if (leftovers && numbers.length === 3) {
+  if (leftovers && numbers.length === 3 && !uneven(all)) {
     const [systolic, diastolic, heartRate] = numbers;
     const agrees = (Object.keys(found) as Field[]).every(field => found[field] === { systolic, diastolic, heartRate }[field]);
     // Um rótulo antes do número que não é o seu desmente essa ordem.

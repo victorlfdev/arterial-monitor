@@ -68,6 +68,72 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     for (const cleanup of cleanups.splice(0)) await cleanup();
   });
 
+  const imported = {
+    external_id: 'x1', client_id: 'health-x1', systolic: 150, diastolic: 90, heart_rate: null, medication_used: null, medication_name: null,
+    symptoms: null, notes: null, arm: null, created_at: '2026-12-01T10:00:00.000Z',
+  };
+
+  test('importar do app de saúde não desfaz a correção feita em outro aparelho', async () => {
+    const { url } = await startServer();
+    const a = openDevice(undefined, { url });
+    await a.local.insertImportedReadings([imported]);
+    await a.sync.fullSync();
+    const b = openDevice(undefined, { url });
+    const [reading] = await a.local.getAllReadings();
+    await a.local.saveReading({ id: reading.id, systolic: 130, diastolic: 80, notes: 'corrigida' });
+    await a.sync.fullSync();
+    await b.local.insertImportedReadings([imported]);
+    await b.sync.fullSync();
+    await a.sync.fullSync();
+    for (const device of [a, b]) {
+      expect(await device.local.getAllReadings()).toEqual([expect.objectContaining({ systolic: 130, diastolic: 80, notes: 'corrigida' })]);
+    }
+  });
+
+  test('importar não traz de volta uma medição excluída, mas uma edição feita aqui prevalece', async () => {
+    const { url } = await startServer();
+    const a = openDevice(undefined, { url });
+    await a.local.insertImportedReadings([imported]);
+    await a.sync.fullSync();
+    await a.local.deleteReading((await a.local.getAllReadings())[0].id);
+    await a.sync.fullSync();
+    const b = openDevice(undefined, { url });
+    await b.sync.fullSync();
+    await b.local.insertImportedReadings([imported]);
+    await b.sync.fullSync();
+    await a.sync.fullSync();
+    expect(await values(b)).toEqual([]);
+    expect(await values(a)).toEqual([]);
+
+    const c = openDevice(undefined, { url });
+    await c.local.insertImportedReadings([imported]);
+    await c.local.saveReading({ id: (await c.local.getAllReadings())[0].id, notes: 'era minha' });
+    await c.sync.fullSync();
+    await a.sync.fullSync();
+    expect(await values(a)).toEqual([150]);
+  });
+
+  test('salvar um formulário aberto há tempo não desfaz o que outro aparelho corrigiu', async () => {
+    const { url } = await startServer();
+    const a = openDevice(undefined, { url });
+    await measure(a, 120);
+    await a.sync.fullSync();
+    const { changedFields, initialValues, readForm } = require('../../components/home/reading-form-model');
+    const [original] = await a.local.getAllReadings();
+    const form = { ...initialValues(original, null), heartRate: '70' };
+    const b = openDevice(undefined, { url });
+    await b.sync.fullSync();
+    await b.local.saveReading({ id: (await b.local.getAllReadings())[0].id, systolic: 160, diastolic: 95, notes: 'de B' });
+    await b.sync.fullSync();
+    await a.sync.fullSync();
+    const changes = changedFields(readForm(form, original).input, original);
+    expect(changes).toEqual({ heart_rate: 70 });
+    await a.local.saveReading({ ...changes, id: original.id });
+    await a.sync.fullSync();
+    await b.sync.fullSync();
+    expect(await b.local.getAllReadings()).toEqual([expect.objectContaining({ systolic: 160, diastolic: 95, notes: 'de B', heart_rate: 70 })]);
+  });
+
   test('texto com aspas e & não muda, nem depois de várias edições', async () => {
     const { url } = await startServer();
     const device = openDevice(undefined, { url });

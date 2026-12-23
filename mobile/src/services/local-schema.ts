@@ -89,6 +89,9 @@ const CREATE_SCHEMA = `
   CREATE INDEX idx_health_links_client_id ON health_links(client_id);
 `;
 
+/** A mesma leitura decide o que é válido e o que é gravado. */
+const legacyNumber = (value: SqlValue | undefined) => Math.round(parseFloat(String(value)));
+
 type LegacyRow = Partial<Record<string, SqlValue>>;
 
 function legacyText(value: SqlValue | undefined): string | null {
@@ -107,9 +110,9 @@ function convertLegacyRows(rows: LegacyRow[], now: string): StoredReading[] {
       id: Number(row.id),
       client_id: clientId,
       server_id: row.server_id == null ? null : Number(row.server_id),
-      systolic: Number(row.systolic),
-      diastolic: Number(row.diastolic),
-      heart_rate: row.heart_rate == null ? null : Number(row.heart_rate),
+      systolic: legacyNumber(row.systolic),
+      diastolic: legacyNumber(row.diastolic),
+      heart_rate: legacyNumber(row.heart_rate) || null,
       medication_used: row.medication_used == null ? null : row.medication_used ? 1 : 0,
       medication_name: legacyText(row.medication_name),
       symptoms: legacyText(row.symptoms),
@@ -146,7 +149,7 @@ async function migrateToV1(db: LocalDatabase): Promise<void> {
     await db.execAsync('DROP TABLE IF EXISTS readings_v0; ALTER TABLE readings RENAME TO readings_v0;');
   }
   await db.execAsync(CREATE_SCHEMA);
-  const valid = legacy.filter(row => Number.isFinite(parseFloat(String(row.systolic))) && Number.isFinite(parseFloat(String(row.diastolic))));
+  const valid = legacy.filter(row => Number.isFinite(legacyNumber(row.systolic)) && Number.isFinite(legacyNumber(row.diastolic)));
   await writeRows(db, convertLegacyRows(valid, new Date().toISOString()));
   // Sem linhas ilegíveis não há o que guardar: a conversão manteve tudo.
   const [{ count }] = await db.getAllAsync<{ count: number }>('SELECT COUNT(*) AS count FROM readings');

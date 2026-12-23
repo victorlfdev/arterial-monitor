@@ -147,10 +147,13 @@ test('na virada do dia a sequência, as doses e o dia são refeitos sem mediçã
   expect(before).toMatchObject({ today: '2026-10-28', dosesTaken: 1, doses: [{ takenAt: expect.any(String) }] });
   expect(readingStreaks(before.readings).current).toBe(1);
   jest.advanceTimersByTime(11 * 60_000);
-  await waitFor(() => app.state().doses[0].takenAt === null);
+  await waitFor(() => app.state().today === '2026-10-29');
+  // Até as 4h ainda vale a dose do dia anterior.
+  expect(app.state().doses[0].takenAt).toEqual(expect.any(String));
   expect(app.state().today).toBe('2026-10-29');
   expect(app.state().readings).not.toBe(before.readings);
   jest.advanceTimersByTime(4 * 3_600_000);
+  await waitFor(() => app.state().doses[0].takenAt === null);
   expect(readingStreaks(app.state().readings).current).toBe(0);
 });
 

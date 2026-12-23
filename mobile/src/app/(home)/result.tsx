@@ -32,7 +32,7 @@ function Result({ id, justSaved, fromHistory }: { id: number; justSaved: boolean
   const finish = () => {
     router.dismissTo("/");
     // Quem veio do Histórico volta para lá, com a pilha de Início já limpa.
-    if (fromHistory) router.navigate("/(graficos)");
+    if (fromHistory) router.navigate("/historico");
   };
 
   if (!reading) {

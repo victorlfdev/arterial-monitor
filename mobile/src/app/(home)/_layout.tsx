@@ -1,7 +1,7 @@
 import { Stack } from "expo-router/stack";
 import { useStackOptions } from "@/components/use-stack-options";
 
-// Marca o index desta pilha como a rota "/" do app inteiro.
+// Só Início tem index: com outro, duas abas disputariam a rota "/".
 export const unstable_settings = { initialRouteName: "index" };
 
 export default function HomeLayout() {

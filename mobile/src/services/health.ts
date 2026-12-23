@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { UserError, toUserError } from '../lib/errors';
 import type { Reading } from '../types';
 import {
-  getAllReadings, getHealthLinks, getHealthLinksFor, getMeta, insertImportedReadings, saveHealthLink, setMeta,
+  deleteHealthLinks, getAllReadings, getHealthLinks, getHealthLinksFor, getMeta, insertImportedReadings, saveHealthLink, setMeta,
   validateReading, type ImportedReading,
 } from './localDB';
 
@@ -28,6 +28,8 @@ interface HealthProvider {
   hasAccess(): Promise<boolean>;
   /** Grava ou substitui; devolve o id externo. */
   write(reading: Reading): Promise<string>;
+  /** Apaga o que este app gravou: a medição inteira ou só o pulso. */
+  remove(clientId: string, only?: 'pulse'): Promise<void>;
   /** Medições gravadas por outros apps. */
   read(): Promise<ExternalReading[]>;
 }
@@ -118,6 +120,10 @@ async function healthConnect(): Promise<HealthProvider> {
         }]);
       }
       return id;
+    },
+    async remove(clientId, only) {
+      await hc.deleteRecordsByUuids('HeartRate', [], [`${clientId}:hr`]);
+      if (!only) await hc.deleteRecordsByUuids('BloodPressure', [], [clientId]);
     },
     async read() {
       const granted = await hc.getGrantedPermissions();
@@ -212,6 +218,17 @@ async function healthKit(): Promise<HealthProvider> {
         await hk.saveQuantitySample(HK_HEART_RATE, 'count/min', reading.heart_rate, date, date, metadata(':hr'));
       }
       return saved.uuid;
+    },
+    async remove(clientId, only) {
+      const erase = (type: Parameters<typeof hk.deleteObjects>[0], suffix: string) => hk.deleteObjects(type, {
+        metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: hk.ComparisonPredicateOperator.equalTo, value: `${clientId}${suffix}` },
+      });
+      await erase(HK_HEART_RATE, ':hr');
+      if (only) return;
+      // Apagar a correlação não apaga as duas grandezas que a formam.
+      await erase(HK_PRESSURE, '');
+      await erase(HK_SYSTOLIC, ':sys');
+      await erase(HK_DIASTOLIC, ':dia');
     },
     async read() {
       const own = hk.currentAppSource().bundleIdentifier;
@@ -312,10 +329,22 @@ export function exportReading(reading: Reading): Promise<void> {
     if (!provider) return;
     try {
       const externalId = await provider.write(reading);
+      // Pulso apagado numa edição: o valor antigo não pode continuar lá.
+      if (reading.heart_rate === null && links.length) await provider.remove(reading.client_id, 'pulse');
       await saveHealthLink({ external_id: externalId, client_id: reading.client_id, version: reading.updated_at });
     } catch (error) {
       throw toUserError(error, 'Não foi possível gravar a medição no app de saúde.');
     }
+  });
+}
+
+/** Medição excluída aqui: apaga a cópia que este app gravou. O que veio de outros apps fica como está. */
+export function removeFromHealth(reading: Reading): Promise<void> {
+  return exclusive(async () => {
+    const links = await getHealthLinksFor(reading.client_id);
+    if (!links.length || links.some(link => link.version === 'import') || !await isHealthConnected()) return;
+    await (await loadProvider())?.remove(reading.client_id);
+    await deleteHealthLinks(reading.client_id);
   });
 }
 

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Text } from "react-native";
+import { Linking, Platform, Text } from "react-native";
 import { useRouter } from "expo-router";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
@@ -74,6 +74,16 @@ export function RemindersSection() {
           : "Nenhum lembrete cadastrado."}
         onPress={() => router.push("/(profile)/medications")}
       />
+      {Platform.OS === "android" && canNotify && permission && wanted && (
+        <LinkRow
+          title="Avisos na hora certa"
+          icon="clock"
+          detail="Se os avisos atrasarem, toque aqui e permita alarmes para o PressãoViva."
+          onPress={() => {
+            Linking.sendIntent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM").catch(() => Linking.openSettings());
+          }}
+        />
+      )}
       {canNotify && (
         <Button
           title="Testar notificação"

@@ -141,6 +141,8 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 
 - Não há contas. Todos os aparelhos ligados ao mesmo servidor compartilham as mesmas medições; use um servidor por pessoa.
 - O nome, os lembretes de remédio, as doses marcadas, as semanas guiadas e as pausas ficam só no aparelho e não são sincronizados.
+- No Android 12 ou mais novo, o sistema pode atrasar os lembretes. Para recebê-los na hora, abra Ajustes, "Avisos na hora certa", e permita alarmes para o PressãoViva.
+- Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.
 - O banco não é criptografado pelo app nem pelo servidor. A proteção é a do aparelho, do disco e da rede.
 - No navegador não há lembretes, leitura por foto nem app de saúde.
 - Sem a permissão de histórico do Health Connect, só os últimos 30 dias podem ser importados.

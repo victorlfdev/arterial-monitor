@@ -32,6 +32,10 @@ function fakeHealthConnect() {
       else store.push(saved);
       return id;
     }),
+    deleteRecordsByUuids: async (type, _ids, clientRecordIds) => {
+      const kept = store.filter(item => !(item.recordType === type && clientRecordIds.includes(item.metadata.clientRecordId)));
+      store.splice(0, store.length, ...kept);
+    },
     readRecords: jest.fn(async (type, { pageToken, dataOriginFilter, timeRangeFilter }) => {
       const matches = store.filter(item => item.recordType === type &&
         (!dataOriginFilter || dataOriginFilter.includes(item.metadata.dataOrigin)) &&
@@ -62,6 +66,31 @@ function open(platform, mockModule, name, database) {
 
 describe('Health Connect', () => {
   const NAME = 'react-native-health-connect';
+
+  test('apagar o pulso ou a medição também apaga a cópia gravada lá', async () => {
+    const hc = fakeHealthConnect();
+    const device = open('android', hc, NAME);
+    await device.health.connectHealth();
+    const first = await device.local.saveReading({ systolic: 128, diastolic: 82, heart_rate: 71 });
+    await device.health.exportReading(first);
+    const edited = await device.local.saveReading({ id: first.id, heart_rate: null });
+    await device.health.exportReading(edited);
+    expect(hc.store.map(item => item.recordType)).toEqual(['BloodPressure']);
+    await device.health.removeFromHealth(edited);
+    expect(hc.store).toEqual([]);
+    expect(await device.local.getHealthLinks()).toEqual([]);
+  });
+
+  test('excluir uma medição importada não mexe no registro do outro app', async () => {
+    const hc = fakeHealthConnect();
+    hc.store.push(outside('o1', '2026-01-01T10:00:00Z', 130, 80));
+    const device = open('android', hc, NAME);
+    await device.health.connectHealth();
+    await device.health.importReadings();
+    await device.health.removeFromHealth((await device.local.getAllReadings())[0]);
+    expect(hc.store).toHaveLength(1);
+    expect(await device.health.importReadings()).toBe(0);
+  });
 
   test('exporta com data e unidades certas; repetir não duplica e editar atualiza', async () => {
     const hc = fakeHealthConnect();
@@ -195,6 +224,16 @@ describe('HealthKit', () => {
     expect([start, end]).toEqual([new Date('2026-01-02T10:30:00Z'), new Date('2026-01-02T10:30:00Z')]);
     expect(metadata).toMatchObject({ HKSyncIdentifier: reading.client_id, HKSyncVersion: Date.parse(reading.updated_at) });
     expect(hk.saveQuantitySample).toHaveBeenCalledWith('HKQuantityTypeIdentifierHeartRate', 'count/min', 71, start, end, expect.anything());
+  });
+
+  test('excluir apaga a correlação, as duas pressões e o pulso', async () => {
+    const hk = { ...fakeHealthKit(), ComparisonPredicateOperator: { equalTo: 4 }, deleteObjects: jest.fn(async () => 1) };
+    const device = open('ios', hk, NAME);
+    await device.health.connectHealth();
+    const reading = await device.local.saveReading({ systolic: 128, diastolic: 82, heart_rate: 71 });
+    await device.health.exportReading(reading);
+    await device.health.removeFromHealth(reading);
+    expect(hk.deleteObjects.mock.calls.map(([, filter]) => filter.metadata.value.replace(reading.client_id, '')).sort()).toEqual(['', ':dia', ':hr', ':sys']);
   });
 
   test('importa convertendo kPa e ignora o que o próprio app gravou', async () => {

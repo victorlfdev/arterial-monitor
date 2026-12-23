@@ -4,7 +4,7 @@ import { useStackOptions } from "@/components/use-stack-options";
 export default function ConquistasLayout() {
   return (
     <Stack screenOptions={useStackOptions()}>
-      <Stack.Screen name="index" options={{ title: "Conquistas" }} />
+      <Stack.Screen name="conquistas" options={{ title: "Conquistas" }} />
     </Stack>
   );
 }

@@ -5,7 +5,7 @@ import { addDays, dayKey } from '../lib/dates';
 import { toUserError, UserError } from '../lib/errors';
 import { countCompletedWeeks, weekProgress, WEEK_LENGTH } from '../lib/measurementWeek';
 import { periodOf } from '../lib/readingStats';
-import { exportReading } from '../services/health';
+import { exportReading, removeFromHealth } from '../services/health';
 import * as local from '../services/localDB';
 import {
   cancelMedicationReminder, configureNotifications, restoreMedicationReminders, scheduleMedicationReminder,
@@ -42,7 +42,8 @@ export interface AppStore {
   init(): Promise<void>;
   fetchReadings(): Promise<void>;
   addReading(input: ReadingInput): Promise<number>;
-  updateReading(id: number, input: ReadingInput): Promise<void>;
+  /** Grava só os campos informados. */
+  updateReading(id: number, input: Partial<ReadingInput>): Promise<void>;
   deleteReading(id: number): Promise<void>;
   saveReminder(reminder: Omit<MedicationReminder, 'id'> & { id?: number }): Promise<void>;
   deleteReminder(id: number): Promise<void>;
@@ -96,7 +97,7 @@ const useAppStore = create<AppStore>((set, get) => {
 
   async function loadDoses(): Promise<void> {
     const [reminders, doses, dosesTaken] = await Promise.all([
-      local.getReminders(), local.getDoses(dayKey(new Date())), local.getDosesTaken(),
+      local.getReminders(), local.getDoses(new Date()), local.getDosesTaken(),
     ]);
     set({ reminders, doses, dosesTaken });
   }
@@ -168,13 +169,12 @@ const useAppStore = create<AppStore>((set, get) => {
     await loadDoses().catch(error => console.error('Falha ao ler as doses do dia:', error));
   }
 
-  /** O dia vira à meia-noite; a noite de medição termina às 4h. */
+  /** O dia vira à meia-noite; a noite de medição e as doses noturnas, às 4h; as doses da madrugada, às 20h. */
   function scheduleDayChange(): void {
     clearTimeout(dayTimer);
     const now = new Date();
-    const next = now.getHours() < 4
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 4)
-      : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const hour = [4, 20, 24].find(value => now.getHours() < value)!;
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour);
     dayTimer = setTimeout(() => { void refreshDay(); }, Math.max(1000, next.getTime() - now.getTime() + 500));
   }
 
@@ -237,7 +237,9 @@ const useAppStore = create<AppStore>((set, get) => {
     }),
 
     deleteReading: id => orExplain('Não foi possível excluir a medição. Tente de novo.', async () => {
+      const reading = get().readings.find(item => item.id === id);
       await local.deleteReading(id);
+      if (reading) removeFromHealth(reading).catch(error => console.warn('Medição não apagada do app de saúde:', error));
       setReadings(get().readings.filter(item => item.id !== id));
       set({ pendingCount: await local.getPendingCount() });
       syncInBackground();
@@ -264,7 +266,7 @@ const useAppStore = create<AppStore>((set, get) => {
     }),
 
     toggleDose: reminderId => orExplain('Não foi possível marcar a dose. Tente de novo.', async () => {
-      await local.toggleDose(reminderId, dayKey(new Date()));
+      await local.toggleDose(reminderId, new Date());
       await loadDoses();
     }),
 

@@ -191,7 +191,7 @@ describe('Nova medição', () => {
     expect(mockGuard.active).toBe(false);
     await type('Observações', 'depois do café');
     await press(button('Salvar'));
-    expect(store.getState().updateReading).toHaveBeenCalledWith(9, expect.objectContaining({ symptoms: 'Tontura, zumbido', notes: 'depois do café' }));
+    expect(store.getState().updateReading).toHaveBeenCalledWith(9, { notes: 'depois do café' });
     expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: '/result', params: { id: '9', mode: 'edited' } });
   });
 

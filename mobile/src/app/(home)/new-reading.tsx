@@ -8,7 +8,7 @@ import { MedicationFields, rememberMedication } from "@/components/home/medicati
 import { MonitorCamera } from "@/components/home/monitor-camera";
 import { Page, WhenReady } from "@/components/home/page";
 import {
-  SYMPTOMS, canAssess, formatWhen, initialValues, isUnusual, joinSymptoms, maskDate, maskTime, needsEmergencyNotice, readForm, readNumberInput,
+  SYMPTOMS, canAssess, changedFields, formatWhen, initialValues, isUnusual, joinSymptoms, maskDate, maskTime, needsEmergencyNotice, readForm, readNumberInput,
   type FormErrors, type FormValues,
 } from "@/components/home/reading-form-model";
 import { useClock } from "@/components/home/use-clock";
@@ -164,7 +164,10 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
       if (values.medicationUsed === 1 && medicationDraft?.trim()) input.medication_name = await rememberMedication(medicationDraft);
       const store = useAppStore.getState();
       const id = original ? original.id : await store.addReading(input);
-      if (original) await store.updateReading(original.id, input);
+      if (original) {
+        const changes = changedFields(input, original);
+        if (Object.keys(changes).length) await store.updateReading(original.id, changes);
+      }
       saved = true;
       Keyboard.dismiss();
       setDestination({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new", ...(from ? { from } : {}) } });

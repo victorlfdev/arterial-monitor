@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { parseInstant, toIsoInstant } from '../lib/dates';
+import { doseDay, parseInstant, toIsoInstant } from '../lib/dates';
 import { UserError } from '../lib/errors';
 import type { DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput } from '../types';
 import { createClientId } from './client-id';
@@ -112,13 +112,13 @@ function measuredAt(value: string): string {
 }
 
 /** Cria (sem id) ou edita uma medição. Na edição, campos ausentes são preservados. */
-export async function saveReading(input: ReadingInput & { id?: number; client_id?: string }): Promise<Reading> {
+export async function saveReading(input: Partial<ReadingInput> & { id?: number; client_id?: string }): Promise<Reading> {
   const id = await transaction(async db => {
     const existing = input.id == null ? undefined
       : (await db.getAllAsync<StoredReading>('SELECT * FROM readings WHERE id = ? AND deleted_at IS NULL', [input.id]))[0];
     if (input.id != null && !existing) throw new UserError('Medição não encontrada.');
     const given = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as typeof input;
-    const data = { ...existing, ...given };
+    const data = { ...existing, ...given } as ReadingInput;
     validateReading(data);
     // Sempre cresce, mesmo se o relógio voltar: é o que mostra ao sync que houve edição.
     const now = new Date(Math.max(Date.now(), existing ? parseInstant(existing.updated_at) + 1 || 0 : 0)).toISOString();
@@ -237,6 +237,12 @@ function mergeFields(local: SyncFields, base: SyncFields | null, remote: SyncFie
   return merged.systolic > merged.diastolic ? merged : { ...merged, systolic: local.systolic, diastolic: local.diastolic };
 }
 
+/** Importada do app de saúde e ainda igual ao que veio de lá. */
+function isUntouchedImport(local: StoredReading): boolean {
+  return !local.deleted_at && local.base_revision === null && !!local.base_json
+    && sameFields(syncFields(local), JSON.parse(local.base_json) as SyncFields);
+}
+
 function reconcile(local: StoredReading | undefined, remote: RemoteReading, now: string): Outcome {
   if (!local) return remote.deleted_at ? null : { write: adopt(null, remote, now) };
 
@@ -252,6 +258,8 @@ function reconcile(local: StoredReading | undefined, remote: RemoteReading, now:
 
   const link = { client_id: remote.client_id, server_id: remote.id, base_revision: remote.revision, synced_at: null, sync_error: null };
   if (remote.deleted_at) {
+    // Importada e nunca editada aqui: não há mudança da pessoa para prevalecer.
+    if (isUntouchedImport(local)) return { remove: local.id };
     // Excluída lá e editada aqui: a edição prevalece e será reenviada com restore.
     return local.deleted_at ? { remove: local.id } : { write: { ...local, ...link, base_json: null } };
   }
@@ -292,7 +300,7 @@ export function resetSyncLinks(databaseId: string): Promise<void> {
       // Exclusões pendentes eram do outro banco e não podem ser enviadas a este.
       await db.runAsync('DELETE FROM readings WHERE deleted_at IS NOT NULL');
     }
-    await db.runAsync('UPDATE readings SET server_id = NULL, base_json = NULL, base_revision = NULL, sync_error = NULL');
+    await db.runAsync('UPDATE readings SET server_id = NULL, base_json = CASE WHEN base_revision IS NULL THEN base_json END, base_revision = NULL, sync_error = NULL');
     await writeMeta(db, 'database_id', databaseId);
     await writeMeta(db, 'cursor', '0');
     await writeMeta(db, 'linking', '1');
@@ -447,12 +455,13 @@ export function getReminders(): Promise<MedicationReminder[]> {
       .map(row => ({ ...row, enabled: !!row.enabled })));
 }
 
-/** Todos os remédios cadastrados, com a dose do dia. Desligar o aviso não tira o remédio da lista. */
-export function getDoses(day: string): Promise<DoseToday[]> {
+/** Todos os remédios cadastrados, com a dose que vale agora (veja doseDay). Desligar o aviso não tira o remédio da lista. */
+export function getDoses(now: Date): Promise<DoseToday[]> {
   return withDatabase(async db =>
     (await db.getAllAsync<ReminderRow & { takenAt: string | null }>(
       `SELECT r.id, r.name, r.hour, r.minute, r.enabled, d.taken_at AS takenAt FROM medication_reminders r
-       LEFT JOIN medication_doses d ON d.reminder_id = r.id AND d.day = ? ORDER BY r.hour, r.minute, r.name`, [day]))
+       LEFT JOIN medication_doses d ON d.reminder_id = r.id AND d.day = CASE WHEN r.hour < 4 THEN ? ELSE ? END
+       ORDER BY r.hour, r.minute, r.name`, [doseDay(0, now), doseDay(4, now)]))
       .map(row => ({ ...row, enabled: !!row.enabled })));
 }
 
@@ -480,14 +489,16 @@ export async function deleteReminder(id: number): Promise<void> {
   await withDatabase(db => db.runAsync('DELETE FROM medication_reminders WHERE id = ?', [id]));
 }
 
-export async function toggleDose(reminderId: number, day: string): Promise<void> {
+export async function toggleDose(reminderId: number, now: Date): Promise<void> {
   await transaction(async db => {
+    const [reminder] = await db.getAllAsync<{ hour: number }>('SELECT hour FROM medication_reminders WHERE id = ?', [reminderId]);
+    if (!reminder) throw new UserError('Lembrete não encontrado.');
+    const day = doseDay(reminder.hour, now);
     const removed = await db.runAsync('DELETE FROM medication_doses WHERE reminder_id = ? AND day = ?', [reminderId, day]);
     if (removed.changes) return;
-    const added = await db.runAsync(
+    await db.runAsync(
       'INSERT INTO medication_doses (reminder_id, day, taken_at, name) SELECT id, ?, ?, name FROM medication_reminders WHERE id = ?',
-      [day, new Date().toISOString(), reminderId]);
-    if (!added.changes) throw new UserError('Lembrete não encontrado.');
+      [day, now.toISOString(), reminderId]);
   });
 }
 
@@ -533,6 +544,10 @@ export function getHealthLinksFor(clientId: string): Promise<HealthLink[]> {
   return withDatabase(db => db.getAllAsync<HealthLink>('SELECT external_id, client_id, version FROM health_links WHERE client_id = ?', [clientId]));
 }
 
+export async function deleteHealthLinks(clientId: string): Promise<void> {
+  await withDatabase(db => db.runAsync('DELETE FROM health_links WHERE client_id = ?', [clientId]));
+}
+
 export async function saveHealthLink(link: HealthLink): Promise<void> {
   await withDatabase(db => db.runAsync(
     `INSERT INTO health_links (external_id, client_id, version) VALUES (?, ?, ?)
@@ -553,7 +568,9 @@ export async function insertImportedReadings(items: ImportedReading[]): Promise<
     const now = new Date().toISOString();
     await writeRows(db, fresh.map(item => ({
       id: null, ...syncFields(item), client_id: item.client_id, server_id: null, updated_at: now, synced_at: null,
-      sync_error: null, deleted_at: null, base_json: null, base_revision: null,
+      sync_error: null, deleted_at: null, base_revision: null,
+      // O valor importado é a base: se outro aparelho já corrigiu esta medição, a correção vence.
+      base_json: JSON.stringify(syncFields(item)),
     })));
     await db.runAsync(
       `INSERT INTO health_links (external_id, client_id, version)

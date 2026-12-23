@@ -6,8 +6,13 @@ import type { Reading, ReadingInput } from "@/types";
 
 export const SYMPTOMS = ["Dor de cabeça", "Tontura", "Falta de ar", "Visão embaçada", "Palpitação", "Dor no peito", "Cansaço"];
 /** Pedem socorro com qualquer pressão. */
-const ALWAYS_SEVERE = ["dor no peito", "falta de ar"];
-const SEVERE = ["dor no peito", "falta de ar", "visao embacada"];
+const ALWAYS_SEVERE = [
+  /\b(dor|dores|aperto|pressao|queimacao)\b.*\bpeito\b/, /\bpeito\b.*\b(dor|doi|doendo|apertado|aperto)\b/,
+  /falta de ar/, /\bsem ar\b/, /dificuldade (de|para|pra) (respirar|falar)/, /desmai/, /convuls/, /paralis/,
+  /(fala|lingua) (enrolada|embolada|arrastada)/, /(boca|rosto) (torta|torto|caid[ao])/, /\bum lado\b/, /(perdi|perda d[ae]) (a )?visao/,
+];
+/** Pedem socorro quando a pressão está alterada. */
+const SEVERE = [...ALWAYS_SEVERE, /(visao|vista) (embacada|turva|dupla)/, /confus/, /fraqueza/, /(dormencia|formigamento)/];
 
 export interface FormValues {
   systolic: string;
@@ -51,14 +56,14 @@ export function joinSymptoms(symptoms: string[], other: string): string | null {
   return [...SYMPTOMS.filter(symptom => symptoms.includes(symptom)), other.trim()].filter(Boolean).join(", ") || null;
 }
 
-/** Sintomas que podem pedir socorro. */
+/** Sintomas que podem pedir socorro, marcados ou escritos. Na dúvida, avisa. */
 export function severeSymptoms(text: string | null): string[] {
-  return (text ?? "").split(",").map(part => part.trim()).filter(part => SEVERE.some(symptom => plain(part).startsWith(symptom)));
+  return (text ?? "").split(",").map(part => part.trim()).filter(part => SEVERE.some(sign => sign.test(plain(part))));
 }
 
 export function needsEmergencyNotice(systolic: number, diastolic: number, symptoms: string | null): boolean {
   const found = severeSymptoms(symptoms).map(plain);
-  if (found.some(symptom => ALWAYS_SEVERE.some(name => symptom.startsWith(name)))) return true;
+  if (found.some(symptom => ALWAYS_SEVERE.some(sign => sign.test(symptom)))) return true;
   return found.length > 0 && guidanceFor(systolic, diastolic).level !== "info";
 }
 
@@ -188,6 +193,22 @@ export function readForm(
       created_at: createdAt,
     },
   };
+}
+
+/**
+ * Só o que a pessoa mudou. Outro aparelho pode ter corrigido o resto com o
+ * formulário aberto, e gravar a tela inteira desfaria essa correção.
+ */
+export function changedFields(input: ReadingInput, original: Reading): Partial<ReadingInput> {
+  const changes: Partial<ReadingInput> = {};
+  // Campos que só fazem sentido juntos vão juntos.
+  const groups = [["systolic", "diastolic"], ["medication_used", "medication_name"], ["heart_rate"], ["arm"], ["symptoms"], ["notes"], ["created_at"]] as const;
+  for (const group of groups) {
+    if (group.some(field => input[field] !== undefined && input[field] !== original[field])) {
+      Object.assign(changes, Object.fromEntries(group.map(field => [field, input[field]])));
+    }
+  }
+  return changes;
 }
 
 /** Valores possíveis, mas raros: vale olhar o visor de novo. Nunca impede de salvar. */
