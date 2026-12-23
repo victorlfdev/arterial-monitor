@@ -1,0 +1,48 @@
+import React, { useState } from "react";
+import { Linking, Text, View } from "react-native";
+import { Banner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { spacing, useAppColors, useType } from "@/theme";
+import { severeSymptoms } from "./reading-form-model";
+
+export function Call192Button() {
+  const colors = useAppColors();
+  const type = useType();
+  const [failed, setFailed] = useState(false);
+  const call = async () => {
+    try {
+      setFailed(false);
+      await Linking.openURL("tel:192");
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <Button title="Ligar 192" icon="phone" onPress={call} accessibilityHint="Abre o telefone com o número do SAMU" />
+      {failed && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={[type.body, { color: colors.danger.text }]}>
+          Não foi possível abrir o telefone. Disque 192 em qualquer aparelho.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function list(items: string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
+}
+
+/** Sintoma grave junto com pressão alterada. */
+export function SevereSymptomNotice({ symptoms }: { symptoms: string | null }) {
+  const named = list(severeSymptoms(symptoms).map(symptom => symptom.toLocaleLowerCase("pt-BR")));
+  return (
+    <Banner
+      tone="urgent"
+      title="Procure ajuda agora"
+      message={`Você marcou ${named}, e sua pressão está fora do esperado. Se estiver sentindo isso agora, ligue 192 e não dirija.`}
+    >
+      <Call192Button />
+    </Banner>
+  );
+}
