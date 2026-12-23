@@ -1,0 +1,155 @@
+const mockRouter = { push: jest.fn() };
+const mockConfirm = jest.fn();
+const mockToast = jest.fn();
+const mockShare = jest.fn();
+const mockWeeks = jest.fn(async () => []);
+jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
+jest.mock('@/lib/confirm', () => ({ confirm: (...args) => mockConfirm(...args) }));
+jest.mock('@/components/ui/snackbar', () => ({ showToast: (...args) => mockToast(...args) }));
+jest.mock('@/services/report', () => ({ shareReport: (...args) => mockShare(...args) }));
+jest.mock('@/services/localDB', () => ({ getWeeks: () => mockWeeks() }));
+jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
+
+const React = require('react');
+const { act, fireEvent, render, waitFor } = require('@testing-library/react-native');
+const rntl = require('@testing-library/react-native');
+const useAppStore = require('@/store/useAppStore').default;
+const { dayKey } = require('@/lib/dates');
+const { historySections, noFilters } = require('@/components/history/history-data');
+const HistoryScreen = require('../app/(graficos)/index').default;
+const ReportScreen = require('../app/(graficos)/report').default;
+
+const h = React.createElement;
+const now = new Date(2026, 11, 22, 21);
+const reading = (id, daysAgo, systolic, diastolic, extra = {}) => ({
+  id, client_id: `c${id}`, server_id: id, systolic, diastolic, heart_rate: null, medication_used: null, medication_name: null, symptoms: null,
+  notes: null, arm: null, created_at: new Date(2026, 11, 22 - daysAgo, 8).toISOString(), updated_at: '', synced_at: '', sync_error: null, ...extra,
+});
+const some = [reading(1, 0, 118, 76), reading(2, 1, 146, 92, { medication_used: 1 }), reading(3, 2, 131, 82, { medication_used: 0 }), reading(4, 60, 150, 95)];
+
+beforeEach(() => {
+  jest.useFakeTimers({ now, doNotFake: ['setImmediate', 'setTimeout', 'queueMicrotask', 'nextTick'] });
+  jest.clearAllMocks();
+  mockWeeks.mockResolvedValue([]);
+  useAppStore.setState({
+    readings: some, loading: false, loadError: null, today: dayKey(now), syncStatus: 'ok', lastSync: null, pendingCount: 0,
+    reminders: [], week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
+  });
+});
+afterEach(() => jest.useRealTimers());
+const text = value => rntl.screen.queryByText(value);
+const press = name => fireEvent.press(rntl.screen.getAllByRole('button', { name })[0]);
+
+describe('lista', () => {
+  test('agrupa por dia, com nomes em português', () => {
+    const readings = [...some.slice(0, 3), reading(5, 366, 120, 80)];
+    expect(historySections(readings, noFilters, dayKey(now)).map(section => section.title))
+      .toEqual(['Hoje', 'Ontem', 'dom., 20 de dezembro', 'dom., 21 de dezembro de 2025']);
+  });
+
+  test('filtra e ordena sem mexer na lista original', () => {
+    const before = [...some];
+    const ids = filters => historySections(some, { ...noFilters, ...filters }, dayKey(now)).flatMap(section => section.data.map(item => item.id));
+    expect(ids({ tone: 'high' })).toEqual([2, 4]);
+    expect(ids({ medication: 'with' })).toEqual([2]);
+    expect(ids({ medication: 'without' })).toEqual([3]);
+    expect(ids({ order: 'pressure' })).toEqual([4, 2, 3, 1]);
+    expect(some).toEqual(before);
+  });
+
+  test('resumo do período e histórico inteiro ficam distintos', async () => {
+    await render(h(HistoryScreen));
+    expect(text('Média de 7 dias: 132/83, em 3 medições')).toBeTruthy();
+    expect(text(/4 medições em todo o histórico, não só no período/)).toBeTruthy();
+    expect(text(/referência para a média das medidas feitas em casa é 130\/80/)).toBeTruthy();
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: '90 dias' }));
+    expect(text('Média de 90 dias: 136/86, em 4 medições')).toBeTruthy();
+  });
+
+  test('conta os filtros, distingue o vazio e limpa', async () => {
+    await render(h(HistoryScreen));
+    await press(/Filtrar e ordenar/);
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Normal' }));
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Com remédio' }));
+    expect(text('2 filtros ativos')).toBeTruthy();
+    expect(text('Nada com esses filtros')).toBeTruthy();
+    await press('Limpar filtros');
+    expect(text(/filtros? ativos?$/)).toBeNull();
+    expect(text('Hoje')).toBeTruthy();
+  });
+
+  test('sem medições convida a registrar; com erro, oferece tentar de novo', async () => {
+    useAppStore.setState({ readings: [] });
+    await render(h(HistoryScreen));
+    await press('Registrar medição');
+    expect(mockRouter.push).toHaveBeenCalledWith('/new-reading');
+    await act(() => useAppStore.setState({ loadError: 'Falhou.' }));
+    await press('Tentar de novo');
+    expect(useAppStore.getState().fetchReadings).toHaveBeenCalled();
+  });
+
+  test('editar abre o formulário; excluir só depois de confirmar', async () => {
+    const { deleteReading } = useAppStore.getState();
+    await render(h(HistoryScreen));
+    await press(/^Editar medição/);
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/new-reading', params: { id: '1' } });
+    mockConfirm.mockResolvedValueOnce(false);
+    await press(/^Excluir medição/);
+    expect(deleteReading).not.toHaveBeenCalled();
+    mockConfirm.mockResolvedValue(true);
+    await press(/^Excluir medição/);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ message: 'Medição excluída.', type: 'success' }));
+    expect(deleteReading).toHaveBeenCalledWith(1);
+    deleteReading.mockRejectedValue(new Error('Não foi possível excluir.'));
+    await press(/^Excluir medição/);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ message: 'Não foi possível excluir.', type: 'error' }));
+  });
+
+  test('5 mil medições não desenham 5 mil cartões', async () => {
+    useAppStore.setState({ readings: Array.from({ length: 5000 }, (_, index) => reading(index + 1, Math.floor(index / 3), 130, 80)) });
+    await render(h(HistoryScreen));
+    expect(rntl.screen.getAllByRole('button', { name: /^Editar/ }).length).toBeLessThan(60);
+  });
+});
+
+describe('relatório', () => {
+  test('mostra a prévia e compartilha com o nome do perfil', async () => {
+    let finish;
+    mockShare.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await render(h(ReportScreen));
+    expect(text('De 16/12/2026 a 22/12/2026')).toBeTruthy();
+    expect(rntl.screen.getAllByText('132/83')).toHaveLength(2);
+    expect(text(/só vai para quem você escolher/)).toBeTruthy();
+    await press('Compartilhar PDF');
+    expect(mockShare).toHaveBeenCalledWith({ days: 7, name: 'Maria' });
+    expect(text('Preparando o PDF…')).toBeTruthy();
+    await act(async () => finish());
+    expect(text('Compartilhar PDF')).toBeTruthy();
+  });
+
+  test('mostra o erro e deixa tentar de novo', async () => {
+    mockShare.mockRejectedValue(new Error('Não foi possível gerar o relatório. Tente de novo.'));
+    await render(h(ReportScreen));
+    await press('Compartilhar PDF');
+    await waitFor(() => expect(text(/Não foi possível gerar/)).toBeTruthy());
+    expect(text('Compartilhar PDF')).toBeTruthy();
+  });
+
+  test('oferece a semana guiada mais recente, mesmo encerrada', async () => {
+    const week = { id: 2, started_on: '2026-12-14', ended_on: '2026-12-20' };
+    mockWeeks.mockResolvedValue([week, { id: 1, started_on: '2026-10-01', ended_on: '2026-10-07' }]);
+    await render(h(ReportScreen));
+    await waitFor(() => expect(text('Semana guiada, 14/12 a 20/12')).toBeTruthy());
+    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Semana guiada, 14/12 a 20/12' }));
+    expect(text('Semana guiada, de 14/12/2026 a 20/12/2026')).toBeTruthy();
+    await press('Compartilhar PDF');
+    expect(mockShare).toHaveBeenCalledWith({ week, name: 'Maria' });
+  });
+
+  test('período sem medições não oferece arquivo', async () => {
+    useAppStore.setState({ readings: [some[3]] });
+    await render(h(ReportScreen));
+    expect(text('Sem medições neste período')).toBeTruthy();
+    expect(text('Compartilhar PDF')).toBeNull();
+  });
+});
