@@ -1,40 +1,41 @@
-import React, { useMemo } from "react";
-import { View, Text, ViewProps, StyleSheet } from "react-native";
-import { useAppColors, spacing } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import React from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { spacing, useAppColors, useType } from "@/theme";
 
-interface SectionProps extends ViewProps {
+interface SectionProps {
   title: string;
+  action?: { label: string; onPress: () => void };
   children: React.ReactNode;
 }
 
-export function Section({ title, children, style, ...rest }: SectionProps) {
+/** Título e conteúdo direto sobre a tela. O respiro separa; não há caixa. */
+export function Section({ title, action, children }: SectionProps) {
   const colors = useAppColors();
-  const fontScale = useFontScale();
-  const titleSize = useMemo(() => scaleFont(15, fontScale), [fontScale]);
-
+  const type = useType();
   return (
-    <View style={[styles.container, { backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground }, style]} {...rest}>
-      <Text style={[styles.title, { fontSize: titleSize, color: colors.secondaryLabel }]}>{title}</Text>
-      <View style={styles.content}>{children}</View>
+    <View style={styles.section}>
+      <View style={styles.header}>
+        <Text accessibilityRole="header" style={[type.title, styles.title, { color: colors.label }]}>{title}</Text>
+        {action && (
+          <Pressable
+            onPress={action.onPress}
+            accessibilityRole="button"
+            accessibilityLabel={`${action.label}: ${title}`}
+            style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+          >
+            <Text style={[type.subhead, { color: colors.accent }]}>{action.label}</Text>
+          </Pressable>
+        )}
+      </View>
+      {children}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    borderRadius: 14,
-    marginVertical: spacing.sm,
-    marginHorizontal: spacing.lg,
-  },
-  title: {
-    fontWeight: "600" as const,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.sm,
-  },
-  content: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.lg,
-  },
+  section: { gap: spacing.sm },
+  header: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md, minHeight: 48 },
+  title: { flexShrink: 1 },
+  action: { minHeight: 48, justifyContent: "center" },
+  pressed: { opacity: 0.6 },
 });

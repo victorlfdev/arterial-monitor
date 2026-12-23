@@ -1,12 +1,33 @@
+# Variáveis: crie um arquivo .env ao lado deste, por exemplo:
+#   BP_BIND_ADDR=192.168.0.10
+#   API_TOKEN=um-codigo-longo-e-aleatorio
+#
+# O servidor roda como usuário comum (UID 1000), não como root. Se ./data já
+# existia ou foi criada pelo Docker, ela pode pertencer ao root. Antes de subir:
+#   mkdir -p data && sudo chown -R 1000:1000 ./data
 services:
   bp-api:
     build: ./server
     container_name: bp-api
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      # Endereço deste computador em que a API atende. Evite 0.0.0.0: ele abre a API em todas as redes.
+      - "${BP_BIND_ADDR:?defina no arquivo .env o endereço em que a API vai atender, por exemplo o IP do Tailscale ou da rede local; use 127.0.0.1 para só este computador}:3001:3001"
     volumes:
       - ./data:/app/data
     environment:
       - NODE_ENV=production
       - DATA_DIR=/app/data
+      - API_TOKEN=${API_TOKEN:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - TRUST_PROXY=${TRUST_PROXY:-}
+      - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-900000}
+      - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-600}
+      - BACKUP_DAILY=${BACKUP_DAILY:-true}
+      - BACKUP_KEEP=${BACKUP_KEEP:-14}
+    # A verificação de saúde (GET /health) está no Dockerfile.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

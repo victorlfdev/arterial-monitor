@@ -1,56 +1,51 @@
-import React, { useMemo } from "react";
-import { View, Text, ViewProps, StyleSheet } from "react-native";
-import { useAppColors, spacing, radius } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { radius, spacing, useAppColors, useType } from "@/theme";
+import { Icon, type IconName } from "./Icon";
 
-interface BadgeProps extends ViewProps {
-  label: string;
-  color?: "normal" | "elevated" | "high" | "blue" | "green" | "orange" | "red" | "darkred" | "gray";
-  size?: "sm" | "md";
-}
+export type BadgeTone = "normal" | "elevated" | "high" | "neutral";
 
-const getColorMap = (c: ReturnType<typeof useAppColors>) => ({
-  normal: c.pressureNormal,
-  elevated: c.pressureElevated,
-  high: c.pressureHigh,
-  blue: c.systemBlue,
-  green: c.systemGreen,
-  orange: c.systemOrange,
-  red: c.systemRed,
-  darkred: c.pressureHigh,
-  gray: c.separator,
-}) as const;
+const symbols: Record<Exclude<BadgeTone, "neutral">, IconName> = {
+  normal: "check",
+  elevated: "arrow-up",
+  high: "warning",
+};
 
-export function Badge({ label, color = "gray", size = "md", style }: BadgeProps) {
+/** A cor viva fica no disco; o texto usa o tom legível e o símbolo repete o estado. */
+export function Badge({ label, tone, size = "md" }: { label: string; tone: BadgeTone; size?: "sm" | "md" }) {
   const colors = useAppColors();
-  const map = getColorMap(colors);
-  const bg = map[color];
-  const fontScale = useFontScale();
-  const baseSize = size === "sm" ? 11 : 13;
-  const fontSize = useMemo(() => scaleFont(baseSize, fontScale), [fontScale, baseSize]);
+  const type = useType();
+  const small = size === "sm";
+  const disc = small ? 20 : 26;
+  const palette = tone === "neutral"
+    ? { soft: colors.tertiarySystemBackground, text: colors.secondaryLabel }
+    : colors.pressure[tone];
 
   return (
-    <View
-      style={[
-        styles.badge,
-        { backgroundColor: String(bg) + "16", paddingHorizontal: size === "sm" ? spacing.sm : spacing.md, paddingVertical: size === "sm" ? spacing.xs : spacing.sm },
-        style,
-      ]}
-    >
-      <Text style={[styles.text, { color: bg as string }, size === "sm" && styles.textSm, { fontSize }]}>
-        {label}
-      </Text>
+    <View style={[styles.badge, tone === "neutral" && styles.plain, { backgroundColor: palette.soft }]}>
+      {tone !== "neutral" && (
+        <View style={[styles.disc, { width: disc, height: disc, backgroundColor: colors.pressure[tone].fill }]}>
+          <Icon name={symbols[tone]} size={disc - 8} color={colors.onGradient} />
+        </View>
+      )}
+      <Text style={[small ? type.caption : type.subhead, styles.text, { color: palette.text }]}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   badge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
     borderRadius: radius.full,
-    borderCurve: "continuous",
+    paddingVertical: spacing.xs,
+    paddingLeft: spacing.xs,
+    paddingRight: spacing.md,
+    maxWidth: "100%",
   },
-  text: {
-    fontWeight: "600" as const,
-  },
-  textSm: {},
+  plain: { paddingLeft: spacing.md },
+  disc: { borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
+  text: { fontWeight: "600", flexShrink: 1 },
 });

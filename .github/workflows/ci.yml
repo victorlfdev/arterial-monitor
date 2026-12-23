@@ -18,7 +18,12 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: npm test -- --runInBand
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run test:coverage -- --runInBand
+      - run: docker build -t bp-api .
+      - name: Validar docker-compose.yml
+        working-directory: .
+        run: BP_BIND_ADDR=127.0.0.1 docker compose config --quiet
 
   mobile:
     runs-on: ubuntu-latest
@@ -31,8 +36,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: mobile/package-lock.json
+          cache-dependency-path: |
+            mobile/package-lock.json
+            server/package-lock.json
       - run: npm ci
+      # O teste de contrato liga o app ao servidor real.
+      - run: npm ci
+        working-directory: server
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --runInBand

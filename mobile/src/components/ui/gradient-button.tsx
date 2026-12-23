@@ -1,101 +1,69 @@
-import React, { useMemo } from "react";
-import {
-  Pressable,
-  ActivityIndicator,
-  ViewStyle,
-  StyleProp,
-  Text,
-} from "react-native";
+import React from "react";
+import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { useAppColors, radius, spacing } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { radius, spacing, useAppColors, useType } from "@/theme";
 
 interface GradientButtonProps {
   title: string;
-  onPress?: () => void;
+  onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
+  accessibilityHint?: string;
   style?: StyleProp<ViewStyle>;
-  icon?: string;
-  iconColor?: string;
 }
 
-export function GradientButton({
-  title,
-  onPress,
-  loading,
-  disabled,
-  style,
-  icon,
-  iconColor,
-}: GradientButtonProps) {
+/** A ação principal da tela. Uma por tela, no máximo. */
+export function GradientButton({ title, onPress, loading = false, disabled = false, accessibilityHint, style }: GradientButtonProps) {
   const colors = useAppColors();
-  const fontScale = useFontScale();
-  const textSize = useMemo(() => scaleFont(16, fontScale), [fontScale]);
-  const iconSize = useMemo(() => scaleFont(18, fontScale), [fontScale]);
-  const resolvedIconColor = iconColor ?? colors.onTint;
-
-  const gradientColors: [string, string] = useMemo(() => {
-    if (disabled) {
-      const lighten = (hex: string, amount: number) => {
-        const num = parseInt(hex.replace("#", ""), 16);
-        const r = Math.min(255, ((num >> 16) & 0xff) + amount);
-        const g = Math.min(255, ((num >> 8) & 0xff) + amount);
-        const b = Math.min(255, (num & 0xff) + amount);
-        return `#${(r << 16) | (g << 8) | b}`;
-      };
-      return [
-        lighten(colors.coral, 40),
-        lighten(colors.teal, 40),
-      ] as [string, string];
-    }
-    return [colors.coral, colors.teal] as [string, string];
-  }, [colors.coral, colors.teal, disabled]);
+  const type = useType();
+  const blocked = disabled || loading;
+  const color = disabled ? colors.tertiaryLabel : colors.onGradient;
 
   return (
     <Pressable
+      onPress={onPress}
+      disabled={blocked}
       accessibilityRole="button"
       accessibilityLabel={title}
-      accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading }}
-      disabled={disabled || loading}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        borderRadius: radius.full,
-        borderCurve: "continuous",
-        overflow: "hidden",
-        opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
-        ...(style as ViewStyle),
-      })}
+      accessibilityHint={accessibilityHint}
+      aria-disabled={blocked}
+      aria-busy={loading}
+      style={({ pressed }) => [
+        styles.button,
+        { backgroundColor: disabled ? colors.tertiarySystemBackground : colors.gradientMiddle },
+        pressed && styles.pressed,
+        style,
+      ]}
     >
-      <LinearGradient
-        colors={disabled ? [gradientColors[0], gradientColors[1]] : gradientColors}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={{
-          alignItems: "center",
-          justifyContent: "center",
-          flexDirection: "row",
-          gap: spacing.sm,
-          flex: 1,
-        }}
-      >
-        {icon && !loading && (
-          <Text style={{ fontSize: iconSize, color: resolvedIconColor }}>{icon}</Text>
-        )}
-        {loading ? (
-          <ActivityIndicator color={resolvedIconColor} />
-        ) : (
-          <Text
-            style={{
-              fontSize: textSize,
-              fontWeight: "700" as const,
-              color: resolvedIconColor,
-            }}
-          >
-            {title}
-          </Text>
-        )}
-      </LinearGradient>
+      {!disabled && (
+        <View style={StyleSheet.absoluteFill}>
+          <LinearGradient
+            colors={[colors.gradientStart, colors.gradientMiddle, colors.gradientEnd]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.fill}
+          />
+        </View>
+      )}
+      {loading && <ActivityIndicator color={color} />}
+      <Text style={[type.headline, styles.title, { color }]}>{title}</Text>
     </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  button: {
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xxl,
+    paddingVertical: spacing.lg,
+    borderRadius: radius.full,
+    overflow: "hidden",
+  },
+  fill: { flex: 1 },
+  pressed: { opacity: 0.8 },
+  title: { fontWeight: "700", textAlign: "center", flexShrink: 1 },
+});

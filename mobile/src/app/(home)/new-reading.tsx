@@ -1,533 +1,342 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useHeaderHeight, usePreventRemove } from "expo-router/react-navigation";
+import { SevereSymptomNotice } from "@/components/home/emergency";
+import { MedicationFields, rememberMedication } from "@/components/home/medication-fields";
+import { MonitorCamera } from "@/components/home/monitor-camera";
+import { Page, WhenReady } from "@/components/home/page";
 import {
-  StyleSheet,
-  View,
-  TextInput,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Text,
-} from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
-import { useRouter, useLocalSearchParams } from "expo-router";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+  SYMPTOMS, canAssess, changedFields, formatWhen, initialValues, isUnusual, joinSymptoms, maskDate, maskTime, needsEmergencyNotice, readForm, readNumberInput,
+  type FormErrors, type FormValues,
+} from "@/components/home/reading-form-model";
+import { useClock } from "@/components/home/use-clock";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { EmptyState } from "@/components/ui/empty-state";
 import { GradientButton } from "@/components/ui/gradient-button";
-import { Card } from "@/components/ui/card";
+import { Icon } from "@/components/ui/Icon";
+import { Field } from "@/components/ui/input";
+import { confirm } from "@/lib/confirm";
+import { isOcrAvailable } from "@/services/ocr";
 import useAppStore from "@/store/useAppStore";
-import { useAppColors, spacing, radius } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
-import { showToast } from "@/components/ui/snackbar";
+import { spacing, useAppColors, useFontScale, useType } from "@/theme";
+import type { Reading } from "@/types";
+
+const FIELD_ORDER = ["systolic", "diastolic", "heartRate", "date", "time"] as const;
+const NUMBER_FIELDS = ["systolic", "diastolic", "heartRate"] as const;
+type FieldName = (typeof FIELD_ORDER)[number];
+type NumberField = (typeof NUMBER_FIELDS)[number];
 
 export default function NewReadingScreen() {
-  const colors = useAppColors();
+  const { id, from } = useLocalSearchParams<{ id?: string; from?: string }>();
+  return <WhenReady key={id ?? "new"}>{() => (id ? <EditReading id={Number(id)} from={from} /> : <ReadingForm original={null} />)}</WhenReady>;
+}
+
+function EditReading({ id, from }: { id: number; from?: string }) {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams();
-  const fontScale = useFontScale();
-  const { medications, fetchMedications, fetchReadings, addReading, updateReading } = useAppStore();
-
-  const parsedEditingId = Number(params.editingId);
-  const isEditing = Number.isSafeInteger(parsedEditingId) && parsedEditingId > 0;
-  const editingId = isEditing ? parsedEditingId : null;
-
-  const parseBool = (val: unknown) => val === 1 || val === "1" || val === true || val === "true";
-  const parseNum = (val: unknown) => (val !== undefined && val !== "" ? parseInt(String(val), 10) : NaN);
-
-  const initialNumber = (value: unknown) => isEditing && Number.isFinite(parseNum(value)) ? String(parseNum(value)) : "";
-  const [systolic, setSystolic] = useState(() => initialNumber(params.systolic));
-  const [diastolic, setDiastolic] = useState(() => initialNumber(params.diastolic));
-  const [heartRate, setHeartRate] = useState(() => initialNumber(params.heart_rate));
-  const [medicationUsed, setMedicationUsed] = useState(() => isEditing && parseBool(params.medication_used));
-  const [selectedMed, setSelectedMed] = useState(() => isEditing ? String(params.medication_name || "") : "");
-  const [selectedArm, setSelectedArm] = useState(() => isEditing ? String(params.arm || "") : "");
-  const [symptoms, setSymptoms] = useState(() => isEditing ? String(params.symptoms || "") : "");
-  const [notes, setNotes] = useState(() => isEditing ? String(params.notes || "") : "");
-  const [loading, setLoading] = useState(false);
-  const saving = useRef(false);
-
-  const styles = useMemo(() => createStyles(colors, fontScale), [colors, fontScale]);
-
-  useEffect(() => {
-    fetchMedications();
-  }, [fetchMedications]);
-
-  const handleSave = async () => {
-    if (saving.current) return;
-    if (!systolic || !diastolic) {
-      Alert.alert("Campo obrigatório", "Pressão sistólica e diastólica são obrigatórias");
-      return;
-    }
-    const sys = Number(systolic);
-    const dia = Number(diastolic);
-    const hr = heartRate.trim() ? Number(heartRate) : null;
-    if (!Number.isInteger(sys) || sys < 20 || sys > 500) {
-      Alert.alert("Valor inválido", "A pressão sistólica deve estar entre 20 e 500 mmHg");
-      return;
-    }
-    if (!Number.isInteger(dia) || dia < 10 || dia > 300) {
-      Alert.alert("Valor inválido", "A pressão diastólica deve estar entre 10 e 300 mmHg");
-      return;
-    }
-    if (sys <= dia) {
-      Alert.alert("Valor inválido", "A pressão sistólica deve ser maior que a diastólica");
-      return;
-    }
-    if (hr !== null && (!Number.isInteger(hr) || hr < 20 || hr > 300)) {
-      Alert.alert("Valor inválido", "A frequência cardíaca deve estar entre 20 e 300 bpm");
-      return;
-    }
-    saving.current = true;
-    setLoading(true);
-    const reading = {
-      systolic: sys,
-      diastolic: dia,
-      heart_rate: hr,
-      medication_used: medicationUsed ? 1 : 0,
-      medication_name: medicationUsed && selectedMed ? selectedMed : null,
-      symptoms: symptoms || null,
-      notes: notes || null,
-      arm: selectedArm || null,
-    };
-    try {
-      if (isEditing) {
-        await updateReading(editingId, reading);
-        showToast({ message: "Medição atualizada com sucesso!" });
-      } else {
-        await addReading(reading);
-        showToast({ message: "Medição salva com sucesso!" });
-      }
-      void fetchReadings();
-      if (router.canGoBack()) router.back();
-      else router.dismiss();
-    } catch {
-      Alert.alert("Erro", "Não foi possível salvar a medição. Tente novamente.");
-    } finally {
-      saving.current = false;
-      setLoading(false);
-    }
-  };
-
+  // Congela a medição ao abrir: um sync no meio da edição não troca o que está na tela.
+  const [original] = useState(() => useAppStore.getState().readings.find(reading => reading.id === id) ?? null);
+  if (original) return <ReadingForm original={original} from={from} />;
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 32 }]}
-          keyboardDismissMode="interactive"
-          keyboardShouldPersistTaps="handled"
-        >
-          <Text style={styles.screenTitle}>
-            {isEditing ? "Editar Medição" : "Nova Medição"}
-          </Text>
-
-          <LinearGradient
-            colors={[colors.coral, colors.teal]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.gradientLine}
-          />
-
-          {/* Pressure Input */}
-          <View style={styles.section}>
-            <Card style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Pressão Arterial</Text>
-            <View style={styles.pressureRow}>
-              <View style={styles.pressureInputWrap}>
-                <Text style={styles.inputLabel}>Sistólica</Text>
-                <TextInput
-                  style={styles.numberInput}
-                  keyboardType="number-pad"
-                  value={systolic}
-                  onChangeText={setSystolic}
-                  placeholder="120"
-                  placeholderTextColor={colors.tertiaryLabel}
-                  accessibilityLabel="Pressão sistólica"
-                  accessibilityHint="Digite o valor da pressão sistólica em mmHg"
-                />
-                <Text style={styles.inputUnit}>mmHg</Text>
-              </View>
-              <View style={styles.pressureInputWrap}>
-                <Text style={styles.inputLabel}>Diastólica</Text>
-                <TextInput
-                  style={styles.numberInput}
-                  keyboardType="number-pad"
-                  value={diastolic}
-                  onChangeText={setDiastolic}
-                  placeholder="80"
-                  placeholderTextColor={colors.tertiaryLabel}
-                  accessibilityLabel="Pressão diastólica"
-                  accessibilityHint="Digite o valor da pressão diastólica em mmHg"
-                />
-                <Text style={styles.inputUnit}>mmHg</Text>
-              </View>
-            </View>
-            </Card>
-          </View>
-
-          {/* Heart Rate */}
-          <View style={styles.section}>
-            <Card style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Frequência Cardíaca</Text>
-            <View style={styles.inputWrap}>
-              <TextInput
-                style={styles.textInput}
-                keyboardType="number-pad"
-                value={heartRate}
-                onChangeText={setHeartRate}
-                placeholder="72"
-                placeholderTextColor={colors.tertiaryLabel}
-                accessibilityLabel="Frequência cardíaca"
-                accessibilityHint="Digite a frequência cardíaca em bpm"
-              />
-              <Text style={styles.suffix}>bpm</Text>
-            </View>
-            </Card>
-          </View>
-
-          {/* Medication */}
-          <View style={styles.section}>
-            <Card style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Medicamento</Text>
-            <Text style={styles.helperText}>Indique se fez uso do medicamento para pressão arterial antes desta medição</Text>
-            <View style={styles.toggleRow}>
-              <TouchableOpacity
-                style={[
-                  styles.toggleBtn,
-                  medicationUsed && styles.toggleBtnActive,
-                ]}
-                onPress={() => setMedicationUsed(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Sim"
-                accessibilityState={medicationUsed ? { selected: true } : undefined}
-              >
-                <Text
-                  style={[
-                    styles.toggleText,
-                    medicationUsed && styles.toggleTextActive,
-                  ]}
-                >
-                  Sim
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.toggleBtn,
-                  !medicationUsed && styles.toggleBtnActive,
-                ]}
-                onPress={() => setMedicationUsed(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Não"
-                accessibilityState={!medicationUsed ? { selected: true } : undefined}
-              >
-                <Text
-                  style={[
-                    styles.toggleText,
-                    !medicationUsed && styles.toggleTextActive,
-                  ]}
-                >
-                  Não
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {medicationUsed && medications.length > 0 && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.medScroll}
-                contentContainerStyle={styles.medScrollContent}
-              >
-                {(medications as { id: number; name: string }[]).map((med: { id: number; name: string }) => (
-                  <TouchableOpacity
-                    key={med.id}
-                    style={[
-                      styles.medChip,
-                      selectedMed === med.name && styles.medChipSelected,
-                    ]}
-                    onPress={() => setSelectedMed(med.name)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${med.name}${selectedMed === med.name ? ' (selecionado)' : ''}`}
-                    accessibilityState={selectedMed === med.name ? { selected: true } : undefined}
-                  >
-                    <Text
-                      style={[
-                        styles.medChipText,
-                        selectedMed === med.name && styles.medChipTextSelected,
-                      ]}
-                    >
-                      {med.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            )}
-            </Card>
-          </View>
-
-          {/* Arm */}
-          <View style={styles.section}>
-            <Card style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Braço</Text>
-            <Text style={styles.helperText}>Informe qual braço foi usado — medições no mesmo braço são mais comparáveis</Text>
-            <View style={styles.toggleRow}>
-              <TouchableOpacity
-                style={[
-                  styles.toggleBtn,
-                  selectedArm === "left" && styles.toggleBtnActive,
-                ]}
-                onPress={() => setSelectedArm("left")}
-                accessibilityRole="button"
-                accessibilityLabel="Braço esquerdo"
-                accessibilityState={selectedArm === "left" ? { selected: true } : undefined}
-              >
-                <Text
-                  style={[
-                    styles.toggleText,
-                    selectedArm === "left" && styles.toggleTextActive,
-                  ]}
-                >
-                  Esquerdo
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.toggleBtn,
-                  selectedArm === "right" && styles.toggleBtnActive,
-                ]}
-                onPress={() => setSelectedArm("right")}
-                accessibilityRole="button"
-                accessibilityLabel="Braço direito"
-                accessibilityState={selectedArm === "right" ? { selected: true } : undefined}
-              >
-                <Text
-                  style={[
-                    styles.toggleText,
-                    selectedArm === "right" && styles.toggleTextActive,
-                  ]}
-                >
-                  Direito
-                </Text>
-              </TouchableOpacity>
-            </View>
-            </Card>
-          </View>
-
-          {/* Symptoms */}
-          <View style={styles.section}>
-            <Card style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Sintomas (opcional)</Text>
-            <TextInput
-              style={styles.textArea}
-              value={symptoms}
-              onChangeText={setSymptoms}
-              placeholder="Ex: dor de cabeça, tontura..."
-              placeholderTextColor={colors.tertiaryLabel}
-              multiline
-              numberOfLines={3}
-              textAlignVertical="top"
-              accessibilityLabel="Sintomas"
-              accessibilityHint="Descreva quaisquer sintomas observados"
-              />
-              </Card>
-              </View>
-
-              {/* Notes */}
-              <View style={styles.section}>
-              <Card style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Notas (opcional)</Text>
-            <TextInput
-              style={styles.textArea}
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Ex: medição após café, após exercício..."
-              placeholderTextColor={colors.tertiaryLabel}
-              multiline
-              numberOfLines={3}
-              textAlignVertical="top"
-              accessibilityLabel="Notas"
-              accessibilityHint="Adicione notas adicionais sobre esta medição"
-              />
-              </Card>
-              </View>
-
-              {/* Save */}
-              <View style={styles.saveSection}>
-              <GradientButton
-                title={isEditing ? "Atualizar" : "Salvar Medição"}
-                onPress={handleSave}
-                loading={loading}
-                style={styles.saveBtn}
-              />
-              </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <Page>
+      <EmptyState
+        icon="search" title="Medição não encontrada" message="Ela pode ter sido excluída."
+        action={{ label: "Voltar ao início", onPress: () => router.dismissTo("/") }}
+      />
+    </Page>
   );
 }
 
-const createStyles = (c: ReturnType<typeof useAppColors>, fontScale: number) =>
-  StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: c.systemBackground,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  screenTitle: {
-    fontSize: scaleFont(28, fontScale),
-    fontWeight: "700" as const,
-    color: c.label,
-    marginBottom: spacing.sm,
-  },
-  gradientLine: {
-    height: 4,
-    borderRadius: 2,
-    marginBottom: spacing.lg,
-  },
-  section: {
-    marginBottom: spacing.md,
-  },
-  sectionCard: {
-    padding: spacing.lg,
-  },
-  sectionTitle: {
-    fontSize: scaleFont(15, fontScale),
-    fontWeight: "700" as const,
-    color: c.label,
-    marginBottom: spacing.md,
-  },
-  helperText: {
-    fontSize: scaleFont(13, fontScale),
-    color: c.secondaryLabel,
-    marginBottom: spacing.md,
-  },
-  pressureRow: {
-    flexDirection: "row",
-    gap: spacing.md,
-  },
-  pressureInputWrap: {
-    flex: 1,
-    alignItems: "center",
-  },
-  inputLabel: {
-    fontSize: scaleFont(14, fontScale),
-    color: c.secondaryLabel,
-    marginBottom: spacing.sm,
-  },
-  numberInput: {
-    fontSize: scaleFont(36, fontScale),
-    fontWeight: "700" as const,
-    color: c.label,
-    textAlign: "center",
-    padding: spacing.sm,
-    borderBottomWidth: 2,
-    borderBottomColor: c.separator,
-    minWidth: 100,
-  },
-  inputUnit: {
-    fontSize: scaleFont(12, fontScale),
-    color: c.tertiaryLabel,
-    marginTop: spacing.xs,
-  },
-  inputWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: c.systemBackground,
-    borderWidth: 1,
-    borderColor: c.separator,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-  },
-  textInput: {
-    flex: 1,
-    fontSize: scaleFont(16, fontScale),
-    color: c.label,
-    paddingVertical: spacing.md,
-  },
-  suffix: {
-    fontSize: scaleFont(14, fontScale),
-    color: c.tertiaryLabel,
-    paddingHorizontal: spacing.sm,
-  },
-  textArea: {
-    backgroundColor: c.systemBackground,
-    borderWidth: 1,
-    borderColor: c.separator,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    fontSize: scaleFont(16, fontScale),
-    color: c.label,
-    minHeight: 80,
-  },
-  toggleRow: {
-    flexDirection: "row",
-    marginBottom: spacing.sm,
-    gap: spacing.md,
-  },
-  toggleBtn: {
-    flex: 1,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: c.tertiarySystemBackground,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: c.separator,
-  },
-  toggleBtnActive: {
-    backgroundColor: String(c.systemBlue) + "15",
-    borderColor: c.systemBlue,
-  },
-  toggleText: {
-    fontSize: scaleFont(16, fontScale),
-    color: c.secondaryLabel,
-  },
-  toggleTextActive: {
-    color: c.systemBlue,
-    fontWeight: "600" as const,
-  },
-  medScroll: {
-    marginTop: spacing.sm,
-  },
-  medScrollContent: {
-    paddingRight: spacing.md,
-    gap: spacing.sm,
-  },
-  medChip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    borderRadius: radius.full,
-    backgroundColor: c.tertiarySystemBackground,
-    borderWidth: 1,
-    borderColor: c.separator,
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  medChipSelected: {
-    backgroundColor: String(c.systemBlue) + "15",
-    borderColor: c.systemBlue,
-  },
-  medChipText: {
-    fontSize: scaleFont(14, fontScale),
-    color: c.secondaryLabel,
-  },
-  medChipTextSelected: {
-    color: c.systemBlue,
-    fontWeight: "600" as const,
-  },
-  saveSection: {
-    marginTop: spacing.lg,
-  },
-  saveBtn: {
-    minHeight: 52,
-  },
+function ReadingForm({ original, from }: { original: Reading | null; from?: string }) {
+  const colors = useAppColors();
+  const type = useType();
+  const router = useRouter();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const stacked = useFontScale() > 1.3;
+  const now = useClock();
+
+  const [initial] = useState(() => initialValues(original, useAppStore.getState().readings[0]?.arm ?? null));
+  const [values, setValues] = useState<FormValues>(initial);
+  const [medicationDraft, setMedicationDraft] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(() => !!original && (original.medication_used !== null || !!original.symptoms || !!original.notes));
+  const [focusField, setFocusField] = useState<{ name: FieldName } | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const busy = useRef(false);
+  const inputs = useRef<Partial<Record<FieldName, TextInput | null>>>({});
+
+  const dirty = JSON.stringify(values) !== JSON.stringify(initial) || !!medicationDraft?.trim();
+  const update = (change: Partial<FormValues>) => {
+    setValues(current => ({ ...current, ...change }));
+    setSaveError(null);
+  };
+
+  const asking = useRef(false);
+  const saved = useRef(false);
+  // Continua ligada depois de salvar: desligá-la muda o cabeçalho no mesmo quadro em que a
+  // tela sai da pilha, e isso fecha o app no Android (react-native-screens 4.26).
+  usePreventRemove(dirty, ({ data }) => {
+    if (saved.current) {
+      navigation.dispatch(data.action);
+      return;
+    }
+    if (asking.current || busy.current) return;
+    asking.current = true;
+    Keyboard.dismiss();
+    void confirm({
+      title: "Sair sem salvar?",
+      message: "O que você digitou será perdido.",
+      confirmLabel: "Sair sem salvar",
+      destructive: true,
+    }).then(leave => {
+      asking.current = false;
+      if (leave) navigation.dispatch(data.action);
+    });
+  });
+  // Fechar ou recarregar a página também perderia o que foi digitado.
+  useEffect(() => {
+    if (Platform.OS !== "web" || !dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  // O campo com erro pode estar em "Mais detalhes", que acabou de abrir.
+  useEffect(() => {
+    if (focusField) inputs.current[focusField.name]?.focus();
+  }, [focusField]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  const changeNumber = (field: NumberField) => (text: string) => {
+    const index = NUMBER_FIELDS.indexOf(field);
+    const { values: typed, advance } = readNumberInput(text, values[field]);
+    const change: Partial<Record<NumberField, string>> = {};
+    typed.slice(0, NUMBER_FIELDS.length - index).forEach((value, offset) => { change[NUMBER_FIELDS[index + offset]] = value; });
+    update(change);
+    setErrors(current => ({ ...current, ...Object.fromEntries(Object.keys(change).map(key => [key, undefined])) }));
+    const next = NUMBER_FIELDS[index + 1];
+    // Só pula para um campo vazio: numa correção, a pessoa fica onde está.
+    if (advance && next && !original && !values[next]) inputs.current[next]?.focus();
+  };
+
+  const when = values.when ?? formatWhen(now);
+  const changeWhen = (change: Partial<typeof when>) => {
+    update({ when: { ...when, ...change } });
+    setErrors(current => ({ ...current, date: undefined, time: undefined }));
+  };
+
+  const save = async () => {
+    // O ref barra o segundo toque antes mesmo de a tela se redesenhar.
+    if (busy.current) return;
+    busy.current = true;
+    setSaveError(null);
+    const { errors: found, input } = readForm(values, original);
+    setErrors(found);
+    if (!input) {
+      busy.current = false;
+      const first = FIELD_ORDER.find(field => found[field]);
+      if (first === "date" || first === "time") setOpen(true);
+      if (first) setFocusField({ name: first });
+      return;
+    }
+    try {
+      if (isUnusual(input)) {
+        const pulse = input.heart_rate ? `, com pulso ${input.heart_rate}` : "";
+        const sure = await confirm({
+          title: "Confira os números",
+          message: `Você digitou ${input.systolic} por ${input.diastolic}${pulse}. É um valor pouco comum. Está igual ao visor do aparelho?`,
+          confirmLabel: "Está igual, salvar",
+        });
+        if (!sure) return;
+      }
+      setSaving(true);
+      if (values.medicationUsed === 1 && medicationDraft?.trim()) input.medication_name = await rememberMedication(medicationDraft);
+      const store = useAppStore.getState();
+      const id = original ? original.id : await store.addReading(input);
+      if (original) {
+        const changes = changedFields(input, original);
+        if (Object.keys(changes).length) await store.updateReading(original.id, changes);
+      }
+      saved.current = true;
+      Keyboard.dismiss();
+      // Volta ao resultado já aberto, se houver.
+      router.dismissTo({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new", ...(from ? { from } : {}) } });
+    } catch (error) {
+      setSaveError((error as Error).message);
+    } finally {
+      if (!saved.current) {
+        busy.current = false;
+        setSaving(false);
+      }
+    }
+  };
+
+  const numberField = (field: NumberField, label: string, unit: string) => (
+    <Field
+      ref={input => { inputs.current[field] = input; }}
+      label={label} unit={unit} large
+      value={values[field]} onChangeText={changeNumber(field)} error={errors[field]}
+      keyboardType="number-pad" autoFocus={field === "systolic" && !original} selectTextOnFocus={!!original}
+      autoComplete="off" submitBehavior="submit"
+      onSubmitEditing={() => {
+        const next = NUMBER_FIELDS[NUMBER_FIELDS.indexOf(field) + 1];
+        if (next) inputs.current[next]?.focus();
+        else void save();
+      }}
+    />
+  );
+
+  const symptoms = joinSymptoms(values.symptoms, values.otherSymptoms);
+  const [systolic, diastolic] = canAssess(values) ? [Number(values.systolic), Number(values.diastolic)] : [NaN, NaN];
+  const showEmergency = needsEmergencyNotice(systolic, diastolic, symptoms);
+  // No iOS a barra de abas flutua sobre a tela; no Android e na web ela já ocupa o próprio espaço.
+  const footerInset = Platform.OS === "ios" && !keyboardOpen ? insets.bottom : 0;
+
+  return (
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" enabled={Platform.OS !== "web"} keyboardVerticalOffset={headerHeight}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+        <View style={styles.column}>
+          {!original && (
+            <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
+              Antes de medir, sente-se e descanse 5 minutos, com o braço apoiado.
+            </Text>
+          )}
+          <View style={styles.group}>
+            <View style={!stacked && styles.pair}>
+              <View style={!stacked && styles.half}>{numberField("systolic", "Máxima (sistólica)", "mmHg")}</View>
+              <View style={stacked ? styles.stackedGap : styles.half}>{numberField("diastolic", "Mínima (diastólica)", "mmHg")}</View>
+            </View>
+            {numberField("heartRate", "Pulso, se o aparelho mostrar", "bpm")}
+            {isOcrAvailable() && (
+              <MonitorCamera
+                onRead={({ systolic, diastolic, heartRate }) => {
+                  const text = (value: number | null) => (value === null ? "" : String(value));
+                  update({ systolic: text(systolic), diastolic: text(diastolic), heartRate: text(heartRate) });
+                  setErrors({});
+                }}
+              />
+            )}
+          </View>
+
+          <View style={styles.group}>
+            <Text style={[type.subhead, { color: colors.label }]}>Braço</Text>
+            <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Braço">
+              {([["Esquerdo", "left"], ["Direito", "right"]] as const).map(([label, arm]) => (
+                <Chip key={arm} label={label} selected={values.arm === arm} onPress={() => update({ arm: values.arm === arm ? null : arm })} />
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.details}>
+            <Pressable
+              onPress={() => setOpen(!open)}
+              accessibilityRole="button" accessibilityLabel="Mais detalhes" aria-expanded={open}
+              accessibilityHint="Remédio, sintomas, observações, data e hora"
+              style={({ pressed }) => [styles.toggle, { borderColor: colors.separator }, pressed && styles.pressed]}
+            >
+              <View style={styles.toggleText}>
+                <Text style={[type.headline, { color: colors.label }]}>Mais detalhes</Text>
+                {!open && <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Remédio, sintomas, observações, data e hora</Text>}
+              </View>
+              <Icon name={open ? "chevron-up" : "chevron-down"} size={28} color={colors.secondaryLabel} />
+            </Pressable>
+
+            {open && (
+              <View style={styles.detailsBody}>
+                <MedicationFields
+                  used={values.medicationUsed} name={values.medicationName} draft={medicationDraft}
+                  onUsedChange={medicationUsed => { update({ medicationUsed }); if (medicationUsed !== 1) setMedicationDraft(null); }}
+                  onNameChange={medicationName => update({ medicationName })}
+                  onDraftChange={setMedicationDraft}
+                />
+
+                <View style={styles.group}>
+                  <Text style={[type.subhead, { color: colors.label }]}>Está sentindo algo?</Text>
+                  <View style={styles.chips}>
+                    {SYMPTOMS.map(symptom => {
+                      const selected = values.symptoms.includes(symptom);
+                      return (
+                        <Chip
+                          key={symptom} label={symptom} role="checkbox" selected={selected}
+                          onPress={() => update({ symptoms: selected ? values.symptoms.filter(item => item !== symptom) : [...values.symptoms, symptom] })}
+                        />
+                      );
+                    })}
+                  </View>
+                  {showEmergency && <SevereSymptomNotice symptoms={symptoms} />}
+                  <Field label="Outros sintomas" value={values.otherSymptoms} onChangeText={otherSymptoms => update({ otherSymptoms })} maxLength={1500} />
+                </View>
+
+                <Field label="Observações" value={values.notes} onChangeText={notes => update({ notes })} multiline maxLength={2000} />
+
+                <View style={styles.group}>
+                  <View style={!stacked && styles.pair}>
+                    <View style={!stacked && styles.half}>
+                      <Field
+                        ref={input => { inputs.current.date = input; }}
+                        label="Data da medição" value={when.date} error={errors.date} placeholder="dd/mm/aaaa"
+                        onChangeText={text => changeWhen({ date: maskDate(text, when.date) })}
+                        keyboardType="number-pad" selectTextOnFocus maxLength={10} autoComplete="off"
+                      />
+                    </View>
+                    <View style={stacked ? styles.stackedGap : styles.half}>
+                      <Field
+                        ref={input => { inputs.current.time = input; }}
+                        label="Hora" value={when.time} error={errors.time} placeholder="hh:mm"
+                        onChangeText={text => changeWhen({ time: maskTime(text, when.time) })}
+                        keyboardType="number-pad" selectTextOnFocus maxLength={5} autoComplete="off"
+                      />
+                    </View>
+                  </View>
+                  {values.when
+                    ? <Button title="Agora" icon="clock" variant="secondary" accessibilityLabel="Usar a data e a hora de agora" style={styles.start} onPress={() => { update({ when: null }); setErrors(current => ({ ...current, date: undefined, time: undefined })); }} />
+                    : <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Será usada a hora em que você salvar.</Text>}
+                </View>
+              </View>
+            )}
+          </View>
+        </View>
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: spacing.md + footerInset, borderTopColor: colors.separator, backgroundColor: colors.secondarySystemBackground }]}>
+        <View style={styles.footerColumn}>
+          {saveError && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={[type.body, { color: colors.danger.text }]}>{saveError}</Text>
+          )}
+          <GradientButton title="Salvar" onPress={save} loading={saving} />
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  scroll: { alignItems: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxl },
+  column: { width: "100%", maxWidth: 640, gap: spacing.xl },
+  group: { gap: spacing.md },
+  pair: { flexDirection: "row", gap: spacing.md },
+  half: { flex: 1 },
+  stackedGap: { marginTop: spacing.md },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  start: { alignSelf: "flex-start" },
+  details: { gap: spacing.lg },
+  detailsBody: { gap: spacing.xxl },
+  toggle: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: spacing.md, borderTopWidth: 1, paddingTop: spacing.md },
+  toggleText: { flex: 1, gap: 2 },
+  pressed: { opacity: 0.6 },
+  footer: { alignItems: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth },
+  footerColumn: { width: "100%", maxWidth: 640, gap: spacing.sm },
 });

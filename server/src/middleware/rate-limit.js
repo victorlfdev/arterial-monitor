@@ -1,4 +1,4 @@
-function createRateLimiter({ windowMs = 900000, maxRequests = 100, now = Date.now } = {}) {
+function createRateLimiter({ windowMs = 900000, maxRequests = 600, now = Date.now } = {}) {
   const clients = new Map();
   const cleanup = setInterval(() => {
     const threshold = now() - windowMs;
@@ -15,7 +15,7 @@ function createRateLimiter({ windowMs = 900000, maxRequests = 100, now = Date.no
     const active = (clients.get(req.ip) || []).filter(time => time > timestamp - windowMs);
     if (active.length >= maxRequests) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil((active[0] + windowMs - timestamp) / 1000))));
-      return res.status(429).json({ success: false, error: 'Request limit exceeded' });
+      return res.status(429).json({ success: false, error: 'Muitas solicitações em pouco tempo. Tente de novo mais tarde.' });
     }
     active.push(timestamp);
     clients.set(req.ip, active);

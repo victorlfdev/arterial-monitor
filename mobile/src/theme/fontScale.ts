@@ -1,50 +1,34 @@
 import { useEffect, useState } from "react";
-import { PixelRatio, Platform, TextStyle } from "react-native";
+import { Platform, useWindowDimensions } from "react-native";
 
-export function getFontScale(): number {
-  if (Platform.OS === "web") {
-    if (typeof document !== "undefined") {
-      const val = document.documentElement.style.getPropertyValue("--font-scale");
-      if (val) return parseFloat(val) || 1;
-    }
-    return 1;
-  }
-  return PixelRatio.getFontScale();
+function webFontScale(): number {
+  if (Platform.OS !== "web" || typeof document === "undefined") return 1;
+  return parseFloat(document.documentElement.style.getPropertyValue("--font-scale")) || 1;
 }
 
+/**
+ * Escala de fonte escolhida pela pessoa. No celular serve para decidir layout
+ * (ex.: empilhar em vez de pôr lado a lado); o tamanho do texto já é escalado
+ * pelo próprio <Text>. Na web vem da variável CSS `--font-scale`.
+ */
 export function useFontScale(): number {
-  const [scale, setScale] = useState(getFontScale());
+  const native = useWindowDimensions().fontScale;
+  const [web, setWeb] = useState(webFontScale);
 
   useEffect(() => {
-    if (Platform.OS === "web") {
-      const observer = new ResizeObserver(() => {
-        const val = document.documentElement.style.getPropertyValue("--font-scale");
-        if (val) setScale(parseFloat(val) || 1);
-      });
-      observer.observe(document.documentElement);
-      return () => observer.disconnect();
-    }
+    if (Platform.OS !== "web" || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => setWeb(webFontScale()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    return () => observer.disconnect();
   }, []);
 
-  return scale;
+  return Platform.OS === "web" ? web : native || 1;
 }
 
+/**
+ * Tamanho de fonte para `StyleSheet`. No iOS e no Android devolve a base:
+ * o <Text> já aplica a escala do sistema, multiplicar aqui dobraria o efeito.
+ */
 export function scaleFont(baseSize: number, fontScale: number = 1): number {
-  const scaled = baseSize * fontScale;
-  return Platform.OS === "web" ? scaled : Math.max(Math.round(scaled), 1);
-}
-
-export function scaleTextStyle(
-  style: TextStyle,
-  fontScale: number
-): TextStyle {
-  if (!fontScale || fontScale === 1) return style;
-  const result = { ...style };
-  if (typeof result.fontSize === "number") {
-    result.fontSize = scaleFont(result.fontSize, fontScale);
-  }
-  if (typeof result.lineHeight === "number") {
-    result.lineHeight = Math.round(result.lineHeight * fontScale);
-  }
-  return result;
+  return Platform.OS === "web" ? baseSize * fontScale : baseSize;
 }

@@ -1,27 +1,10 @@
-import { Stack } from 'expo-router/stack';
-import { useAppColors } from '@/theme/colors';
+import { Stack } from "expo-router/stack";
+import { useStackOptions } from "@/components/use-stack-options";
 
 export default function ConquistasLayout() {
-  const colors = useAppColors();
-
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: {
-          backgroundColor: colors.headerBackgroundColor,
-        },
-        headerTintColor: colors.headerTintColor,
-        headerTitleStyle: {
-          fontWeight: '600' as const,
-        },
-      }}
-    >
-      <Stack.Screen
-        name="index"
-        options={{
-          title: 'Conquistas',
-        }}
-      />
+    <Stack screenOptions={useStackOptions()}>
+      <Stack.Screen name="conquistas" options={{ title: "Conquistas" }} />
     </Stack>
   );
 }

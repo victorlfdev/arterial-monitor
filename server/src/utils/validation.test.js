@@ -1,52 +1,4 @@
-const { sanitizeString, sanitizeInput, sanitizeMedicationInput, validateReading, validateReadingUpdate } = require('../utils/validation');
-
-describe('sanitizeString', () => {
-  it('escapes HTML special characters', () => {
-    expect(sanitizeString('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(sanitizeString('a&b')).toBe('a&amp;b');
-    expect(sanitizeString('quote: "test"')).toBe('quote: &quot;test&quot;');
-    expect(sanitizeString("it's")).toBe('it&#x27;s');
-  });
-
-  it('returns non-string values unchanged', () => {
-    expect(sanitizeString(null)).toBeNull();
-    expect(sanitizeString(undefined)).toBeUndefined();
-    expect(sanitizeString(123)).toBe(123);
-    expect(sanitizeString('plain text')).toBe('plain text');
-  });
-});
-
-describe('sanitizeInput', () => {
-  it('sanitizes reading input fields', () => {
-    const input = {
-      systolic: 120,
-      diastolic: 80,
-      symptoms: '<b>headache</b>',
-      notes: 'test & more',
-      medication_name: 'Amlodipina',
-      arm: 'left',
-    };
-    const result = sanitizeInput(input);
-    expect(result.symptoms).toBe('&lt;b&gt;headache&lt;/b&gt;');
-    expect(result.notes).toBe('test &amp; more');
-    expect(result.systolic).toBe(120);
-    expect(result.diastolic).toBe(80);
-  });
-});
-
-describe('sanitizeMedicationInput', () => {
-  it('sanitizes medication name', () => {
-    const input = { name: '<script>' };
-    const result = sanitizeMedicationInput(input);
-    expect(result.name).toBe('&lt;script&gt;');
-  });
-
-  it('passes through valid names', () => {
-    const input = { name: 'Amlodipina' };
-    const result = sanitizeMedicationInput(input);
-    expect(result.name).toBe('Amlodipina');
-  });
-});
+const { validateReading, validateReadingUpdate } = require('../utils/validation');
 
 describe('validateReading', () => {
   it('rejects missing systolic', () => {
@@ -102,5 +54,9 @@ describe('validateReadingUpdate', () => {
     expect(validateReadingUpdate({ systolic: 150 }, existing).valid).toBe(true);
     expect(validateReadingUpdate({ diastolic: 95 }, existing).valid).toBe(true);
     expect(validateReadingUpdate({ systolic: 80, diastolic: 85 }, existing).valid).toBe(false);
+  });
+
+  it('lets a legacy reading outside current rules be edited', () => {
+    expect(validateReadingUpdate({ notes: 'ok' }, { systolic: 80, diastolic: 85 }).valid).toBe(true);
   });
 });

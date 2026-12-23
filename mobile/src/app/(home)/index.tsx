@@ -1,481 +1,233 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import {
-  StyleSheet,
-  View,
-  TouchableOpacity,
-  ScrollView,
-  RefreshControl,
-  Text,
-} from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
-import { Icon } from "@/components/ui/Icon";
-import { showToast } from "@/components/ui/snackbar";
-import { format, subDays } from "date-fns";
+import React, { useState } from "react";
+import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import useAppStore from "@/store/useAppStore";
-import { classifyPressure, type PressureResult } from "@/lib/bpClassification";
-import { readingStreaks } from "@/lib/readingStats";
-import { GradientButton } from "@/components/ui/gradient-button";
-import { ProgressDay } from "@/components/ui/progress-day";
-import { WeekChallenge } from "@/components/ui/week-challenge";
-import { FamilyMemberRow } from "@/components/ui/family-member-row";
-import { Card } from "@/components/ui/card";
+import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { BigPressure, DisplayText } from "@/components/home/display-text";
+import { LoadError, Page, WhenReady } from "@/components/home/page";
+import { greeting, longMoment, plural, weekDaysLabel, weekStep, weekTarget } from "@/components/home/texts";
+import { TodayDoses } from "@/components/home/today-doses";
+import { useClock } from "@/components/home/use-clock";
 import { Badge } from "@/components/ui/badge";
-import { EmptyStateView } from "@/components/ui/empty-state-view";
-import { useAppColors, spacing, radius, shadows } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
-
-type FamilyMember = {
-  id: number;
-  name: string;
-  relation: string;
-  lastReading: string;
-  statusColor: "green" | "orange" | "red";
-  avatarColor: string;
-};
-
-const PressureBadge = React.memo(function PressureBadge({ category }: { category: PressureResult; colors: ReturnType<typeof useAppColors> }) {
-  const colorKey = category.key === "normal" ? "normal" : category.key === "elevated" ? "elevated" : "high";
-  return (
-    <Badge
-      label={category.label}
-      color={colorKey}
-      size="md"
-    />
-  );
-});
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { GradientButton } from "@/components/ui/gradient-button";
+import { Icon } from "@/components/ui/Icon";
+import { ProgressBar } from "@/components/ui/progress-bar";
+import { Section } from "@/components/ui/section";
+import { showToast } from "@/components/ui/snackbar";
+import { SyncStatus } from "@/components/ui/sync-status";
+import { WeekStrip } from "@/components/ui/week-strip";
+import { classifyPressure } from "@/lib/bpClassification";
+import { weekProgress } from "@/lib/measurementWeek";
+import { periodOf, readingStreaks, todayStatus, weeklyGoal } from "@/lib/readingStats";
+import useAppStore from "@/store/useAppStore";
+import { spacing, useAppColors, useType } from "@/theme";
+import type { Reading } from "@/types";
 
 export default function HomeScreen() {
   const colors = useAppColors();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const fontScale = useFontScale();
-  const { readings, fetchReadings } = useAppStore();
-
-  const [refreshing, setRefreshing] = useState(false);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const loadedRef = useRef(false);
-
-  const familyMembers: FamilyMember[] = useMemo(
-    () => [
-      { id: 1, name: "Francisco Fernandes", relation: "Pai", lastReading: "138/85 mmHg", statusColor: "orange", avatarColor: colors.teal },
-      { id: 2, name: "Nanci Lima", relation: "Mãe", lastReading: "115/75 mmHg", statusColor: "green", avatarColor: colors.amarelo },
-      { id: 3, name: "Jonatha Fernandes", relation: "Irmão", lastReading: "125/82 mmHg", statusColor: "red", avatarColor: colors.coral },
-    ],
-    [colors.teal, colors.amarelo, colors.coral]
-  );
-
-  const s = useMemo(() => {
-    const fs = (base: number) => scaleFont(base, fontScale);
-    return StyleSheet.create({
-      greeting: { fontSize: fs(28), fontWeight: "700" as const, color: colors.label },
-      dateText: { fontSize: fs(15), color: colors.secondaryLabel, marginTop: 2 },
-      lastPressureValue: { fontSize: fs(52), fontWeight: "700" as const, letterSpacing: 1 },
-      unit: { fontSize: fs(14), color: colors.tertiaryLabel, marginTop: 2 },
-      timestamp: { fontSize: fs(13), color: colors.tertiaryLabel },
-      sectionTitle: { fontSize: fs(17), fontWeight: "700" as const, color: colors.label },
-      sectionSubtitle: { fontSize: fs(14), color: colors.secondaryLabel },
-      familyTitle: { fontSize: fs(17), fontWeight: "700" as const, color: colors.label },
-      seeAllText: { fontSize: fs(15), fontWeight: "600" as const, color: colors.teal },
-      emptyText: { fontSize: fs(13), color: colors.secondaryLabel },
-      streakBadgeText: { fontSize: fs(13), fontWeight: "600" as const, color: colors.amarelo },
-      chartTitle: { fontSize: fs(17), fontWeight: "700" as const, color: colors.label, marginBottom: spacing.md },
-    });
-  }, [fontScale, colors]);
-
-  useEffect(() => {
-    if (readings.length > 0 && !loadedRef.current) {
-      loadedRef.current = true;
-      setInitialLoading(false);
-    } else if (readings.length === 0 && !loadedRef.current) {
-      const timer = setTimeout(() => {
-        setInitialLoading(false);
-      }, 800);
-      return () => clearTimeout(timer);
-    }
-  }, [readings]);
-
-  useEffect(() => {
-    fetchReadings();
-  }, [fetchReadings]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await fetchReadings();
-    } finally {
-      setRefreshing(false);
-    }
-  }, [fetchReadings]);
-
-  const last = readings[0];
-
-  const getTimeAgo = (d: string) => {
-    try {
-      const now = new Date();
-      const date = new Date(d);
-      const diffMs = now.getTime() - date.getTime();
-      const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-      if (diffHrs < 1) return "agora";
-      if (diffHrs === 1) return "há 1h";
-      if (diffHrs < 24) return `há ${diffHrs}h`;
-      const diffDays = Math.floor(diffHrs / 24);
-      if (diffDays === 1) return "há 1 dia";
-      return `há ${diffDays} dias`;
-    } catch {
-      return "";
-    }
-  };
-
-  const streakDays = useMemo(() => readingStreaks(readings).current, [readings]);
-
-  const progressDays = useMemo(() => {
-    const days: { day: string; date: string; has: boolean }[] = [];
-    for (let i = 4; i >= 0; i--) {
-      const d = subDays(new Date(), i);
-      const key = format(d, "yyyy-MM-dd");
-      const hasMeasurement = (readings as { created_at: string }[]).some(
-        (r: { created_at: string }) => format(new Date(r.created_at), "yyyy-MM-dd") === key
-      );
-      days.push({
-        day: format(d, "dd"),
-        date: format(d, "MMM", { locale: ptBR }).replace(".", ""),
-        has: hasMeasurement,
-      });
-    }
-    return days;
-  }, [readings]);
-  const completedChallenges = useMemo(() => Math.min(streakDays, 7), [streakDays]);
-
-  const styles = createStyles(colors, fontScale);
-
-  if (initialLoading) {
-    return (
-      <SafeAreaView style={styles.container} edges={["top"]}>
-        <View style={styles.loadingContainer}>
-          <View style={styles.skeletonHeader} />
-          <View style={styles.skeletonCard} />
-          <View style={styles.skeletonButton} />
-          <View style={styles.skeletonCard} />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}
-        contentInsetAdjustmentBehavior="automatic"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={colors.coral}
-          />
-        }
-      >
-        {!initialLoading && (
-          <>
-            {/* Header */}
-            <View style={styles.header}>
-              <View style={styles.headerContent}>
-                <View>
-                  <Text style={s.greeting}>Olá, Victor! 👋</Text>
-                  <Text style={s.dateText}>
-                    {format(new Date(), "EEE, dd MMM", { locale: ptBR }).toLowerCase()}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.heartBtn}
-                  onPress={() =>
-                    showToast({
-                      message: "Favoritos em breve — em breve você poderá salvar suas medições favoritas",
-                      type: "info",
-                    })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel="Favoritos (em breve)"
-                >
-                  <Icon name="heart-outline" size={22} color={colors.pressureNormal} />
-                </TouchableOpacity>
-              </View>
-            </View>
-            <LinearGradient
-              colors={[colors.coral, colors.teal]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.gradientLine}
-            />
-
-            {/* Last Measurement */}
-            {last && (
-              <View style={[styles.section, { paddingTop: spacing.md }]}>
-                <Card style={styles.lastCard}>
-                  <View style={styles.lastCardHeader}>
-                    <Text style={styles.lastCardLabel}>ÚLTIMA MEDIÇÃO</Text>
-                    <Text style={styles.lastCardTime}>{getTimeAgo(last.created_at)}</Text>
-                  </View>
-                  <View style={styles.lastPressureRow}>
-                    <View style={styles.bpContainer}>
-                      <Text
-                        style={[
-                          s.lastPressureValue,
-                          {
-                            color: colors.label,
-                          },
-                        ]}
-                      >
-                        {last.systolic}/{last.diastolic}
-                      </Text>
-                      <Text style={s.unit}>mmHg</Text>
-                    </View>
-                    <View style={{ alignItems: "center" }}>
-                      <PressureBadge category={classifyPressure(last.systolic, last.diastolic)} colors={colors} />
-                    </View>
-                  </View>
-                  {(last.heart_rate || last.medication_name) && (
-                    <View style={styles.lastInfo}>
-                      {last.heart_rate && (
-                        <View style={styles.infoRow}>
-                          <Icon name="heart" size={16} color={colors.pressureHigh} />
-                          <Text style={s.emptyText}>{last.heart_rate} bpm</Text>
-                        </View>
-                      )}
-                      {last.medication_name && (
-                        <View style={styles.infoRow}>
-                          <Icon name="medkit" size={16} color={colors.teal} />
-                          <Text style={s.emptyText}>{last.medication_name}</Text>
-                        </View>
-                      )}
-                    </View>
-                  )}
-                </Card>
-              </View>
-            )}
-
-            {/* Nova Medição Button */}
-            <View style={[styles.section, { paddingVertical: spacing.sm }]}>
-              <GradientButton
-                title="+ Nova Medição"
-                onPress={() => router.push("/new-reading")}
-                style={styles.newReadingButton}
-              />
-            </View>
-
-              <View style={styles.section}>
-                <View style={styles.progressSection}>
-                  <View style={styles.progressHeader}>
-                    <Text style={s.sectionTitle}>Seu progresso</Text>
-                    {streakDays >= 7 && (
-                      <View
-                        style={{
-                          backgroundColor: `${colors.amarelo}20`,
-                          borderRadius: radius.md,
-                          paddingHorizontal: spacing.sm,
-                          paddingVertical: spacing.xs,
-                        }}
-                      >
-                        <Text style={{ ...s.streakBadgeText, color: colors.amarelo }}>{streakDays} dias seguidos! 🔥</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={styles.progressDaysRow}>
-                    {progressDays.map((day, idx) => (
-                      <ProgressDay
-                        key={idx}
-                        day={day.day}
-                        date={day.date}
-                        hasMeasurement={day.has}
-                        isActive={idx === progressDays.length - 1}
-                      />
-                    ))}
-                  </View>
-                </View>
-              </View>
-
-            {/* Week Challenge */}
-            {readings.length > 0 && (
-              <View style={styles.section}>
-                <WeekChallenge
-                  completedCount={completedChallenges}
-                  totalCount={7}
-                  streakDays={streakDays}
-                />
-              </View>
-            )}
-
-            {/* Empty State */}
-            {readings.length === 0 && (
-              <View style={styles.section}>
-                <EmptyStateView
-                  onPrimaryAction={() => router.push("/new-reading")}
-                  primaryActionLabel="Registrar primeira medição"
-                  emptyType="no-readings"
-                />
-              </View>
-            )}
-
-              <View style={[styles.section, { paddingTop: spacing.sm }]}>
-                <Card>
-                  <View style={styles.familyHeader}>
-                    <Text style={s.familyTitle}>Família</Text>
-                    <TouchableOpacity onPress={() => router.push("/amigos")} accessibilityLabel="Ver todos">
-                      <Text style={s.seeAllText}>Ver todos</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {familyMembers.map((member) => (
-                    <FamilyMemberRow
-                      key={member.id}
-                      name={member.name}
-                      relation={member.relation}
-                      lastReading={member.lastReading}
-                      statusColor={member.statusColor}
-                      avatarColor={member.avatarColor}
-                      onPress={() =>
-                        showToast({
-                          message: `Perfil de ${member.name} — em breve você verá os detalhes aqui`,
-                          type: "info",
-                        })
-                      }
-                    />
-                  ))}
-                </Card>
-              </View>
-          </>
-        )}
-      </ScrollView>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.secondarySystemBackground }]} edges={["top"]}>
+      <WhenReady>{() => <Home />}</WhenReady>
     </SafeAreaView>
   );
 }
 
-const createStyles = (colors: ReturnType<typeof useAppColors>, fontScale: number) =>
-  StyleSheet.create({
-     container: {
-       flex: 1,
-       backgroundColor: colors.systemBackground,
-     },
-    loadingContainer: {
-      padding: spacing.lg,
-      gap: spacing.lg,
-    },
-    skeletonHeader: {
-      height: 40,
-      backgroundColor: colors.separator,
-      borderRadius: radius.md,
-      marginBottom: spacing.md,
-    },
-    skeletonCard: {
-      height: 120,
-      backgroundColor: colors.tertiarySystemBackground,
-      borderRadius: radius.lg,
-      marginBottom: spacing.md,
-    },
-    skeletonButton: {
-      height: 52,
-      backgroundColor: colors.separator,
-      borderRadius: radius.full,
-      marginBottom: spacing.md,
-    },
-    scrollView: {
-      flex: 1,
-    },
-    content: {
-      flexGrow: 1,
-    },
-    header: {
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.md,
-      paddingBottom: spacing.sm,
-    },
-    headerContent: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "flex-start",
-      marginBottom: spacing.sm,
-    },
-    gradientLine: {
-      height: 4,
-      borderRadius: 2,
-    },
-    heartBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: `${colors.pressureNormal}15`,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    section: {
-      paddingHorizontal: spacing.lg,
-    },
-    lastCard: {
-      padding: spacing.lg,
-    },
-    lastCardHeader: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: spacing.md,
-    },
-    lastCardLabel: {
-      fontSize: scaleFont(13, fontScale),
-      fontWeight: "600" as const,
-      color: colors.secondaryLabel,
-    },
-    lastCardTime: {
-      fontSize: scaleFont(13, fontScale),
-      color: colors.tertiaryLabel,
-    },
-    lastPressureRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "flex-start",
-      paddingVertical: spacing.md,
-    },
-    bpContainer: {
-      flexDirection: "row",
-      alignItems: "baseline",
-      gap: spacing.sm,
-    },
-    lastInfo: {
-      flexDirection: "row",
-      gap: spacing.md,
-      marginTop: spacing.sm,
-    },
-    infoRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: spacing.xs,
-    },
-    newReadingButton: {
-      minHeight: 52,
-    },
-    progressSection: {
-      backgroundColor: colors.systemBackground,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
-      ...shadows.card,
-    },
-    progressHeader: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: spacing.lg,
-    },
-    progressDaysRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-    },
-    familyHeader: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: spacing.sm,
-      paddingTop: spacing.xs,
-      paddingHorizontal: spacing.xs,
-    },
-  });
+function Home() {
+  const colors = useAppColors();
+  const type = useType();
+  const router = useRouter();
+  const now = useClock();
+  const readings = useAppStore(state => state.readings);
+  const loadError = useAppStore(state => state.loadError);
+  const name = useAppStore(state => state.profile.name);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await useAppStore.getState().fetchReadings();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const measure = () => router.push("/new-reading");
+  const today = format(now, "EEEE, d 'de' MMMM", { locale: ptBR });
+
+  return (
+    <Page
+      contentContainerStyle={styles.page}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.systemBackground} />}
+    >
+      <View>
+        <DisplayText name="largeTitle" accessibilityRole="header">{greeting(now, name)}</DisplayText>
+        <Text style={[type.body, { color: colors.secondaryLabel }]}>{today[0].toUpperCase() + today.slice(1)}</Text>
+      </View>
+
+      {loadError && <LoadError message={loadError} />}
+      {readings.length ? (
+        <>
+          <View style={styles.group}>
+            <Today readings={readings} now={now} />
+            <GradientButton title="Nova medição" onPress={measure} />
+          </View>
+          <LastReading reading={readings[0]} now={now} />
+          <TodayDoses />
+          <ThisWeek readings={readings} now={now} />
+          <GuidedWeek readings={readings} now={now} />
+        </>
+      ) : !loadError && (
+        <>
+          <EmptyState
+            icon="heart" title="Faça sua primeira medição"
+            message="Tenha o aparelho de pressão por perto. Você digita os números do visor e o app guarda tudo para você."
+            action={{ label: "Nova medição", onPress: measure }}
+          />
+          <TodayDoses />
+        </>
+      )}
+      <SyncStatus />
+    </Page>
+  );
+}
+
+function Today({ readings, now }: { readings: Reading[]; now: Date }) {
+  const colors = useAppColors();
+  const type = useType();
+  const { morning, evening } = todayStatus(readings, now);
+  const { period } = periodOf(now);
+  // De manhã, a medida da manhã ainda está por fazer; depois do meio-dia, ela não veio.
+  const morningText = morning ? "feita" : period === "morning" ? "pendente" : "sem medição";
+  const eveningText = evening ? "feita" : "pendente";
+  return (
+    <View accessible accessibilityLabel={`Hoje: manhã ${morningText}, noite ${eveningText}`} style={styles.today}>
+      {([["sun", "Manhã", morning, morningText], ["moon", "Noite", evening, eveningText]] as const).map(([icon, label, done, text]) => (
+        <View key={label} style={styles.period}>
+          <Icon name={done ? "check-circle" : icon} size={24} color={done ? colors.success.text : colors.secondaryLabel} />
+          <Text style={[type.headline, styles.shrink, { color: done ? colors.success.text : colors.label }]}>{label} {text}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function LastReading({ reading, now }: { reading: Reading; now: Date }) {
+  const colors = useAppColors();
+  const type = useType();
+  const router = useRouter();
+  const result = classifyPressure(reading.systolic, reading.diastolic);
+  const moment = longMoment(reading.created_at, now);
+  const pulse = reading.heart_rate ? `Pulso: ${reading.heart_rate} batimentos por minuto` : null;
+  return (
+    <Section title="Última medição">
+      <Pressable
+        onPress={() => router.push({ pathname: "/result", params: { id: String(reading.id) } })}
+        accessibilityRole="button"
+        accessibilityLabel={[`Pressão ${reading.systolic} por ${reading.diastolic}`, result.label, moment, pulse].filter(Boolean).join(". ")}
+        accessibilityHint="Abre o resultado desta medição"
+        style={({ pressed }) => pressed && styles.pressed}
+      >
+        <Card style={styles.last}>
+          <View style={styles.lastBody}>
+            <View style={styles.pressure}>
+              <BigPressure systolic={reading.systolic} diastolic={reading.diastolic} reserved={68} />
+              <Text style={[type.unit, { color: colors.tertiaryLabel }]}>mmHg</Text>
+            </View>
+            <Badge label={result.label} tone={result.tone} />
+            <Text style={[type.body, { color: colors.label }]}>{moment}</Text>
+            {pulse && <Text style={[type.callout, { color: colors.secondaryLabel }]}>{pulse}</Text>}
+          </View>
+          <Icon name="forward" size={28} color={colors.tertiaryLabel} />
+        </Card>
+      </Pressable>
+    </Section>
+  );
+}
+
+function ThisWeek({ readings, now }: { readings: Reading[]; now: Date }) {
+  const colors = useAppColors();
+  const type = useType();
+  const pauses = useAppStore(state => state.streakPauses);
+  const [busy, setBusy] = useState(false);
+  const goal = weeklyGoal(readings, now);
+  const { current } = readingStreaks(readings, now, pauses);
+  const paused = pauses.includes(periodOf(now).day);
+  const measuredToday = goal.days.some(day => day.isToday && day.any);
+
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await useAppStore.getState().togglePauseToday();
+    } catch (error) {
+      showToast({ message: (error as Error).message, type: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Esta semana">
+      <WeekStrip days={goal.days} />
+      <Text style={[type.body, { color: colors.label }]}>
+        {goal.reached
+          ? `Meta cumprida: ${goal.measuredDays} dias com medição nesta semana.`
+          : `${goal.measuredDays} de ${goal.goal} dias nesta semana.`}
+        {current > 1 ? ` Você mede há ${current} dias seguidos.` : ""}
+      </Text>
+      {/* Pausar só faz diferença quando há sequência a proteger e hoje ainda não teve medição. */}
+      {!measuredToday && (paused || current > 0) && (
+        <View>
+          <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
+            {paused ? "Hoje está pausado: sua sequência continua, mesmo sem medir." : "Não vai conseguir medir hoje? Pause o dia e mantenha sua sequência."}
+          </Text>
+          <Button title={paused ? "Retomar hoje" : "Pausar hoje"} icon={paused ? "play" : "pause"} variant="ghost" onPress={toggle} disabled={busy} style={styles.textButton} />
+        </View>
+      )}
+    </Section>
+  );
+}
+
+function GuidedWeek({ readings, now }: { readings: Reading[]; now: Date }) {
+  const colors = useAppColors();
+  const type = useType();
+  const router = useRouter();
+  const week = useAppStore(state => state.week);
+  const open = () => router.push("/week");
+
+  if (!week) {
+    return (
+      <Section title="Semana de medição">
+        <Text style={[type.body, { color: colors.secondaryLabel }]}>Descubra sua média em casa, medindo de manhã e à noite por alguns dias.</Text>
+        <Button title="Ver como funciona" variant="ghost" onPress={open} style={styles.textButton} />
+      </Section>
+    );
+  }
+  const progress = weekProgress(week, readings, now);
+  const step = weekStep(progress, now);
+  const finished = progress.completeDays >= 4 ? "Semana concluída. Veja sua média e o relatório." : `A semana terminou com ${plural(progress.completeDays, "dia completo", "dias completos")}.`;
+  return (
+    <Section title="Semana de medição">
+      <Text style={[type.body, { color: colors.label }]}>{step?.text ?? finished}</Text>
+      <ProgressBar progress={progress.completeDays / weekTarget(progress)} label={weekDaysLabel(progress)} />
+      <Button title={step ? "Ver a semana" : "Ver resultado"} variant="ghost" onPress={open} style={styles.textButton} />
+    </Section>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  page: { paddingTop: spacing.lg },
+  group: { gap: spacing.lg },
+  today: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing.xl, rowGap: spacing.sm },
+  period: { flexDirection: "row", alignItems: "center", gap: spacing.sm, maxWidth: "100%" },
+  shrink: { flexShrink: 1 },
+  last: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  lastBody: { flex: 1, gap: spacing.sm },
+  pressure: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: spacing.sm },
+  textButton: { alignSelf: "flex-start", paddingHorizontal: 0 },
+  pressed: { opacity: 0.75 },
+});

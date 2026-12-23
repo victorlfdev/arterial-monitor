@@ -1,91 +1,72 @@
-import React, { useMemo } from "react";
-import {
-  Pressable,
-  ActivityIndicator,
-  ViewStyle,
-  StyleProp,
-  TextProps as RNTextProps,
-  Text,
-} from "react-native";
-import { useAppColors, radius, spacing } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import React from "react";
+import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, ViewStyle } from "react-native";
+import { radius, spacing, useAppColors, useType } from "@/theme";
+import { Icon, type IconName } from "./Icon";
 
-export function ThemedText({
-  variant = "body",
-  style,
-  ...props
-}: RNTextProps & { variant?: string }) {
-  return <Text style={[{ [variant]: true } as any, style]} {...props} />;
-}
-
-interface ButtonProps {
+export interface ButtonProps {
   title: string;
-  onPress?: () => void;
-  variant?: "primary" | "secondary" | "destructive" | "ghost";
-  size?: "sm" | "md" | "lg";
+  onPress: () => void;
+  variant?: "primary" | "secondary" | "danger" | "ghost";
+  icon?: IconName;
   loading?: boolean;
   disabled?: boolean;
+  accessibilityHint?: string;
+  accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
-  icon?: string;
 }
 
 export function Button({
-  title,
-  onPress,
-  variant = "primary",
-  size = "md",
-  loading,
-  disabled,
-  style,
-  icon,
+  title, onPress, variant = "primary", icon, loading = false, disabled = false,
+  accessibilityHint, accessibilityLabel, style,
 }: ButtonProps) {
   const colors = useAppColors();
-  const fontScale = useFontScale();
-  const iconSize = useMemo(() => scaleFont(18, fontScale), [fontScale]);
-  const textSize = useMemo(() => scaleFont(16, fontScale), [fontScale]);
-  const v = variantStyles[variant](colors);
-  const s = sizeStyles[size];
+  const type = useType();
+  const blocked = disabled || loading;
+  const palette = {
+    primary: { background: colors.accent, text: colors.onAccent },
+    secondary: { background: colors.tertiarySystemBackground, text: colors.label },
+    danger: { background: colors.danger.soft, text: colors.danger.text },
+    ghost: { background: "transparent", text: colors.accent },
+  }[variant];
+  // Desativado troca de cor em vez de ficar transparente: o texto segue legível.
+  const background = disabled && variant !== "ghost" ? colors.tertiarySystemBackground : palette.background;
+  const color = disabled ? colors.tertiaryLabel : palette.text;
+
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading }}
-      disabled={disabled || loading}
       onPress={onPress}
-      style={({ pressed }) => ({
-        borderRadius: radius.md,
-        borderCurve: "continuous",
-        alignItems: "center",
-        justifyContent: "center",
-        flexDirection: "row",
-        gap: spacing.sm,
-        backgroundColor: variant === "ghost" ? "transparent" : v.backgroundColor,
-        opacity: disabled ? 0.4 : pressed ? 0.85 : 1,
-        ...s,
-        ...style,
-      })}
+      disabled={blocked}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityHint={accessibilityHint}
+      aria-disabled={blocked}
+      aria-busy={loading}
+      style={({ pressed }) => [
+        styles.button,
+        variant === "ghost" && styles.ghost,
+        { backgroundColor: background },
+        pressed && styles.pressed,
+        style,
+      ]}
     >
-      {icon && <Text style={{ fontSize: iconSize, color: v.textColor }}>{icon}</Text>}
-      {loading ? (
-        <ActivityIndicator color={v.textColor} />
-      ) : (
-        <Text style={{ fontSize: textSize, fontWeight: "600" as const, color: v.textColor }}>
-          {title}
-        </Text>
-      )}
+      {loading ? <ActivityIndicator color={color} /> : icon ? <Icon name={icon} size={22} color={color} /> : null}
+      <Text style={[type.headline, styles.title, { color }]}>{title}</Text>
     </Pressable>
   );
 }
 
-const variantStyles = {
-  primary: (c: ReturnType<typeof useAppColors>) => ({ backgroundColor: c.systemBlue, textColor: c.onTint }),
-  secondary: (c: ReturnType<typeof useAppColors>) => ({ backgroundColor: c.secondarySystemBackground, textColor: c.systemBlue }),
-  destructive: (c: ReturnType<typeof useAppColors>) => ({ backgroundColor: c.systemRed, textColor: c.onTint }),
-  ghost: (c: ReturnType<typeof useAppColors>) => ({ backgroundColor: "transparent", textColor: c.systemBlue }),
-} as const;
-
-const sizeStyles = {
-  sm: { paddingVertical: spacing.md, paddingHorizontal: spacing.md, minHeight: 44 },
-  md: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
-  lg: { paddingVertical: spacing.md, paddingHorizontal: spacing.xl },
-} as const;
+const styles = StyleSheet.create({
+  button: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radius.md,
+  },
+  ghost: { minHeight: 48, paddingHorizontal: spacing.md },
+  pressed: { opacity: 0.75 },
+  title: { textAlign: "center", flexShrink: 1 },
+});

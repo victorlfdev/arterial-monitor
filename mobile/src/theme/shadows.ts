@@ -1,29 +1,7 @@
-export const shadowCard = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 1 },
-  shadowOpacity: 0.06,
-  shadowRadius: 3,
-  elevation: 1,
-};
+import type { ViewStyle } from "react-native";
 
-export const shadowRaised = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 2 },
-  shadowOpacity: 0.08,
-  shadowRadius: 8,
-  elevation: 4,
-};
-
-export const shadowOverlay = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 4 },
-  shadowOpacity: 0.12,
-  shadowRadius: 16,
-  elevation: 8,
-};
-
+/** Só dois níveis: cartão pousado na tela e aviso flutuando sobre ela. */
 export const shadows = {
-  card: shadowCard,
-  raised: shadowRaised,
-  overlay: shadowOverlay,
-} as const;
+  card: { boxShadow: "0px 1px 2px rgba(22, 25, 27, 0.08)" },
+  overlay: { boxShadow: "0px 6px 20px rgba(0, 0, 0, 0.22)" },
+} as const satisfies Record<string, ViewStyle>;

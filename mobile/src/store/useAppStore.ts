@@ -1,0 +1,317 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import { create } from 'zustand';
+import { addDays, dayKey } from '../lib/dates';
+import { toUserError, UserError } from '../lib/errors';
+import { countCompletedWeeks, weekProgress, WEEK_LENGTH } from '../lib/measurementWeek';
+import { periodOf } from '../lib/readingStats';
+import { exportReading, removeFromHealth } from '../services/health';
+import * as local from '../services/localDB';
+import {
+  cancelMedicationReminder, configureNotifications, restoreMedicationReminders, scheduleMedicationReminder,
+} from '../services/notifications';
+import { fullSync } from '../services/sync';
+import type { DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, SyncStatus } from '../types';
+
+const LEGACY_LAST_SYNC_KEY = '@pressao_arterial_last_sync';
+
+export interface AppStore {
+  /** Da mais recente para a mais antiga. */
+  readings: Reading[];
+  medications: string[];
+  loading: boolean;
+  /** Falha ao ler o banco deste aparelho. */
+  loadError: string | null;
+  syncStatus: SyncStatus;
+  /** Explicação do syncStatus quando algo deu errado. */
+  syncError: string | null;
+  lastSync: string | null;
+  pendingCount: number;
+  reminders: MedicationReminder[];
+  doses: DoseToday[];
+  week: MeasurementWeek | null;
+  /** Semanas guiadas com o mínimo de dias completos. */
+  weeksCompleted: number;
+  /** Total de doses já marcadas. */
+  dosesTaken: number;
+  profile: { name: string };
+  streakPauses: string[];
+  /** Dia de hoje (yyyy-MM-dd); muda sozinho na virada do dia. */
+  today: string;
+
+  init(): Promise<void>;
+  fetchReadings(): Promise<void>;
+  addReading(input: ReadingInput): Promise<number>;
+  /** Grava só os campos informados. */
+  updateReading(id: number, input: Partial<ReadingInput>): Promise<void>;
+  deleteReading(id: number): Promise<void>;
+  saveReminder(reminder: Omit<MedicationReminder, 'id'> & { id?: number }): Promise<void>;
+  deleteReminder(id: number): Promise<void>;
+  toggleDose(reminderId: number): Promise<void>;
+  startWeek(): Promise<void>;
+  endWeek(): Promise<void>;
+  setName(name: string): Promise<void>;
+  togglePauseToday(): Promise<void>;
+  addMedication(name: string): Promise<void>;
+}
+
+let started = false;
+/** Versão das medições que já está em `readings`. */
+let loadedVersion = -1;
+let weeks: MeasurementWeek[] = [];
+let dayTimer: ReturnType<typeof setTimeout> | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Erros técnicos viram uma frase em português; os já escritos para a pessoa passam direto. */
+async function orExplain<T>(message: string, task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (error) {
+    throw toUserError(error, message);
+  }
+}
+
+const byDateDesc = (a: Reading, b: Reading) =>
+  a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.id - a.id;
+
+const useAppStore = create<AppStore>((set, get) => {
+  function weekState(readings: Reading[]) {
+    return { week: weeks.find(week => !week.ended_on) ?? null, weeksCompleted: countCompletedWeeks(weeks, readings) };
+  }
+
+  function setReadings(readings: Reading[]) {
+    set({ readings, ...weekState(readings) });
+  }
+
+  async function loadReadings(): Promise<void> {
+    // Se algo for gravado durante a leitura, a lista lida já nasce velha.
+    while (loadedVersion !== local.getReadingsVersion()) {
+      const version = local.getReadingsVersion();
+      const readings = await local.getAllReadings();
+      if (version !== local.getReadingsVersion()) continue;
+      loadedVersion = version;
+      setReadings(readings);
+    }
+    set({ pendingCount: await local.getPendingCount() });
+  }
+
+  async function loadDoses(): Promise<void> {
+    const [reminders, doses, dosesTaken] = await Promise.all([
+      local.getReminders(), local.getDoses(new Date()), local.getDosesTaken(),
+    ]);
+    set({ reminders, doses, dosesTaken });
+  }
+
+  async function loadWeeks(): Promise<void> {
+    weeks = await local.getWeeks();
+    set(state => weekState(state.readings));
+  }
+
+  /** Lê tudo do banco local. Devolve false se ele não puder ser lido. */
+  async function loadLocal(): Promise<boolean> {
+    set({ loading: get().readings.length === 0 });
+    try {
+      await loadWeeks();
+      await loadReadings();
+      await loadDoses();
+      set({
+        medications: await local.getMedicationNames(),
+        streakPauses: await local.getStreakPauses(),
+        profile: { name: await local.getMeta('profile_name') ?? '' },
+        lastSync: await local.getMeta('last_sync') ?? await AsyncStorage.getItem(LEGACY_LAST_SYNC_KEY).catch(() => null),
+        loadError: null,
+      });
+      return true;
+    } catch (error) {
+      console.error('Falha ao ler o banco local:', error);
+      set({ loadError: 'Não foi possível abrir suas medições. Elas não foram apagadas. Feche o app e abra de novo.' });
+      return false;
+    } finally {
+      set({ loading: false });
+    }
+  }
+
+  async function synchronize(): Promise<void> {
+    clearTimeout(retryTimer);
+    set({ syncStatus: 'syncing' });
+    const result = await fullSync();
+    try {
+      await loadReadings();
+      set({ medications: await local.getMedicationNames() });
+    } catch (error) {
+      console.error('Falha ao reler o banco local:', error);
+    }
+    set({
+      syncStatus: result.status, syncError: result.message,
+      ...(result.lastSync ? { lastSync: result.lastSync } : {}),
+    });
+    if (result.retryAfterMs !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { void synchronize(); }, Math.min(result.retryAfterMs + 500, 2 ** 31 - 1));
+    }
+  }
+
+  /** Gravou algo: envia em segundo plano, sem segurar a tela. */
+  function syncInBackground(): void {
+    void synchronize();
+  }
+
+  function exportInBackground(reading: Reading): void {
+    exportReading(reading).catch(error => console.warn('Medição não gravada no app de saúde:', error));
+  }
+
+  /** Sequências, metas e doses dependem do dia: recalcula mesmo sem medição nova. */
+  async function refreshDay(): Promise<void> {
+    scheduleDayChange();
+    // A nova lista (mesmos itens) faz as telas refazerem as contas do dia.
+    setReadings([...get().readings]);
+    set({ today: dayKey(new Date()) });
+    await loadDoses().catch(error => console.error('Falha ao ler as doses do dia:', error));
+  }
+
+  /** O dia vira à meia-noite; a noite de medição e as doses noturnas, às 4h; as doses da madrugada, às 20h. */
+  function scheduleDayChange(): void {
+    clearTimeout(dayTimer);
+    const now = new Date();
+    const hour = [4, 20, 24].find(value => now.getHours() < value)!;
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour);
+    dayTimer = setTimeout(() => { void refreshDay(); }, Math.max(1000, next.getTime() - now.getTime() + 500));
+  }
+
+  return {
+    readings: [],
+    medications: [],
+    loading: false,
+    loadError: null,
+    syncStatus: 'idle',
+    syncError: null,
+    lastSync: null,
+    pendingCount: 0,
+    reminders: [],
+    doses: [],
+    week: null,
+    weeksCompleted: 0,
+    dosesTaken: 0,
+    profile: { name: '' },
+    streakPauses: [],
+    today: dayKey(new Date()),
+
+    init: async () => {
+      if (started) return;
+      started = true;
+      void configureNotifications();
+      AppState.addEventListener('change', status => {
+        if (status !== 'active') return;
+        // A volta ao app também tenta de novo se o banco falhou ao abrir.
+        void (get().loadError ? loadLocal() : Promise.resolve(true)).then(ready => {
+          if (!ready) return;
+          void refreshDay();
+          syncInBackground();
+        });
+      });
+      scheduleDayChange();
+      if (!await loadLocal()) return;
+      void restoreMedicationReminders(get().reminders);
+      syncInBackground();
+    },
+
+    fetchReadings: async () => {
+      if (await loadLocal()) await synchronize();
+    },
+
+    addReading: input => orExplain('Não foi possível salvar a medição. Tente de novo.', async () => {
+      const reading = await local.saveReading({ ...input, id: undefined });
+      setReadings([reading, ...get().readings.filter(item => item.id !== reading.id)].sort(byDateDesc));
+      set(state => ({ pendingCount: state.pendingCount + 1 }));
+      syncInBackground();
+      exportInBackground(reading);
+      return reading.id;
+    }),
+
+    updateReading: (id, input) => orExplain('Não foi possível salvar a alteração. Tente de novo.', async () => {
+      const reading = await local.saveReading({ ...input, id });
+      setReadings([reading, ...get().readings.filter(item => item.id !== id)].sort(byDateDesc));
+      set({ pendingCount: await local.getPendingCount() });
+      syncInBackground();
+      exportInBackground(reading);
+    }),
+
+    deleteReading: id => orExplain('Não foi possível excluir a medição. Tente de novo.', async () => {
+      const reading = get().readings.find(item => item.id === id);
+      await local.deleteReading(id);
+      if (reading) removeFromHealth(reading).catch(error => console.warn('Medição não apagada do app de saúde:', error));
+      setReadings(get().readings.filter(item => item.id !== id));
+      set({ pendingCount: await local.getPendingCount() });
+      syncInBackground();
+    }),
+
+    saveReminder: reminder => orExplain('Não foi possível salvar o lembrete. Tente de novo.', async () => {
+      const previous = get().reminders.find(item => item.id === reminder.id);
+      const saved = await local.saveReminder(reminder);
+      try {
+        await scheduleMedicationReminder(saved);
+      } catch (error) {
+        // Um lembrete que não vai tocar não pode parecer salvo.
+        if (previous) await local.saveReminder(previous);
+        else await local.deleteReminder(saved.id);
+        throw error;
+      }
+      await loadDoses();
+    }),
+
+    deleteReminder: id => orExplain('Não foi possível excluir o lembrete. Tente de novo.', async () => {
+      await cancelMedicationReminder(id);
+      await local.deleteReminder(id);
+      await loadDoses();
+    }),
+
+    toggleDose: reminderId => orExplain('Não foi possível marcar a dose. Tente de novo.', async () => {
+      await local.toggleDose(reminderId, new Date());
+      await loadDoses();
+    }),
+
+    startWeek: () => orExplain('Não foi possível iniciar a semana de medição. Tente de novo.', async () => {
+      const now = new Date();
+      const today = periodOf(now).day;
+      await loadWeeks();
+      const { week: active, readings } = get();
+      if (active) {
+        const lastDay = addDays(active.started_on, WEEK_LENGTH - 1);
+        if (today <= lastDay && weekProgress(active, readings, now).status !== 'complete') {
+          throw new UserError('Já existe uma semana de medição em andamento.');
+        }
+        await local.closeWeek(active.id, today < lastDay ? today : lastDay);
+      }
+      await local.insertWeek(today);
+      await loadWeeks();
+    }),
+
+    endWeek: () => orExplain('Não foi possível encerrar a semana de medição. Tente de novo.', async () => {
+      const active = get().week;
+      if (!active) return;
+      const today = periodOf(new Date()).day;
+      const lastDay = addDays(active.started_on, WEEK_LENGTH - 1);
+      await local.closeWeek(active.id, today < lastDay ? today : lastDay);
+      await loadWeeks();
+    }),
+
+    setName: value => orExplain('Não foi possível salvar o nome. Tente de novo.', async () => {
+      const name = value.trim().slice(0, 80);
+      await local.setMeta('profile_name', name || null);
+      set({ profile: { name } });
+    }),
+
+    togglePauseToday: () => orExplain('Não foi possível alterar a pausa. Tente de novo.', async () => {
+      await local.toggleStreakPause(periodOf(new Date()).day);
+      set({ streakPauses: await local.getStreakPauses() });
+    }),
+
+    addMedication: name => orExplain('Não foi possível salvar o remédio. Tente de novo.', async () => {
+      await local.addMedicationName(name);
+      set({ medications: await local.getMedicationNames() });
+      syncInBackground();
+    }),
+  };
+});
+
+export default useAppStore;

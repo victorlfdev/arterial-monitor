@@ -1,0 +1,88 @@
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { format } from "date-fns";
+import { Card } from "@/components/ui/card";
+import { assessHomeAverage } from "@/lib/bpClassification";
+import { groupReminders, reportDays, type ReportRange, type summarizeReport } from "@/lib/report";
+import { maxScale, spacing, useAppColors, useType } from "@/theme";
+import type { MedicationReminder } from "@/types";
+import { measures } from "./history-data";
+
+type Summary = ReturnType<typeof summarizeReport>;
+
+interface ReportPreviewProps {
+  name: string;
+  range: ReportRange;
+  now: Date;
+  summary: Summary;
+  reminders: readonly MedicationReminder[];
+}
+
+const date = (value: Date) => format(value, "dd/MM/yyyy");
+
+export function ReportPreview({ name, range, now, summary, reminders }: ReportPreviewProps) {
+  const colors = useAppColors();
+  const type = useType();
+  const { count, overall, morning, evening, outside } = summary;
+  const { first, last } = reportDays(range, now);
+  const text = [type.body, { color: colors.label }];
+  const quiet = [type.footnote, { color: colors.secondaryLabel }];
+
+  const part = (title: string, average: Summary["overall"]) => (
+    <View accessible style={styles.part}>
+      <Text style={quiet}>{title}</Text>
+      <Text style={[type.title, { color: colors.label }]}>{average ? `${average.systolic}/${average.diastolic}` : "–"}</Text>
+      <Text style={quiet}>{average ? measures(average.count) : "Sem medições"}</Text>
+    </View>
+  );
+
+  return (
+    <Card style={styles.page}>
+      <View style={[styles.heading, { borderBottomColor: colors.label }]}>
+        <Text style={[type.headline, { color: colors.label }]}>Relatório de pressão arterial</Text>
+        {name.trim() ? <Text style={text}>{name.trim()}</Text> : null}
+        <Text style={quiet}>{range.guidedWeek ? "Semana guiada, de" : "De"} {date(first)} a {date(last)}</Text>
+      </View>
+      {overall ? (
+        <View accessible style={styles.block}>
+          <Text style={quiet}>{range.guidedWeek ? "Média de manhã e noite" : "Média geral"}</Text>
+          <View style={styles.value}>
+            <Text maxFontSizeMultiplier={maxScale.display} style={[type.pressureMedium, { color: colors.label }]}>{overall.systolic}/{overall.diastolic}</Text>
+            <Text style={[type.unit, { color: colors.tertiaryLabel }]}>mmHg, em {measures(overall.count)}</Text>
+          </View>
+          <Text style={quiet}>{assessHomeAverage(overall.systolic, overall.diastolic).label}</Text>
+        </View>
+      ) : null}
+      <View style={styles.parts}>
+        {part("Manhã", morning)}
+        {part("Noite", evening)}
+      </View>
+      {range.guidedWeek && outside > 0 ? (
+        <Text style={quiet}>
+          {outside === 1 ? "1 medição da tarde vai na lista, mas não entra na média." : `${outside} medições da tarde vão na lista, mas não entram na média.`}
+        </Text>
+      ) : null}
+      <View style={styles.block}>
+        <Text style={quiet}>Remédios cadastrados</Text>
+        {reminders.length
+          ? groupReminders(reminders).map(item => <Text key={item.name} style={text}>{item.name}, às {item.times.join(" e ")}</Text>)
+          : <Text style={text}>Nenhum. Os que você anotou nas medições aparecem na lista.</Text>}
+      </View>
+      <View style={styles.block}>
+        <Text style={quiet}>Também vai no arquivo</Text>
+        <Text style={text}>
+          {count > 1 ? "O gráfico e a lista" : "A lista"} com {count === 1 ? "a medição" : `as ${count} medições`}: data, pulso, braço, remédio, sintomas e observações.
+        </Text>
+      </View>
+    </Card>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { gap: spacing.lg },
+  heading: { gap: 2, borderBottomWidth: 2, paddingBottom: spacing.md },
+  block: { gap: 2 },
+  value: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 },
+  parts: { flexDirection: "row", flexWrap: "wrap", gap: spacing.lg },
+  part: { flexGrow: 1, flexBasis: 110, gap: 2 },
+});

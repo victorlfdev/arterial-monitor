@@ -1,192 +1,104 @@
 import React from "react";
-import { View, Text, TouchableOpacity, ViewProps, StyleSheet } from "react-native";
-import { Icon } from "./Icon";
-import { useAppColors, spacing, radius, shadows } from "@/theme";
-import { Badge } from "./badge";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { format, isValid, parseISO } from "date-fns";
+import { ptBR } from "date-fns/locale";
 import { classifyPressure } from "@/lib/bpClassification";
+import { maxScale, spacing, useAppColors, useType } from "@/theme";
+import type { Reading } from "@/types";
+import { Badge } from "./badge";
+import { Card } from "./card";
+import { Icon, type IconName } from "./Icon";
 
-interface ReadingCardProps extends ViewProps {
-  systolic: number;
-  diastolic: number;
-  heartRate?: number;
-  timestamp?: string;
-  medicationName?: string;
-  symptoms?: string;
-  arm?: string;
-  onPress?: () => void;
-  showActions?: boolean;
-  onEdit?: () => void;
-  onDelete?: () => void;
+interface ReadingCardProps {
+  reading: Reading;
+  onEdit: () => void;
+  onDelete: () => void;
 }
 
-export function ReadingCard({
-  systolic,
-  diastolic,
-  heartRate,
-  timestamp,
-  medicationName,
-  symptoms,
-  arm,
-  onPress,
-  showActions,
-  onEdit,
-  onDelete,
-  style,
-}: ReadingCardProps) {
+export function ReadingCard({ reading, onEdit, onDelete }: ReadingCardProps) {
   const colors = useAppColors();
-  const fontScale = useFontScale();
-  const cat = classifyPressure(systolic, diastolic);
-  const pressureColor =
-    cat.color === "green"
-      ? colors.pressureNormal
-      : cat.color === "orange"
-        ? colors.pressureElevated
-        : colors.pressureHigh;
+  const type = useType();
+  const result = classifyPressure(reading.systolic, reading.diastolic);
+  const date = parseISO(reading.created_at);
+  const moment = isValid(date) ? format(date, "dd/MM/yyyy 'às' HH:mm") : "Data desconhecida";
+  const spoken = isValid(date) ? format(date, "d 'de' MMMM 'de' yyyy 'às' HH:mm", { locale: ptBR }) : moment;
 
-  const fs = (base: number) => scaleFont(base, fontScale);
+  const details: { icon: IconName; text: string }[] = [];
+  if (reading.heart_rate) details.push({ icon: "heart", text: `${reading.heart_rate} batimentos por minuto` });
+  if (reading.arm) details.push({ icon: "hand", text: reading.arm === "left" ? "Braço esquerdo" : "Braço direito" });
+  if (reading.medication_name) details.push({ icon: "pill", text: reading.medication_name });
+  else if (reading.medication_used === 1) details.push({ icon: "pill", text: "Com remédio" });
+  else if (reading.medication_used === 0) details.push({ icon: "pill", text: "Sem remédio" });
+  if (reading.symptoms) details.push({ icon: "symptom", text: reading.symptoms });
+  if (reading.notes) details.push({ icon: "notes", text: reading.notes });
 
-  const content = (
-    <>
-      <View style={styles.headerRow}>
-        <View style={styles.pressureDisplay}>
-          <Text style={[styles.pressureValue, { color: pressureColor }]}>
-            {systolic}/{diastolic}
-          </Text>
-          <Text style={[styles.unit, { fontSize: fs(13), color: colors.tertiaryLabel }]}>mmHg</Text>
-        </View>
-        <Badge label={cat.label} color={cat.color} />
-      </View>
+  const summary = [
+    `Pressão ${reading.systolic} por ${reading.diastolic} milímetros de mercúrio`,
+    result.label,
+    spoken,
+    ...details.map(item => item.text),
+    reading.sync_error && `Não sincronizada: ${reading.sync_error}`,
+  ].filter(Boolean).join(". ");
 
-      <View style={styles.meta}>
-        {heartRate ? (
-          <View style={styles.metaItem}>
-            <Icon name="heart" size={16} color={colors.systemPink || colors.systemRed} />
-            <Text style={[styles.metaText, { fontSize: fs(13), color: colors.secondaryLabel }]}>{heartRate} bpm</Text>
-          </View>
-        ) : null}
-        {arm && (
-          <View style={styles.metaItem}>
-            <Icon name="hand" size={16} color={colors.systemPurple || colors.systemOrange} />
-            <Text style={[styles.metaText, { fontSize: fs(13), color: colors.secondaryLabel }]}>{arm === "left" ? "Braço esquerdo" : "Braço direito"}</Text>
-          </View>
-        )}
-        {timestamp && <Text style={[styles.timestamp, { fontSize: fs(13), color: colors.tertiaryLabel }]}>{timestamp}</Text>}
-      </View>
-
-      {medicationName && (
-        <View style={[styles.tag, { backgroundColor: String(colors.systemBlue) + "1A" }]}>
-            <Icon name="medkit" size={14} color={colors.systemBlue} />
-          <Text style={[styles.tagText, { fontSize: fs(13), color: colors.systemBlue }]}>{medicationName}</Text>
-        </View>
-      )}
-      {symptoms && (
-        <View style={[styles.tagSymptom, { backgroundColor: String(colors.systemOrange) + "1A" }]}>
-            <Icon name="alert-circle-outline" size={14} color={colors.systemOrange} />
-          <Text style={[styles.tagTextSymptom, { fontSize: fs(13), color: colors.systemOrange }]}>{symptoms}</Text>
-        </View>
-      )}
-    </>
+  const action = (title: string, icon: IconName, color: string, onPress: () => void) => (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title} medição de ${spoken}`}
+      style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+    >
+      <Icon name={icon} size={20} color={color} />
+      <Text style={[type.subhead, { color }]}>{title}</Text>
+    </Pressable>
   );
 
-  if (showActions) {
-    return (
-      <View style={[styles.card, { backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground }, style]}>
-        {onPress ? (
-          <TouchableOpacity onPress={onPress} style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`Leitura de pressão ${systolic}/${diastolic} mmHg`}>{content}</TouchableOpacity>
-        ) : (
-          <View accessibilityRole="none" accessibilityLabel={`Leitura de pressão ${systolic}/${diastolic} mmHg - ${cat.label}`}>{content}</View>
-        )}
-        <View style={styles.actions}>
-          {onEdit && (
-            <TouchableOpacity onPress={onEdit} style={styles.actionIcon} accessibilityRole="button" accessibilityLabel="Editar leitura">
-              <Icon name="create-outline" size={20} color={colors.systemBlue} />
-            </TouchableOpacity>
-          )}
-          {onDelete && (
-            <TouchableOpacity onPress={onDelete} style={styles.actionIcon} accessibilityRole="button" accessibilityLabel="Excluir leitura">
-              <Icon name="trash-outline" size={20} color={colors.systemRed} />
-            </TouchableOpacity>
-          )}
+  return (
+    <Card style={styles.card}>
+      <View accessible accessibilityLabel={summary} style={styles.body}>
+        <Text style={[type.footnote, { color: colors.secondaryLabel }]}>{moment}</Text>
+        <View style={styles.main}>
+          <View style={styles.pressure}>
+            <Text maxFontSizeMultiplier={maxScale.display} style={[type.pressureMedium, { color: colors.label }]}>
+              {reading.systolic}/{reading.diastolic}
+            </Text>
+            <Text style={[type.unit, { color: colors.tertiaryLabel }]}>mmHg</Text>
+          </View>
+          <Badge label={result.label} tone={result.tone} />
         </View>
+        {details.length > 0 && (
+          <View style={styles.details}>
+            {details.map(item => (
+              <View key={item.icon} style={styles.detail}>
+                <Icon name={item.icon} size={20} color={colors.tertiaryLabel} />
+                <Text style={[type.callout, styles.detailText, { color: colors.secondaryLabel }]}>{item.text}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        {reading.sync_error ? (
+          <View style={styles.detail}>
+            <Icon name="cloud-off" size={20} color={colors.warning.text} />
+            <Text style={[type.footnote, styles.detailText, { color: colors.warning.text }]}>Não sincronizada: {reading.sync_error}</Text>
+          </View>
+        ) : null}
       </View>
-    );
-  }
-
-  return <View style={[styles.card, { backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground }, style]}>{content}</View>;
+      <View style={[styles.actions, { borderTopColor: colors.separator }]}>
+        {action("Editar", "edit", colors.accent, onEdit)}
+        {action("Excluir", "trash", colors.secondaryLabel, onDelete)}
+      </View>
+    </Card>
+  );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.sm,
-    ...shadows.card,
-  },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: spacing.md,
-  },
-  pressureDisplay: {
-    alignItems: "center",
-  },
-  pressureValue: {
-    fontWeight: "700" as const,
-    letterSpacing: 1,
-  },
-  unit: {
-    marginTop: 2,
-  },
-  meta: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  metaItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-  },
-  metaText: {
-  },
-  timestamp: {
-  },
-  tag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    marginTop: spacing.sm,
-  },
-  tagText: {
-    fontWeight: "500" as const,
-  },
-  tagSymptom: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-    marginTop: spacing.xs,
-  },
-  tagTextSymptom: {
-    fontWeight: "500" as const,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
-  actionIcon: {
-    width: 44,
-    height: 44,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+  card: { paddingBottom: 0 },
+  body: { gap: spacing.sm, paddingBottom: spacing.md },
+  main: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md, rowGap: spacing.sm },
+  pressure: { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  details: { gap: 6, marginTop: spacing.xs },
+  detail: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  detailText: { flex: 1 },
+  actions: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: StyleSheet.hairlineWidth },
+  action: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingRight: spacing.md },
+  pressed: { opacity: 0.6 },
 });
