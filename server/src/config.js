@@ -15,21 +15,25 @@ function trustProxy(value) {
   return /^\d+$/.test(text) ? Number(text) : text;
 }
 
-const MIN_TOKEN_LENGTH = 32;
+const normalizeEmail = email => email.trim().toLowerCase();
 
-/** Explica por que o token não serve para proteger a API, ou devolve null. */
-function tokenProblem(token) {
-  if (!token) return 'API_TOKEN não está definido.';
-  if (token.length < MIN_TOKEN_LENGTH) return `API_TOKEN é curto demais: use pelo menos ${MIN_TOKEN_LENGTH} caracteres.`;
-  // O aplicativo só aceita ASCII visível.
-  if (!/^[\x21-\x7e]+$/.test(token)) return 'API_TOKEN não pode ter espaços nem acentos.';
+/** Explica o que falta para o login com Google funcionar, ou devolve null. Nunca repete os e-mails, que iriam para o log. */
+function configProblem({ googleClientId, allowedEmails }) {
+  if (!googleClientId) return 'GOOGLE_CLIENT_ID não está definido.';
+  if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(googleClientId)) {
+    return 'GOOGLE_CLIENT_ID é inválido: use o ID do cliente OAuth do tipo Web, que termina em .apps.googleusercontent.com.';
+  }
+  if (allowedEmails.length === 0) return 'ALLOWED_EMAILS não está definido.';
+  const wrong = allowedEmails.findIndex(email => !/^(?!')[^\s@"<>;]+@[^\s@"<>;']+\.[^\s@"<>;']+$/.test(email));
+  if (wrong >= 0) return `ALLOWED_EMAILS é inválido: o item ${wrong + 1} não é um e-mail. Separe os e-mails por vírgula.`;
   return null;
 }
 
 function loadConfig(env = process.env) {
   return {
     port: positiveInt(env.PORT, 3001),
-    apiToken: (env.API_TOKEN || '').trim(),
+    googleClientId: (env.GOOGLE_CLIENT_ID || '').trim(),
+    allowedEmails: list(env.ALLOWED_EMAILS).map(normalizeEmail),
     corsOrigins: list(env.CORS_ORIGINS),
     trustProxy: trustProxy(env.TRUST_PROXY),
     rateLimitWindowMs: positiveInt(env.RATE_LIMIT_WINDOW_MS, 900000),
@@ -39,4 +43,4 @@ function loadConfig(env = process.env) {
   };
 }
 
-module.exports = { loadConfig, tokenProblem };
+module.exports = { loadConfig, configProblem, normalizeEmail };

@@ -9,7 +9,7 @@ export const SCHEMA_VERSION = 1;
 type SqlValue = string | number | null;
 
 /** O que usamos de uma conexão do expo-sqlite. */
-export type LocalDatabase = Pick<SQLiteDatabase, 'execAsync' | 'getAllAsync' | 'runAsync'>;
+export type LocalDatabase = Pick<SQLiteDatabase, 'execAsync' | 'getAllAsync' | 'runAsync' | 'closeAsync'>;
 
 /** Linha completa, com os campos que só o sync usa. */
 export interface StoredReading extends Reading {

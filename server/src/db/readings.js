@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { run, getSingle, runInsert } = require('../utils/db-helpers');
 
-// Todas as funções daqui que gravam devem rodar dentro de writeDb().
+// Todas as funções daqui que gravam devem rodar dentro de write().
 
 const findByClientId = (db, clientId) => getSingle(db, 'SELECT * FROM readings WHERE client_id = ?', [clientId]);
 const findActive = (db, id) => getSingle(db, 'SELECT * FROM readings WHERE id = ? AND deleted_at IS NULL', [id]);

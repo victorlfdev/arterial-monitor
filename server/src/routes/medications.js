@@ -1,5 +1,4 @@
 const express = require('express');
-const { exclusiveDb, writeDb } = require('../db/database');
 const { runQuery, getSingle, runInsert, run } = require('../utils/db-helpers');
 const { HttpError, asyncRoute, asObject } = require('../utils/http');
 const { MAX_MEDICATION_NAME_LENGTH } = require('../utils/validation');
@@ -33,19 +32,19 @@ async function assertUnique(db, name, exceptId = null) {
 
 // GET /api/medications
 router.get('/', asyncRoute(async (req, res) => {
-  const data = await exclusiveDb(db => runQuery(db, 'SELECT id, name, created_at FROM medications ORDER BY name ASC'));
+  const data = await req.db.read(db => runQuery(db, 'SELECT id, name, created_at FROM medications ORDER BY name ASC'));
   res.json({ success: true, data });
 }));
 
 // GET /api/medications/:id
 router.get('/:id', asyncRoute(async (req, res) => {
-  res.json({ success: true, data: await exclusiveDb(db => findMedication(db, req.params.id)) });
+  res.json({ success: true, data: await req.db.read(db => findMedication(db, req.params.id)) });
 }));
 
 // POST /api/medications
 router.post('/', asyncRoute(async (req, res) => {
   const name = readName(req.body);
-  const data = await writeDb(async db => {
+  const data = await req.db.write(async db => {
     await assertUnique(db, name);
     return findMedication(db, await runInsert(db, 'INSERT INTO medications (name, created_at) VALUES (?, ?)', [name, new Date().toISOString()]));
   });
@@ -54,7 +53,7 @@ router.post('/', asyncRoute(async (req, res) => {
 
 // PUT /api/medications/:id
 router.put('/:id', asyncRoute(async (req, res) => {
-  const data = await writeDb(async db => {
+  const data = await req.db.write(async db => {
     const { id } = await findMedication(db, req.params.id);
     const name = readName(req.body);
     await assertUnique(db, name, id);
@@ -66,7 +65,7 @@ router.put('/:id', asyncRoute(async (req, res) => {
 
 // DELETE /api/medications/:id
 router.delete('/:id', asyncRoute(async (req, res) => {
-  await writeDb(async db => {
+  await req.db.write(async db => {
     const { id } = await findMedication(db, req.params.id);
     await run(db, 'DELETE FROM medications WHERE id = ?', [id]);
   });

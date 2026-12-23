@@ -1,23 +1,47 @@
 require('dotenv').config({ quiet: true });
+const fs = require('fs');
 const sqlite3 = require('sqlite3');
 const { loadConfig } = require('../config');
+const { listAccounts } = require('../db/accounts');
 const { createBackup, openDatabase, closeDatabase } = require('../db/backup');
-const { DB_PATH, BACKUP_DIR } = require('../db/database');
+const { accountsDb, personDb } = require('../db/database');
 const { run } = require('../utils/db-helpers');
 
-// Pode rodar com o servidor ligado. Não cria nem migra o banco.
-async function main() {
-  const db = await openDatabase(DB_PATH, sqlite3.OPEN_READWRITE);
+/** Abre uma conexão própria, sem criar nem migrar o banco: pode rodar com o servidor ligado. */
+async function withConnection({ file }, task) {
+  const db = await openDatabase(file, sqlite3.OPEN_READWRITE);
   try {
     await run(db, 'PRAGMA busy_timeout = 5000');
-    const file = await createBackup(db, BACKUP_DIR, { kind: 'manual', keep: loadConfig().backupKeep });
-    console.log(`Backup concluído: ${file}`);
+    return await task(db);
   } finally {
     await closeDatabase(db);
   }
 }
 
-main().catch(error => {
-  console.error(`O backup de ${DB_PATH} falhou: ${error.message}`);
+function fail(database, error) {
+  console.error(`O backup de ${database.file} falhou: ${error.message}`);
   process.exitCode = 1;
-});
+}
+
+async function backup(database, keep) {
+  try {
+    const { name, backupDir } = database;
+    const file = await withConnection(database, db => createBackup(db, backupDir, { name, kind: 'manual', keep }));
+    console.log(`Backup concluído: ${file}`);
+  } catch (error) {
+    fail(database, error);
+  }
+}
+
+async function main() {
+  const { backupKeep } = loadConfig();
+  const accounts = await withConnection(accountsDb, listAccounts);
+  await backup(accountsDb, backupKeep);
+  for (const { id } of accounts) {
+    const database = personDb(id);
+    if (fs.existsSync(database.file)) await backup(database, backupKeep);
+    else console.log(`A conta ${id} ainda não tem medições no servidor.`);
+  }
+}
+
+main().catch(error => fail(accountsDb, error));

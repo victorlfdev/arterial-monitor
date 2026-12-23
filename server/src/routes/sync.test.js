@@ -1,13 +1,12 @@
-const request = require('supertest');
-const { loadApp, cleanup, upsert } = require('../../test/helpers');
+const { loadApp, signIn, cleanup, upsert } = require('../../test/helpers');
 
-let app;
-let database;
-beforeEach(() => { ({ app, database } = loadApp()); });
+let api;
+let db;
+beforeEach(async () => { ({ api, db } = await signIn(loadApp())); });
 afterEach(cleanup);
 
-const push = (changes, database_id = null) => request(app).post('/api/sync').send({ database_id, changes });
-const pull = async query => (await request(app).get('/api/sync').query(query)).body;
+const push = (changes, database_id = null) => api.post('/api/sync').send({ database_id, changes });
+const pull = async query => (await api.get('/api/sync').query(query)).body;
 const pushOne = async change => (await push([change])).body.results[0];
 
 test('creates, edits and returns full rows in the order sent', async () => {
@@ -36,7 +35,7 @@ test('an identical resend is ok and writes nothing, even with an old base', asyn
 test('reports a conflict with the server row and writes nothing', async () => {
   const change = upsert();
   const { reading } = await pushOne(change);
-  await request(app).put(`/api/readings/${reading.id}`).send({ systolic: 140 });
+  await api.put(`/api/readings/${reading.id}`).send({ systolic: 140 });
   for (const base_revision of [reading.revision, null, 99]) {
     const result = await pushOne({ ...change, base_revision, reading: { systolic: 125, diastolic: 80 } });
     expect(result).toMatchObject({ status: 'conflict', reading: { systolic: 140, revision: 2 } });
@@ -59,7 +58,7 @@ test('deletes with an old base, keeps the content and restores only on request',
   const restored = await pushOne(restore);
   expect(restored).toMatchObject({ status: 'ok', reading: { id: 1, deleted_at: null, systolic: 133, notes: 'importante', revision: 4 } });
   expect(await pushOne(restore)).toEqual(restored);
-  expect((await request(app).get('/api/readings')).body.count).toBe(1);
+  expect((await api.get('/api/readings')).body.count).toBe(1);
 });
 
 test('an invalid item does not affect the others', async () => {
@@ -85,7 +84,7 @@ test('refuses everything when database_id does not match', async () => {
 
 test('pages by revision including deleted readings', async () => {
   await push([upsert(), upsert(), upsert()]);
-  await request(app).delete('/api/readings/1');
+  await api.delete('/api/readings/1');
   const first = await pull({ after: 0, limit: 2 });
   expect(first).toMatchObject({ success: true, latest_revision: 4, next: 3, has_more: true });
   expect(first.data.map(r => r.revision)).toEqual([2, 3]);
@@ -96,10 +95,10 @@ test('pages by revision including deleted readings', async () => {
 
 test('rejects malformed requests', async () => {
   for (const query of ['after=x', 'after=-1', 'after=1.5', 'limit=abc', 'after=1&after=2']) {
-    expect((await request(app).get(`/api/sync?${query}`)).status).toBe(400);
+    expect((await api.get(`/api/sync?${query}`)).status).toBe(400);
   }
   for (const body of [{}, { changes: {} }, { changes: Array(101).fill(upsert()) }, { database_id: 1, changes: [] }, []]) {
-    expect((await request(app).post('/api/sync').send(body)).status).toBe(400);
+    expect((await api.post('/api/sync').send(body)).status).toBe(400);
   }
 });
 
@@ -114,7 +113,7 @@ test('simultaneous syncs and legacy writes get unique, gapless revisions', async
   const shared = upsert({ systolic: 111 });
   const responses = await Promise.all(Array.from({ length: 12 }, (_, i) => [
     push([upsert(), upsert(), shared]),
-    request(app).post('/api/readings').send({ systolic: 130 + i, diastolic: 80 }),
+    api.post('/api/readings').send({ systolic: 130 + i, diastolic: 80 }),
   ]).flat());
   expect(responses.every(res => res.status < 300)).toBe(true);
   const { data, latest_revision } = await pull();
@@ -131,12 +130,12 @@ test('only one of two simultaneous edits from the same base wins', async () => {
 });
 
 test('a batch that fails midway is undone without taking other requests with it', async () => {
-  await database.writeDb(db => new Promise((resolve, reject) => db.exec(
+  await db.write(connection => new Promise((resolve, reject) => connection.exec(
     "CREATE TRIGGER falha BEFORE INSERT ON readings WHEN NEW.systolic = 499 BEGIN SELECT RAISE(ABORT, 'falha simulada'); END",
     error => (error ? reject(error) : resolve()))));
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   const failing = push([...Array.from({ length: 30 }, () => upsert({ systolic: 111 })), upsert({ systolic: 499 })]);
-  const legacy = Array.from({ length: 10 }, () => request(app).post('/api/readings').send({ systolic: 122, diastolic: 80 }));
+  const legacy = Array.from({ length: 10 }, () => api.post('/api/readings').send({ systolic: 122, diastolic: 80 }));
   const [failed, ...saved] = await Promise.all([failing, ...legacy]);
   log.mockRestore();
   expect(failed.status).toBe(500);

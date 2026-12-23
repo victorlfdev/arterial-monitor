@@ -1,3 +1,11 @@
+/** Pessoa com conta no servidor. */
+export interface Account {
+  /** UUID dado pelo servidor; é a identidade. O e-mail pode mudar. */
+  id: string;
+  email: string;
+  name: string | null;
+}
+
 export interface Reading {
   id: number;
   client_id: string;
@@ -44,4 +52,5 @@ export interface MeasurementWeek {
   ended_on: string | null;
 }
 
+/** 'idle': ainda não sincronizou, ou não há conta. 'unauthorized': é preciso entrar de novo. */
 export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'offline' | 'unauthorized' | 'error';

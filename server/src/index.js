@@ -3,20 +3,24 @@ const { randomUUID } = require('node:crypto');
 const express = require('express');
 const cors = require('cors');
 const { version } = require('../package.json');
-const { loadConfig, tokenProblem } = require('./config');
-const { getDb, closeDb } = require('./db/database');
-const { getSyncState } = require('./db/readings');
+const { loadConfig, configProblem, normalizeEmail } = require('./config');
+const { purgeSessions } = require('./db/accounts');
+const { accountsDb, closeAll } = require('./db/database');
 const { startDailyBackups } = require('./daily-backup');
-const { requireToken } = require('./middleware/auth');
+const { requireSession } = require('./middleware/auth');
 const { createRateLimiter } = require('./middleware/rate-limit');
 const { requestLog } = require('./middleware/request-log');
 const { getSingle } = require('./utils/db-helpers');
+const { DAY_MS } = require('./utils/dates');
 const { HttpError } = require('./utils/http');
+const { createAuthRoutes } = require('./routes/auth');
+const accountRoutes = require('./routes/account');
 const readingsRoutes = require('./routes/readings');
 const medicationsRoutes = require('./routes/medications');
 const syncRoutes = require('./routes/sync');
 
 const config = loadConfig();
+const isAllowed = email => config.allowedEmails.includes(normalizeEmail(email));
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', config.trustProxy);
@@ -51,14 +55,12 @@ app.use((req, res, next) => {
   }
 });
 
-// Antes do limitador e do token: é usada pelo Docker e pelo teste de conexão do aplicativo.
+// Antes do limitador e da sessão: é usada pelo Docker e pelo teste de conexão do aplicativo.
 app.get('/health', async (req, res) => {
   const timestamp = new Date().toISOString();
   try {
-    const db = await getDb();
-    await getSingle(db, 'SELECT 1');
-    const { database_id } = await getSyncState(db);
-    res.json({ status: 'ok', timestamp, database_id });
+    await accountsDb.read(db => getSingle(db, 'SELECT 1 FROM accounts LIMIT 1'));
+    res.json({ status: 'ok', timestamp });
   } catch (error) {
     console.error('Banco de dados indisponível:', error);
     res.status(503).json({ status: 'error', timestamp });
@@ -66,16 +68,19 @@ app.get('/health', async (req, res) => {
 });
 
 app.use(createRateLimiter({ windowMs: config.rateLimitWindowMs, maxRequests: config.rateLimitMaxRequests }));
-app.use('/api', requireToken(config.apiToken));
+app.use('/api/auth', createAuthRoutes({ googleClientId: config.googleClientId, isAllowed }));
+// Tudo o que vem depois em /api exige sessão e só enxerga o banco da conta dela.
+app.use('/api', requireSession(isAllowed));
 // Um lote cheio (100 medições com textos no limite) passa de 1 MB.
 app.use('/api/sync', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '1mb' }));
 
+app.use('/api', accountRoutes);
 app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
 app.use('/api/sync', syncRoutes);
 
-// Sem token, então não revela a versão nem as rotas.
+// Sem sessão, então não revela a versão nem as rotas.
 app.get('/', (req, res) => {
   res.json({ name: 'BP API' });
 });
@@ -91,12 +96,14 @@ app.use((req, res) => {
 // O Express reconhece o tratador de erros pelos quatro parâmetros.
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (res.headersSent) return next(err);
+  if (err instanceof HttpError) {
+    return res.status(err.status).json({ success: false, ...(err.code && { code: err.code }), error: err.message });
+  }
   const status = err.status || err.statusCode;
   if (status >= 400 && status < 500) {
     let error = 'Solicitação inválida.';
     if (err.type === 'entity.parse.failed') error = 'O conteúdo enviado não é um JSON válido.';
     else if (status === 413) error = 'O conteúdo enviado é grande demais.';
-    else if (err instanceof HttpError) error = err.message;
     return res.status(status).json({ success: false, error });
   }
   console.error(`Erro inesperado (${req.id}):`, err);
@@ -104,15 +111,16 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 async function start() {
-  // Antes de abrir o banco: sem um token forte, a API não pode atender ninguém.
-  const problem = tokenProblem(config.apiToken);
+  // Antes de abrir o banco: sem saber quem pode entrar, a API não pode atender ninguém.
+  const problem = configProblem(config);
   if (problem) {
-    console.error(`O servidor não pôde iniciar: ${problem} Gere um com: openssl rand -hex 24`);
+    console.error(`O servidor não pôde iniciar: ${problem}`);
     process.exit(1);
   }
 
   let server = null;
   let stopBackups = () => {};
+  let cleanupTimer;
   let shuttingDown = false;
 
   async function shutdown(exitCode) {
@@ -120,15 +128,18 @@ async function start() {
     shuttingDown = true;
     // O Docker espera 10 segundos antes de matar o processo.
     setTimeout(() => process.exit(1), 9000).unref();
-    stopBackups();
+    const backups = stopBackups();
+    clearInterval(cleanupTimer);
     if (server) {
       setTimeout(() => server.closeAllConnections(), 4000).unref();
       await new Promise(resolve => server.close(resolve));
     }
     try {
-      await closeDb();
+      // Sem esperar, a cópia em curso abriria outros bancos depois do fechamento.
+      await backups;
+      await closeAll();
     } catch (error) {
-      console.error('Não foi possível fechar o banco corretamente:', error);
+      console.error('Não foi possível fechar os bancos corretamente:', error);
       exitCode = 1;
     }
     process.exit(exitCode);
@@ -142,7 +153,7 @@ async function start() {
   process.on('SIGTERM', () => shutdown(0));
 
   try {
-    await getDb();
+    await purgeSessions(isAllowed);
   } catch (error) {
     console.error(`O servidor não pôde iniciar: ${error.message}`);
     if (!error.cause) console.error(error);
@@ -151,6 +162,10 @@ async function start() {
   if (shuttingDown) return;
 
   server = app.listen(config.port, () => console.log(`BP API ${version} ouvindo na porta ${config.port}`));
+  cleanupTimer = setInterval(() => {
+    purgeSessions(isAllowed).catch(error => console.error('A limpeza de sessões falhou:', error));
+  }, DAY_MS);
+  cleanupTimer.unref();
   if (config.backupDaily) stopBackups = startDailyBackups(config.backupKeep);
 }
 

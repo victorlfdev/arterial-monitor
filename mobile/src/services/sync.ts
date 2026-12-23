@@ -1,11 +1,11 @@
-import { getServerToken, getServerUrl } from '../constants/server';
 import type { SyncStatus } from '../types';
 import { ApiError, createMedication, getMedications, pullPage, pushChanges, type Connection, type SyncChange } from './api';
 import {
-  applyPushResults, applyRemotePage, cacheMedications, getPendingMedications, getPendingRows, getPendingRowsByClientId,
+  applyPushResults, applyRemotePage, cacheMedications, getFileAccount, getPendingMedications, getPendingRows, getPendingRowsByClientId,
   getSyncState, getUserChangeCount, markMedicationSent, resetSyncLinks, setMeta, syncFields, type PushResult,
 } from './localDB';
 import type { StoredReading } from './local-schema';
+import { readSession } from './session';
 
 const PUSH_BATCH = 100;
 /** Rodadas de merge ou troca de banco em uma execução; além disso, fica para o próximo sync. */
@@ -13,8 +13,9 @@ const MAX_ROUNDS = 5;
 const MEDICATIONS_INTERVAL_MS = 10 * 60_000;
 
 export interface SyncResult {
-  status: Exclude<SyncStatus, 'idle' | 'syncing'>;
-  /** Explicação em pt-BR quando o status não é 'ok'. */
+  /** 'idle': não há conta, ou a execução foi interrompida por uma troca de conta. */
+  status: Exclude<SyncStatus, 'syncing'>;
+  /** Explicação em pt-BR quando algo deu errado. */
   message: string | null;
   /** Medições recusadas pelo servidor; cada uma guarda o motivo em sync_error. */
   rejected: number;
@@ -26,6 +27,8 @@ export interface SyncResult {
 let running: Promise<SyncResult> | null = null;
 let requestedAgain = false;
 let blocked: { url: string; until: number } | null = null;
+let paused = false;
+let current: AbortController | null = null;
 let medicationsCheck: { url: string; at: number } | null = null;
 
 /** O banco do servidor mudou no meio do envio: é preciso baixar e religar tudo antes de continuar. */
@@ -139,6 +142,8 @@ async function syncOnce(connection: Connection): Promise<number> {
   throw new ApiError('protocol', 'O servidor mudou várias vezes durante a sincronização. Tente de novo.');
 }
 
+const IDLE: SyncResult = { status: 'idle', message: null, rejected: 0, retryAfterMs: null, lastSync: null };
+
 function failure(status: 'offline' | 'unauthorized' | 'error', message: string, retryAfterMs: number | null = null): SyncResult {
   return { status, message, rejected: 0, retryAfterMs, lastSync: null };
 }
@@ -154,10 +159,12 @@ async function run(connection: Connection): Promise<SyncResult> {
     if (blocked?.url === connection.url && blocked.until > Date.now()) return busy(blocked.until - Date.now());
     const rejected = await syncOnce(connection);
     await syncMedications(connection);
+    if (paused) return IDLE;
     const lastSync = new Date().toISOString();
     await setMeta('last_sync', lastSync);
     return { status: 'ok', message: null, rejected, retryAfterMs: null, lastSync };
   } catch (error) {
+    if (paused) return IDLE;
     if (!(error instanceof ApiError)) {
       return failure('error', 'Não foi possível sincronizar. Suas medições continuam salvas neste aparelho.');
     }
@@ -174,8 +181,21 @@ async function run(connection: Connection): Promise<SyncResult> {
   }
 }
 
-async function readConnection(): Promise<Connection> {
-  return { url: await getServerUrl(), token: await getServerToken() };
+/**
+ * A sessão só vale para o arquivo da mesma conta. Sem isto, uma troca interrompida poderia
+ * mandar as medições de uma pessoa para a conta de outra.
+ */
+async function readConnection(): Promise<Connection | SyncResult> {
+  const owner = await getFileAccount();
+  if (!owner) return IDLE;
+  let session;
+  try {
+    session = await readSession();
+  } catch {
+    return failure('unauthorized', 'Não foi possível ler o seu login neste aparelho. Entre de novo.');
+  }
+  if (session?.account.id !== owner.id) return failure('unauthorized', 'Entre de novo na sua conta.');
+  return { url: session.url, token: session.token };
 }
 
 /**
@@ -183,24 +203,47 @@ async function readConnection(): Promise<Connection> {
  * gravação) feita no meio dela provoca mais uma volta antes de terminar.
  */
 export function fullSync(): Promise<SyncResult> {
+  if (paused) return Promise.resolve(IDLE);
   if (running) {
     requestedAgain = true;
     return running;
   }
+  const controller = new AbortController();
+  current = controller;
   running = (async () => {
     let connection = await readConnection();
     while (true) {
+      if ('status' in connection) return connection;
+      if (paused) return IDLE;
       requestedAgain = false;
       const changes = getUserChangeCount();
-      const result = await run(connection);
+      const result = await run({ ...connection, signal: controller.signal });
+      if (paused) return result;
       const latest = await readConnection();
-      const reconfigured = latest.url !== connection.url || latest.token !== connection.token;
+      const renewed = 'status' in latest || latest.url !== connection.url || latest.token !== connection.token;
       connection = latest;
-      // Depois de uma falha, só insiste se o endereço ou o token mudou.
-      if (!reconfigured && (result.status !== 'ok' || (!requestedAgain && changes === getUserChangeCount()))) return result;
+      // Depois de uma falha, só insiste se a sessão mudou.
+      if (!renewed && (result.status !== 'ok' || (!requestedAgain && changes === getUserChangeCount()))) return result;
     }
-  })().catch(() => failure('error', 'Não foi possível ler o endereço do servidor. Confira nos Ajustes.')).finally(() => {
+  })().catch(() => failure('error', 'Não foi possível ler os dados deste aparelho. Suas medições não foram apagadas.')).finally(() => {
     running = null;
   });
   return running;
+}
+
+/**
+ * Para antes de trocar de conta: interrompe a execução em curso, espera ela terminar e esquece
+ * o que sabia do servidor. O que não chegou a ser confirmado sobe na próxima vez, sem duplicar.
+ */
+export async function stopSync(): Promise<void> {
+  paused = true;
+  current?.abort();
+  await running;
+  blocked = null;
+  medicationsCheck = null;
+  requestedAgain = false;
+}
+
+export function resumeSync(): void {
+  paused = false;
 }

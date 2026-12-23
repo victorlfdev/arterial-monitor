@@ -17,26 +17,27 @@ function closeDatabase(db) {
 }
 
 // O nome começa pelo tipo e segue com a data ISO: a ordem alfabética é a cronológica.
-function listBackups(dir, kind) {
+function listBackups(dir, kind, name = 'readings') {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir)
-    .filter(name => name.startsWith(`readings-${kind}-`) && name.endsWith('.db'))
+    .filter(entry => entry.startsWith(`${name}-${kind}-`) && entry.endsWith('.db'))
     .sort()
-    .map(name => path.join(dir, name));
+    .map(entry => path.join(dir, entry));
 }
 
 /**
  * Confere a cópia e troca o database_id dela. Se um dia for restaurada, os
  * celulares percebem que o banco mudou e reenviam o que foi medido depois dela.
+ * A cópia das contas fica sem sessões, para não reviver as que foram encerradas.
  */
 async function finishCopy(file) {
   const copy = await openDatabase(file, sqlite3.OPEN_READWRITE);
   try {
     const { quick_check } = await getSingle(copy, 'PRAGMA quick_check');
     if (quick_check !== 'ok') throw new Error(`A cópia de segurança está corrompida: ${quick_check}`);
-    if (await getSingle(copy, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state'")) {
-      await run(copy, 'UPDATE sync_state SET database_id = ?', [randomUUID()]);
-    }
+    const has = table => getSingle(copy, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]);
+    if (await has('sync_state')) await run(copy, 'UPDATE sync_state SET database_id = ?', [randomUUID()]);
+    if (await has('sessions')) await run(copy, 'DELETE FROM sessions');
   } finally {
     await closeDatabase(copy);
   }
@@ -46,9 +47,9 @@ async function finishCopy(file) {
  * Copia o banco com VACUUM INTO. Não pode rodar dentro de uma transação.
  * Com `keep`, apaga as cópias mais antigas do mesmo tipo, só depois de a nova estar pronta.
  */
-async function createBackup(db, dir, { kind, keep, now = new Date() }) {
+async function createBackup(db, dir, { name = 'readings', kind, keep, now = new Date() }) {
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `readings-${kind}-${now.toISOString().replace(/[:.]/g, '-')}.db`);
+  const file = path.join(dir, `${name}-${kind}-${now.toISOString().replace(/[:.]/g, '-')}.db`);
   const temporary = `${file}.tmp`;
   fs.rmSync(temporary, { force: true });
   try {
@@ -60,13 +61,13 @@ async function createBackup(db, dir, { kind, keep, now = new Date() }) {
     throw error;
   }
   if (keep) {
-    for (const old of listBackups(dir, kind).slice(0, -keep)) fs.rmSync(old, { force: true });
+    for (const old of listBackups(dir, kind, name).slice(0, -keep)) fs.rmSync(old, { force: true });
   }
   return file;
 }
 
-function isBackupDue(dir, now = Date.now()) {
-  const latest = listBackups(dir, 'auto').at(-1);
+function isBackupDue(dir, name = 'readings', now = Date.now()) {
+  const latest = listBackups(dir, 'auto', name).at(-1);
   return !latest || now - fs.statSync(latest).mtimeMs >= DAY_MS;
 }
 

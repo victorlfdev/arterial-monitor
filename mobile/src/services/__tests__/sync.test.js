@@ -205,7 +205,7 @@ describe('servidor trocado, recriado ou restaurado', () => {
     other.insert({ systolic: 190, diastolic: 100 });
     other.insert({ systolic: 191, diastolic: 100 });
     serve({ [A]: server, [B]: other });
-    await device.server.setServerUrl(B);
+    device.connect(B);
     await device.sync.fullSync();
     expect(await values(device)).toEqual([111, 112, 190, 191]);
     expect(other.live()).toHaveLength(4);
@@ -346,7 +346,7 @@ describe('falhas', () => {
     server.before = null;
     server.token = 'segredo';
     expect((await device.sync.fullSync()).status).toBe('unauthorized');
-    await device.server.setServerToken(' segredo ');
+    device.connect(A, 'segredo');
     expect((await device.sync.fullSync()).status).toBe('ok');
     serve({});
     expect((await device.sync.fullSync()).status).toBe('offline');
@@ -386,12 +386,12 @@ describe('falhas', () => {
     }
   });
 
-  test('trocar o endereço durante um sync sem resposta já tenta o novo', async () => {
+  test('entrar em outro endereço durante um sync sem resposta já tenta o novo', async () => {
     const device = openDevice();
     await measure(device, 120);
     const other = new FakeServer();
     serve({ [A]: server, [B]: other });
-    server.before = async () => { await device.server.setServerUrl(B); throw new TypeError('Network request failed'); };
+    server.before = async () => { device.connect(B); throw new TypeError('Network request failed'); };
     expect((await device.sync.fullSync()).status).toBe('ok');
     expect(other.live()).toHaveLength(1);
   });

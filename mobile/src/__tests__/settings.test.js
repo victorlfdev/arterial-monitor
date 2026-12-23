@@ -15,9 +15,11 @@ jest.mock('expo-router', () => {
   return { router, params, useRouter: () => router, useLocalSearchParams: () => params, useFocusEffect: effect => useEffect(effect, [effect]) };
 });
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true) }));
+jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true), choose: jest.fn(async () => null) }));
 jest.mock('@/components/ui/snackbar', () => ({ showToast: jest.fn() }));
-jest.mock('@/services/api', () => ({ ...jest.requireActual('@/services/api'), pullPage: jest.fn(async () => ({})) }));
+jest.mock('@/services/api', () => ({ ...jest.requireActual('@/services/api'), checkHealth: jest.fn(async () => {}) }));
+jest.mock('@/services/session', () => ({ readSession: jest.fn(async () => null) }));
+jest.mock('@/services/google', () => ({ isGoogleSignInSupported: jest.fn(() => true) }));
 jest.mock('@/services/health', () => ({
   healthAvailability: jest.fn(), isHealthConnected: jest.fn(), connectHealth: jest.fn(), disconnectHealth: jest.fn(), importReadings: jest.fn(),
 }));
@@ -34,20 +36,21 @@ const { act, fireEvent, render } = require('@testing-library/react-native');
 const rntl = require('@testing-library/react-native');
 const storage = require('@react-native-async-storage/async-storage').data;
 const { router, params } = require('expo-router');
-const { confirm } = require('@/lib/confirm');
+const { confirm, choose } = require('@/lib/confirm');
 const { showToast } = require('@/components/ui/snackbar');
-const { ApiError, pullPage } = require('@/services/api');
+const { ApiError, checkHealth } = require('@/services/api');
+const { readSession } = require('@/services/session');
+const { isGoogleSignInSupported } = require('@/services/google');
 const health = require('@/services/health');
 const notifications = require('@/services/notifications');
 const useAppStore = require('@/store/useAppStore').default;
-const { isInsecureUrl } = require('@/components/settings/server-connection');
 const { formatWhen } = require('@/components/settings/format');
 const SettingsScreen = require('../app/(profile)/ajustes').default;
 const MedicationsScreen = require('../app/(profile)/medications').default;
 const ReminderScreen = require('../app/(profile)/reminder').default;
 
 const URL_KEY = '@pressao_arterial_server_url';
-const TOKEN_KEY = '@pressao_arterial_server_token';
+const ANA = { id: 'a', email: 'ana@example.com', name: 'Ana' };
 const ACTIVE = 'http://192.168.0.10:3001';
 
 const button = name => rntl.screen.getByRole('button', { name });
@@ -76,14 +79,18 @@ beforeEach(() => {
   });
   jest.spyOn(Linking, 'openSettings').mockResolvedValue();
   confirm.mockResolvedValue(true);
-  pullPage.mockResolvedValue({});
+  choose.mockResolvedValue(null);
+  checkHealth.mockResolvedValue();
+  readSession.mockResolvedValue(null);
+  isGoogleSignInSupported.mockReturnValue(true);
   notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: true });
   notifications.setMeasurementReminder.mockResolvedValue();
   health.healthAvailability.mockResolvedValue('available');
   health.isHealthConnected.mockResolvedValue(false);
   useAppStore.setState({
+    account: null, dataOwner: 0, accountWork: null, signIn: jest.fn(async () => null), signOut: jest.fn(async () => {}), countUnsent: jest.fn(async () => 0),
     readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], loading: false, loadError: null,
-    syncStatus: 'ok', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' },
+    syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' },
     fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveReminder: jest.fn(async () => {}),
     deleteReminder: jest.fn(async () => {}), toggleDose: jest.fn(async () => {}),
   }, true);
@@ -154,6 +161,7 @@ describe('app de saúde', () => {
 
 test('medição recusada mostra o motivo e abre a edição', async () => {
   useAppStore.setState({
+    account: ANA,
     readings: [
       { id: 5, systolic: 130, diastolic: 85, created_at: '2026-01-02T10:00:00Z', sync_error: 'Data inválida.' },
       { id: 6, systolic: 120, diastolic: 80, created_at: '2026-01-02T11:00:00Z', sync_error: null },
@@ -165,15 +173,79 @@ test('medição recusada mostra o motivo e abre a edição', async () => {
   expect(router.push).toHaveBeenCalledWith({ pathname: '/(home)/new-reading', params: { id: '5' } }, { withAnchor: true });
 });
 
+describe('conta', () => {
+  test('sem conta, convida sem parecer erro nem oferecer sincronizar', async () => {
+    await open(SettingsScreen);
+    expect(seen('Dados guardados neste aparelho') && seen(/^Entrar é opcional/)).toBe(true);
+    expect(rntl.screen.queryByRole('button', { name: 'Sincronizar agora' })).toBeNull();
+    expect(rntl.screen.queryByRole('button', { name: 'Sair da conta' })).toBeNull();
+    await press('Entrar com Google');
+    expect(useAppStore.getState().signIn).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalled(); // cancelou: não é erro nem sucesso
+  });
+
+  test('a falha fica escrita na tela', async () => {
+    useAppStore.setState({ signIn: jest.fn(async () => { throw new Error('O e-mail não está autorizado.'); }) });
+    await open(SettingsScreen);
+    await press('Entrar com Google');
+    expect(seen('Você não entrou na conta') && seen('O e-mail não está autorizado.')).toBe(true);
+  });
+
+  test('a pergunta diz quantas medições vão e para qual conta', async () => {
+    let ask;
+    useAppStore.setState({ signIn: jest.fn(async asking => { ask = asking; return { account: ANA, guestReadings: 1 }; }) });
+    await open(SettingsScreen);
+    await press('Entrar com Google');
+    expect(seen('Há 1 medição fora da conta')).toBe(true);
+    choose.mockResolvedValue('mine');
+    expect(await ask({ account: ANA, readings: 3 })).toBe('mine');
+    expect(choose.mock.lastCall[0]).toMatchObject({ title: 'Estas medições são suas?', message: expect.stringMatching(/3 medições feitas sem conta[^]*para a conta ana@example\.com/) });
+    await ask({ account: ANA, readings: 1 });
+    expect(choose.mock.lastCall[0]).toMatchObject({ title: 'Esta medição é sua?', message: expect.stringContaining('1 medição feita sem conta') });
+    await ask({ account: ANA, readings: 0 });
+    expect(choose.mock.lastCall[0].message).toContain('lembretes e outros dados');
+  });
+
+  test('sair confirma, conta o que falta enviar e diz que nada é apagado', async () => {
+    useAppStore.setState({ account: ANA, syncStatus: 'ok', countUnsent: jest.fn(async () => 2) });
+    await open(SettingsScreen);
+    expect(seen('ana@example.com')).toBe(true);
+    confirm.mockResolvedValueOnce(false);
+    await press('Sair da conta');
+    expect(confirm.mock.lastCall[0].message).toMatch(/^2 medições ainda não foram enviadas[^]*não são apagados[^]*ana@example\.com/);
+    expect(useAppStore.getState().signOut).not.toHaveBeenCalled();
+    await press('Sair da conta');
+    expect(useAppStore.getState().signOut).toHaveBeenCalledTimes(1);
+  });
+
+  test('sessão vencida oferece entrar de novo', async () => {
+    useAppStore.setState({ account: ANA, syncStatus: 'unauthorized' });
+    await open(SettingsScreen);
+    expect(seen('Entre de novo na sua conta')).toBe(true);
+    await press('Entrar de novo com Google');
+    expect(useAppStore.getState().signIn).toHaveBeenCalled();
+  });
+
+  test('onde o login não existe, explica em vez de mostrar um botão que falha', async () => {
+    isGoogleSignInSupported.mockReturnValue(false);
+    await open(SettingsScreen);
+    expect(rntl.screen.queryByRole('button', { name: 'Entrar com Google' })).toBeNull();
+    expect(seen(/funciona só no aplicativo para Android/)).toBe(true);
+  });
+});
+
 describe('servidor', () => {
   const openServer = async () => {
     await open(SettingsScreen);
     await fireEvent.press(rntl.screen.getByRole('button', { name: /^Servidor \(avançado\)/ }));
+  };
+  const edit = async () => {
+    await openServer();
     await press('Alterar servidor');
   };
 
   test('cancelar restaura o valor em uso', async () => {
-    await openServer();
+    await edit();
     await type('Endereço do servidor', 'http://outro:3001');
     await press('Cancelar');
     expect(seen(ACTIVE)).toBe(true);
@@ -182,65 +254,49 @@ describe('servidor', () => {
     expect(storage.get(URL_KEY)).toBe(ACTIVE);
   });
 
-  test('o código fica escondido até a pessoa pedir', async () => {
-    await openServer();
-    expect(rntl.screen.getByLabelText('Código de acesso').props.secureTextEntry).toBe(true);
-    await press('Mostrar código');
-    expect(rntl.screen.getByLabelText('Código de acesso').props.secureTextEntry).toBe(false);
-  });
-
-  test('teste que falha não grava nada e explica; dá para salvar mesmo assim', async () => {
-    pullPage.mockRejectedValue(new ApiError('unauthorized', '', { status: 401 }));
-    await openServer();
-    await type('Código de acesso', 'errado');
+  test('testa por /health; se falhar não grava, explica e deixa salvar mesmo assim', async () => {
+    checkHealth.mockRejectedValue(new ApiError('protocol', ''));
+    await edit();
+    await type('Endereço do servidor', 'https://novo.exemplo/');
     await press('Testar e salvar');
-    expect(seen(/não aceitou o código de acesso/)).toBe(true);
-    expect(storage.has(TOKEN_KEY)).toBe(false);
+    expect(checkHealth).toHaveBeenCalledWith('https://novo.exemplo');
+    expect(seen(/não parece ser um servidor do PressãoViva/)).toBe(true);
+    expect(storage.get(URL_KEY)).toBe(ACTIVE);
     await press('Salvar mesmo assim');
-    expect(storage.get(TOKEN_KEY)).toBe('errado');
-    // O endereço é o mesmo: não há troca a confirmar.
-    expect(confirm).not.toHaveBeenCalled();
-  });
-
-  test('trocar de endereço exige confirmação', async () => {
-    useAppStore.setState({ readings: [{ id: 1, sync_error: null }, { id: 2, sync_error: null }] });
-    await openServer();
-    await type('Endereço do servidor', 'https://novo.exemplo');
-    confirm.mockResolvedValueOnce(false);
-    await press('Testar e salvar');
-    expect(confirm.mock.lastCall[0].message).toContain('As 2 medições deste aparelho serão enviadas para https://novo.exemplo');
-    expect(storage.get(URL_KEY)).toBe(ACTIVE);
-    await press('Testar e salvar');
     expect(storage.get(URL_KEY)).toBe('https://novo.exemplo');
-    expect(useAppStore.getState().fetchReadings).toHaveBeenCalled();
   });
 
-  test('cancelar durante um teste demorado impede a troca', async () => {
-    let answer;
-    pullPage.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  test('com conta, mostra o endereço da sessão e pede para sair antes de trocar', async () => {
+    useAppStore.setState({ account: ANA, syncStatus: 'ok' });
+    readSession.mockResolvedValue({ url: 'https://da-sessao.exemplo' });
     await openServer();
+    expect(seen('https://da-sessao.exemplo') && seen('Para trocar de servidor, saia da conta antes.')).toBe(true);
+    expect(rntl.screen.queryByRole('button', { name: 'Alterar servidor' })).toBeNull();
+  });
+
+  test.each(['cancelar', 'entrar em uma conta'])('%s durante um teste demorado impede a troca', async how => {
+    let answer;
+    checkHealth.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    await edit();
     await type('Endereço do servidor', 'https://novo.exemplo');
     await press('Testar e salvar');
-    await press('Cancelar');
-    await act(async () => answer({}));
-    expect(confirm).not.toHaveBeenCalled();
+    if (how === 'cancelar') await press('Cancelar');
+    else await act(async () => useAppStore.setState({ account: ANA }));
+    await act(async () => answer());
     expect(storage.get(URL_KEY)).toBe(ACTIVE);
   });
 
-  test('restaurar o padrão apaga também o código, que era do outro servidor', async () => {
-    storage.set(TOKEN_KEY, 'segredo');
-    await open(SettingsScreen);
-    await fireEvent.press(rntl.screen.getByRole('button', { name: /^Servidor \(avançado\)/ }));
+  test('restaurar o endereço padrão', async () => {
+    await openServer();
     await press('Restaurar endereço padrão');
-    expect(confirm).toHaveBeenCalled();
-    expect([storage.has(URL_KEY), storage.has(TOKEN_KEY)]).toEqual([false, false]);
+    expect(storage.has(URL_KEY)).toBe(false);
   });
 
-  test.each([
-    ['http://exemplo.com', true], ['http://8.8.8.8:3001', true], ['http://172.32.0.1', true], ['http://100.128.0.1', true], ['http://[2001:db8::1]', true],
-    ['https://exemplo.com', false], ['http://192.168.0.2', false], ['http://10.0.0.2', false], ['http://172.16.0.1', false],
-    ['http://100.64.0.1:3001', false], ['http://casa.tail1234.ts.net', false], ['http://localhost:3001', false], ['http://[fd7a:115c::1]', false],
-  ])('aviso de http em %s: %s', (url, expected) => expect(isInsecureUrl(url)).toBe(expected));
+  test('avisa que não dá para entrar por http na internet', async () => {
+    storage.set(URL_KEY, 'http://exemplo.com');
+    await openServer();
+    expect(seen('Conexão sem criptografia')).toBe(true);
+  });
 });
 
 describe('remédios', () => {
@@ -292,6 +348,14 @@ describe('remédios', () => {
     await press('Salvar sem aviso');
     expect(saveReminder).toHaveBeenLastCalledWith({ name: 'Losartana', hour: 12, minute: 0, enabled: false });
     expect(router.dismissTo).toHaveBeenCalled();
+  });
+
+  test('um lembrete aberto antes de trocar de conta não vira o de outra pessoa', async () => {
+    params.id = '7';
+    useAppStore.setState({ reminders: [losartana] });
+    await open(ReminderScreen);
+    await act(async () => useAppStore.setState({ dataOwner: 1, reminders: [{ ...losartana, name: 'Remédio da Bia' }] }));
+    expect(seen('Lembrete não encontrado')).toBe(true);
   });
 
   test('editar preenche o formulário; excluir só com confirmação', async () => {

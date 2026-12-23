@@ -145,6 +145,19 @@ export async function cancelMedicationReminder(id: number): Promise<void> {
   }
 }
 
+/** Antes de trocar de conta: os avisos de remédio de uma pessoa não podem tocar para outra. Os de medir ficam. */
+export async function cancelMedicationReminders(): Promise<void> {
+  const notifications = await load();
+  if (!notifications) return;
+  try {
+    for (const { identifier } of await notifications.getAllScheduledNotificationsAsync()) {
+      if (identifier.startsWith(MEDICATION_PREFIX)) await notifications.cancelScheduledNotificationAsync(identifier);
+    }
+  } catch (error) {
+    throw toUserError(error, 'Não foi possível desligar os lembretes de remédio da outra conta. Tente de novo.');
+  }
+}
+
 /** O Android pode entregar um aviso até uma hora depois: refazê-lo nesse intervalo faria perder o de hoje. */
 function mayBeLate(hour: number, minute: number, now: Date): boolean {
   const late = (now.getHours() * 60 + now.getMinutes() - hour * 60 - minute + 1440) % 1440;

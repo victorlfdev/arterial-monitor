@@ -8,7 +8,7 @@ Node 24 (mínimo 22.13):
 
 ```bash
 npm ci
-cp .env.example .env     # EXPO_PUBLIC_SERVER_URL: IP ou nome do computador com a API
+cp .env.example .env     # endereço da API e ID do cliente Google (tipo Web)
 npx expo run:android     # ou run:ios; compila com os módulos nativos
 npm start                # depois da primeira compilação
 npm run web              # versão do navegador
@@ -17,6 +17,17 @@ npm run web              # versão do navegador
 Leitura por foto e apps de saúde usam módulos nativos que o Expo Go não tem. Depois de mudar `app.json` ou uma dependência nativa, compile de novo.
 
 A versão web só sincroniza se a origem dela estiver em `CORS_ORIGINS` no servidor.
+
+### Login com Google
+
+Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
+
+- `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` é lida na compilação e é o ID do cliente do tipo **Web**, não o do Android.
+- O cliente do tipo Android precisa do pacote `com.pressaoarterial.app` e do SHA-1 do certificado que assina **este** APK. O de desenvolvimento e o de produção costumam ser diferentes. Um SHA-1 errado aparece como `DEVELOPER_ERROR`.
+- Não usa Firebase nem `google-services.json`, por isso o plugin do pacote não está em `app.json`.
+- Precisa do Google Play Services e não funciona no Expo Go.
+
+Cada conta tem um arquivo SQLite próprio no aparelho. Sair não apaga: os dados reaparecem quando a mesma conta entra de novo.
 
 ## Verificar
 
@@ -28,7 +39,7 @@ npx expo install --check
 npx expo export --platform android --output-dir dist
 ```
 
-Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). Notificações e apps de saúde são simulados: permissões, entrega de avisos e aparência precisam ser vistas em um aparelho.
+Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O teste de contrato abre o servidor real e precisa de `npm ci` em `../server`; sem isso, é pulado. Login do Google, cofre de senhas, notificações e apps de saúde são simulados: permissões, entrega de avisos e aparência precisam ser vistas em um aparelho.
 
 ## Onde está cada coisa
 
@@ -37,7 +48,7 @@ Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). N
 | `src/app` | Telas e rotas (Expo Router), um grupo por aba |
 | `src/components/ui` | Componentes compartilhados |
 | `src/store/useAppStore.ts` | Estado da interface e ações |
-| `src/services` | Banco local, sync, notificações, app de saúde, foto, relatório |
+| `src/services` | Contas, banco local, sync, notificações, app de saúde, foto, relatório |
 | `src/lib` | Regras puras: classificação, estatísticas, semana guiada, conquistas |
 | `src/theme` | Cores, tipografia e espaçamento |
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { StatusBar } from "react-native";
 import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router/react-navigation";
 import { NavigationBar } from "expo-navigation-bar";
+import { AccountOverlay } from "@/components/account-overlay";
 import { AppTabs } from "@/components/app-tabs";
 import { SnackbarProvider } from "@/components/ui/snackbar";
 import { configureNotifications } from "@/services/notifications";
@@ -51,6 +52,7 @@ export default function RootLayout() {
       <NavigationBar style="auto" />
       <AppTabs />
       <SnackbarProvider />
+      <AccountOverlay />
     </ThemeProvider>
   );
 }
