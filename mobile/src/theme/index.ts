@@ -4,3 +4,4 @@ export * from "./typography";
 export * from "./radius";
 export * from "./shadows";
 export * from "./motion";
+export * from "./fontScale";

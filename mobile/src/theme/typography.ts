@@ -1,50 +1,42 @@
-import { TextStyle } from "react-native";
-import { colors } from "./colors";
+import { useMemo } from "react";
+import type { TextStyle } from "react-native";
+import { scaleFont, useFontScale } from "./fontScale";
 
-export const baseTypeSizes = {
-  largeTitle: 34,
-  title: 22,
-  headline: 17,
-  body: 17,
-  callout: 16,
-  subhead: 15,
-  footnote: 13,
-  caption1: 12,
-  caption2: 13,
-  pressureLarge: 52,
-  pressureMedium: 32,
-  pressureSmall: 16,
-  unit: 14,
-} as const;
-
-export const baseWeights = {
-  largeTitle: 700,
-  title: 600,
-  headline: 600,
-  body: 400,
-  callout: 400,
-  subhead: 400,
-  footnote: 400,
-  caption1: 400,
-  caption2: 600,
-  pressureLarge: 700,
-  pressureMedium: 700,
-  pressureSmall: 500,
-  unit: 400,
-} as const;
-
+/** Escala tipográfica. Nada abaixo de 14; texto corrido em 17. Cor não entra aqui. */
 export const type = {
-  largeTitle: { fontSize: baseTypeSizes.largeTitle, fontWeight: "700" as const, color: colors.label },
-  title: { fontSize: baseTypeSizes.title, fontWeight: "600" as const, color: colors.label },
-  headline: { fontSize: baseTypeSizes.headline, fontWeight: "600" as const, color: colors.label },
-  body: { fontSize: baseTypeSizes.body, fontWeight: "400" as const, color: colors.label },
-  callout: { fontSize: baseTypeSizes.callout, fontWeight: "400" as const, color: colors.label },
-  subhead: { fontSize: baseTypeSizes.subhead, fontWeight: "400" as const, color: colors.secondaryLabel },
-  footnote: { fontSize: baseTypeSizes.footnote, fontWeight: "400" as const, color: colors.secondaryLabel },
-  caption1: { fontSize: baseTypeSizes.caption1, fontWeight: "400" as const, color: colors.tertiaryLabel },
-  caption2: { fontSize: baseTypeSizes.caption2, fontWeight: "600" as const, color: colors.secondaryLabel },
-  pressureLarge: { fontSize: baseTypeSizes.pressureLarge, fontWeight: "700" as const, letterSpacing: 1 },
-  pressureMedium: { fontSize: baseTypeSizes.pressureMedium, fontWeight: "700" as const },
-  pressureSmall: { fontSize: baseTypeSizes.pressureSmall, fontWeight: "500" as const },
-  unit: { fontSize: baseTypeSizes.unit, fontWeight: "400" as const, color: colors.tertiaryLabel },
+  largeTitle: { fontSize: 32, lineHeight: 38, fontWeight: "700" },
+  title: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
+  headline: { fontSize: 18, lineHeight: 24, fontWeight: "600" },
+  body: { fontSize: 17, lineHeight: 24, fontWeight: "400" },
+  callout: { fontSize: 16, lineHeight: 22, fontWeight: "400" },
+  subhead: { fontSize: 16, lineHeight: 22, fontWeight: "600" },
+  footnote: { fontSize: 15, lineHeight: 20, fontWeight: "400" },
+  caption: { fontSize: 14, lineHeight: 18, fontWeight: "500" },
+  pressureLarge: { fontSize: 56, lineHeight: 62, fontWeight: "700" },
+  pressureMedium: { fontSize: 32, lineHeight: 38, fontWeight: "700" },
+  unit: { fontSize: 16, lineHeight: 22, fontWeight: "400" },
 } as const satisfies Record<string, TextStyle>;
+
+export type TypeName = keyof typeof type;
+
+/** `type` pronto para usar; na web já vem multiplicado por `--font-scale`. */
+export function useType(): Record<TypeName, TextStyle> {
+  const fontScale = useFontScale();
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(type).map(([name, style]) => [
+          name,
+          {
+            ...style,
+            fontSize: scaleFont(style.fontSize, fontScale),
+            lineHeight: scaleFont(style.lineHeight, fontScale),
+          },
+        ])
+      ) as Record<TypeName, TextStyle>,
+    [fontScale]
+  );
+}
+
+/** Teto de ampliação para números enormes e rótulos presos a um desenho. */
+export const maxScale = { display: 1.4, fixed: 1.3 } as const;
