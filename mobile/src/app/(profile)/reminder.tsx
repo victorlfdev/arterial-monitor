@@ -12,6 +12,7 @@ import { Field } from "@/components/ui/input";
 import { Section } from "@/components/ui/section";
 import { showToast } from "@/components/ui/snackbar";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { useOwnerChanged } from "@/components/use-owner-changed";
 import { confirm } from "@/lib/confirm";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
@@ -33,7 +34,9 @@ export default function ReminderScreen() {
   const reminders = useAppStore(state => state.reminders);
   const loading = useAppStore(state => state.loading);
   const router = useRouter();
-  const reminder = params.id ? reminders.find(item => String(item.id) === params.id) : undefined;
+  const owner = useAppStore(state => state.dataOwner);
+  const changed = useOwnerChanged(params.id);
+  const reminder = params.id && !changed ? reminders.find(item => String(item.id) === params.id) : undefined;
   /** Excluir some com o lembrete antes de a tela fechar. */
   const [leaving, setLeaving] = useState(false);
 
@@ -50,7 +53,7 @@ export default function ReminderScreen() {
       </Screen>
     );
   }
-  return <ReminderForm key={params.id ?? "new"} reminder={reminder} onLeave={() => setLeaving(true)} />;
+  return <ReminderForm key={`${owner}-${params.id ?? "new"}`} reminder={reminder} onLeave={() => setLeaving(true)} />;
 }
 
 function ReminderForm({ reminder, onLeave }: { reminder?: MedicationReminder; onLeave: () => void }) {

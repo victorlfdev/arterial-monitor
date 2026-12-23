@@ -1,20 +1,22 @@
 /* global __dirname */
 // O app real contra o servidor real, sem servidor falso: cada teste reproduz um
 // problema que já aconteceu. Precisa de `npm ci` em ../server.
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { openDevice: openAnyDevice, DatabaseSync } = require('./support/device');
+const { openDevice: openAnyDevice } = require('./support/device');
 
 const SERVER = path.resolve(__dirname, '../../../../server');
 const installed = fs.existsSync(path.join(SERVER, 'node_modules'));
 if (!installed && process.env.CI) throw new Error('Instale as dependências de server/ antes dos testes de contrato.');
 
-// O servidor não inicia sem um código de acesso.
-const TOKEN = 'codigo-de-teste-com-mais-de-32-caracteres';
-const openDevice = (database, options) => openAnyDevice(database, { token: TOKEN, ...options });
+const ANA = 'ana@example.com';
+const BIA = 'bia@example.com';
+/** Um aparelho com a sessão (por padrão, a da Ana) já aberta naquele servidor. */
+const openDevice = (database, { server, session = server.sessions[ANA], ...options }) =>
+  openAnyDevice(database, { url: server.url, token: session.token, account: session.account, ...options });
 
 const originalFetch = global.fetch;
 const cleanups = [];
@@ -37,11 +39,23 @@ function realFetch(href, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function startServer(dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-contrato-')), env = {}) {
+/** Cria a conta e a sessão sem passar pelo Google. Só com o servidor fechado. */
+function createSession(dataDir, email) {
+  return JSON.parse(execFileSync(process.execPath, ['test/create-session.js', email], {
+    cwd: SERVER, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', DATA_DIR: dataDir },
+  }).trim().split('\n').at(-1));
+}
+
+async function startServer() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-contrato-'));
+  const sessions = Object.fromEntries([ANA, BIA].map(email => [email, createSession(dataDir, email)]));
   const port = 20000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER, stdio: 'ignore',
-    env: { ...process.env, NODE_ENV: 'test', API_TOKEN: TOKEN, PORT: String(port), DATA_DIR: dataDir, BACKUP_DAILY: 'false', ...env },
+    env: {
+      ...process.env, NODE_ENV: 'test', PORT: String(port), DATA_DIR: dataDir, BACKUP_DAILY: 'false',
+      GOOGLE_CLIENT_ID: 'teste.apps.googleusercontent.com', ALLOWED_EMAILS: `${ANA},${BIA}`,
+    },
   });
   const url = `http://127.0.0.1:${port}`;
   const stop = () => new Promise(resolve => {
@@ -53,15 +67,15 @@ async function startServer(dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-c
   for (let attempt = 0; attempt < 100; attempt++) {
     if (child.exitCode !== null) throw new Error('O servidor de teste não abriu.');
     try {
-      if ((await realFetch(`${url}/health`)).ok) return { url, dataDir, stop };
+      if ((await realFetch(`${url}/health`)).ok) return { url, sessions };
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error('O servidor de teste não respondeu.');
 }
 
-const api = async (url, method, route, body) =>
-  (await realFetch(url + route, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: body && JSON.stringify(body) })).json();
+const api = async ({ url, sessions }, method, route, body, email = ANA) =>
+  (await realFetch(url + route, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessions[email].token}` }, body: body && JSON.stringify(body) })).json();
 const measure = (device, systolic, extra = {}) => device.local.saveReading({ systolic, diastolic: 70, ...extra });
 const values = async device => (await device.local.getAllReadings()).map(reading => reading.systolic).sort();
 
@@ -78,11 +92,11 @@ const values = async device => (await device.local.getAllReadings()).map(reading
   };
 
   test('importar do app de saúde não desfaz a correção feita em outro aparelho', async () => {
-    const { url } = await startServer();
-    const a = openDevice(undefined, { url });
+    const server = await startServer();
+    const a = openDevice(undefined, { server });
     await a.local.insertImportedReadings([imported]);
     await a.sync.fullSync();
-    const b = openDevice(undefined, { url });
+    const b = openDevice(undefined, { server });
     const [reading] = await a.local.getAllReadings();
     await a.local.saveReading({ id: reading.id, systolic: 130, diastolic: 80, notes: 'corrigida' });
     await a.sync.fullSync();
@@ -95,13 +109,13 @@ const values = async device => (await device.local.getAllReadings()).map(reading
   });
 
   test('importar não traz de volta uma medição excluída, mas uma edição feita aqui prevalece', async () => {
-    const { url } = await startServer();
-    const a = openDevice(undefined, { url });
+    const server = await startServer();
+    const a = openDevice(undefined, { server });
     await a.local.insertImportedReadings([imported]);
     await a.sync.fullSync();
     await a.local.deleteReading((await a.local.getAllReadings())[0].id);
     await a.sync.fullSync();
-    const b = openDevice(undefined, { url });
+    const b = openDevice(undefined, { server });
     await b.sync.fullSync();
     await b.local.insertImportedReadings([imported]);
     await b.sync.fullSync();
@@ -109,7 +123,7 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     expect(await values(b)).toEqual([]);
     expect(await values(a)).toEqual([]);
 
-    const c = openDevice(undefined, { url });
+    const c = openDevice(undefined, { server });
     await c.local.insertImportedReadings([imported]);
     await c.local.saveReading({ id: (await c.local.getAllReadings())[0].id, notes: 'era minha' });
     await c.sync.fullSync();
@@ -118,14 +132,14 @@ const values = async device => (await device.local.getAllReadings()).map(reading
   });
 
   test('salvar um formulário aberto há tempo não desfaz o que outro aparelho corrigiu', async () => {
-    const { url } = await startServer();
-    const a = openDevice(undefined, { url });
+    const server = await startServer();
+    const a = openDevice(undefined, { server });
     await measure(a, 120);
     await a.sync.fullSync();
     const { changedFields, initialValues, readForm } = require('../../components/home/reading-form-model');
     const [original] = await a.local.getAllReadings();
     const form = { ...initialValues(original, null), heartRate: '70' };
-    const b = openDevice(undefined, { url });
+    const b = openDevice(undefined, { server });
     await b.sync.fullSync();
     await b.local.saveReading({ id: (await b.local.getAllReadings())[0].id, systolic: 160, diastolic: 95, notes: 'de B' });
     await b.sync.fullSync();
@@ -139,8 +153,8 @@ const values = async device => (await device.local.getAllReadings()).map(reading
   });
 
   test('texto com aspas e & não muda, nem depois de várias edições', async () => {
-    const { url } = await startServer();
-    const device = openDevice(undefined, { url });
+    const server = await startServer();
+    const device = openDevice(undefined, { server });
     const notes = `caixa d'água & "dor" <3`;
     const { id } = await measure(device, 120, { notes });
     for (const systolic of [121, 122]) {
@@ -149,82 +163,85 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     }
     await device.sync.fullSync();
     expect(await device.local.getReading(id)).toMatchObject({ notes, systolic: 122 });
-    expect((await api(url, 'GET', '/api/readings')).data).toMatchObject([{ notes, systolic: 122 }]);
+    expect((await api(server, 'GET', '/api/readings')).data).toMatchObject([{ notes, systolic: 122 }]);
   });
 
   test('editar uma medição excluída em outro aparelho não trava a fila nem perde a edição', async () => {
-    const { url } = await startServer();
-    const device = openDevice(undefined, { url });
+    const server = await startServer();
+    const device = openDevice(undefined, { server });
     const { id } = await measure(device, 120);
     await device.sync.fullSync();
-    const [{ id: serverId }] = (await api(url, 'GET', '/api/readings')).data;
-    await api(url, 'DELETE', `/api/readings/${serverId}`);
+    const [{ id: serverId }] = (await api(server, 'GET', '/api/readings')).data;
+    await api(server, 'DELETE', `/api/readings/${serverId}`);
     await device.local.saveReading({ id, systolic: 125, diastolic: 70 });
     await measure(device, 140);
     expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
-    expect((await api(url, 'GET', '/api/readings')).data.map(row => row.systolic).sort()).toEqual([125, 140]);
+    expect((await api(server, 'GET', '/api/readings')).data.map(row => row.systolic).sort()).toEqual([125, 140]);
   });
 
+  // A mesma pessoa em outro servidor teria outro id; aqui importa só a troca de database_id.
   test('trocar de servidor não sobrescreve nem apaga medições dos dois lados', async () => {
     const first = await startServer();
     const second = await startServer();
-    await api(second.url, 'POST', '/api/readings', { systolic: 190, diastolic: 110 });
-    const device = openDevice(undefined, { url: first.url });
+    await api(second, 'POST', '/api/readings', { systolic: 190, diastolic: 110 });
+    const device = openDevice(undefined, { server: first });
     for (const systolic of [111, 112, 113]) await measure(device, systolic);
     await device.sync.fullSync();
-    await device.server.setServerUrl(second.url);
+    device.connect(second.url, second.sessions[ANA].token);
     await measure(device, 114);
     expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
     expect(await values(device)).toEqual([111, 112, 113, 114, 190]);
-    expect((await api(second.url, 'GET', '/api/readings')).data).toHaveLength(5);
+    expect((await api(second, 'GET', '/api/readings')).data).toHaveLength(5);
   });
 
   test('700 medições feitas sem rede sobem de uma vez', async () => {
-    const { url } = await startServer();
-    const device = openDevice(undefined, { url });
+    const server = await startServer();
+    const device = openDevice(undefined, { server });
     for (let i = 0; i < 700; i++) await measure(device, 100 + (i % 90));
     expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
     expect(await device.local.getPendingCount()).toBe(0);
   }, 30000);
 
   test('edições em campos diferentes, em dois aparelhos, são mantidas', async () => {
-    const { url } = await startServer();
-    const device = openDevice(undefined, { url });
+    const server = await startServer();
+    const device = openDevice(undefined, { server });
     const { id } = await measure(device, 120);
     await device.sync.fullSync();
-    const [{ id: serverId }] = (await api(url, 'GET', '/api/readings')).data;
-    await api(url, 'PUT', `/api/readings/${serverId}`, { notes: 'do outro aparelho' });
+    const [{ id: serverId }] = (await api(server, 'GET', '/api/readings')).data;
+    await api(server, 'PUT', `/api/readings/${serverId}`, { notes: 'do outro aparelho' });
     await device.local.saveReading({ id, systolic: 128, diastolic: 70 });
     await device.sync.fullSync();
-    expect((await api(url, 'GET', '/api/readings')).data).toMatchObject([{ systolic: 128, notes: 'do outro aparelho' }]);
+    expect((await api(server, 'GET', '/api/readings')).data).toMatchObject([{ systolic: 128, notes: 'do outro aparelho' }]);
   });
 
-  test('atualização: servidor e celular da versão antiga se ligam sem duplicar e com o texto recuperado', async () => {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-contrato-'));
-    const legacy = new DatabaseSync(path.join(dataDir, 'readings.db'));
-    legacy.exec(`CREATE TABLE medications (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, created_at TEXT);
-      CREATE TABLE readings (id INTEGER PRIMARY KEY AUTOINCREMENT, systolic INTEGER NOT NULL, diastolic INTEGER NOT NULL, heart_rate INTEGER,
-        medication_used INTEGER DEFAULT 0, medication_name TEXT, symptoms TEXT, notes TEXT, arm TEXT, created_at TEXT, updated_at TEXT, client_id TEXT);
-      INSERT INTO medications (name) VALUES ('Losartana');
-      INSERT INTO readings (systolic, diastolic, notes, created_at, updated_at, client_id) VALUES
-        (131, 81, 'd&amp;amp;#x27;água', '2026-10-01T11:00:00.000Z', '2026-10-01T11:00:00.000Z', 'abc-1'),
-        (132, 82, NULL, '2026-10-02 11:00:00', '2026-10-02 11:00:00', NULL);`);
-    legacy.close();
-    const phone = new DatabaseSync(':memory:');
-    phone.exec(`CREATE TABLE readings (id INTEGER PRIMARY KEY AUTOINCREMENT, server_id INTEGER UNIQUE, systolic INTEGER NOT NULL, diastolic INTEGER NOT NULL,
-        heart_rate INTEGER, medication_used INTEGER DEFAULT 0, medication_name TEXT, symptoms TEXT, notes TEXT, arm TEXT,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, synced_at TEXT, client_id TEXT, deleted_at TEXT);
-      INSERT INTO readings (server_id, systolic, diastolic, notes, created_at, updated_at, synced_at, client_id) VALUES
-        (1, 131, 81, 'd&amp;amp;#x27;água', '2026-10-01T11:00:00.000Z', '2026-10-01T11:00:00.000Z', '2026-10-01T11:00:01.000Z', 'abc-1'),
-        (2, 132, 82, NULL, '2026-10-02 11:00:00', '2026-10-02 11:00:00', '2026-10-02T11:00:01.000Z', NULL),
-        (NULL, 133, 83, NULL, '2026-10-03T11:00:00.000Z', '2026-10-03T11:00:00.000Z', NULL, 'abc-3');`);
-    const { url } = await startServer(dataDir);
-    const device = openDevice(phone, { url });
-    expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
-    expect(await values(device)).toEqual([131, 132, 133]);
-    const { data } = await api(url, 'GET', '/api/readings');
-    expect(data.map(row => row.systolic).sort()).toEqual([131, 132, 133]);
-    expect(data.find(row => row.systolic === 131).notes).toBe("d'água");
-    expect(fs.readdirSync(path.join(dataDir, 'backups'))).toHaveLength(1);
+  test('duas contas no mesmo servidor, até com o mesmo client_id, não veem as medições uma da outra', async () => {
+    const server = await startServer();
+    const a = openDevice(undefined, { server });
+    await a.local.insertImportedReadings([imported]);
+    await measure(a, 111);
+    const b = openDevice(undefined, { server, session: server.sessions[BIA] });
+    await b.local.insertImportedReadings([{ ...imported, systolic: 140 }]);
+    await a.local.addMedicationName('Remédio da Ana');
+    for (const device of [a, b, a, b]) expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
+    expect([await values(a), await values(b)]).toEqual([[111, 150], [140]]);
+    expect(await b.local.getMedicationNames()).not.toContain('Remédio da Ana');
+    expect((await api(server, 'GET', '/api/readings', undefined, BIA)).data.map(row => row.systolic)).toEqual([140]);
+  });
+
+  test('login, teste de endereço e saída falam a mesma língua', async () => {
+    const server = await startServer();
+    const device = openDevice(undefined, { server });
+    const { checkHealth, loginWithGoogle, logout } = require('../api');
+    await expect(checkHealth(server.url)).resolves.toBeUndefined();
+    await expect(loginWithGoogle(server.url, '')).rejects.toMatchObject({ status: 400 });
+    expect((await api(server, 'GET', '/api/account')).account).toEqual(server.sessions[ANA].account);
+    await measure(device, 120);
+    expect(await device.sync.fullSync()).toMatchObject({ status: 'ok' });
+    await logout({ url: server.url, token: server.sessions[ANA].token });
+    await measure(device, 121);
+    expect(await device.sync.fullSync()).toMatchObject({ status: 'unauthorized' });
+    expect(await values(device)).toEqual([120, 121]);
+    expect(await device.local.getPendingCount()).toBe(1);
+    expect((await api(server, 'GET', '/api/account', undefined, BIA)).account.email).toBe(BIA);
   });
 });

@@ -26,7 +26,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 
 - Celular ou tablet em retrato, pt-BR, com internet intermitente
 - Medições de manhã e à noite; lembretes opcionais às 8h e às 20h
-- Tudo é gravado primeiro no aparelho e sincronizado depois com um servidor próprio (Express e SQLite em Docker), em geral pela rede local ou pelo Tailscale
+- Tudo é gravado primeiro no aparelho e sincronizado depois, se a pessoa entrar em uma conta, com o servidor da família (Express e SQLite em Docker)
 
 ## Capabilities and Constraints
 
@@ -38,11 +38,13 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Lembretes de medição e de remédios, com marcação das doses do dia
 - Meta semanal, sequência com pausa e conquistas de constância
 - Apple Saúde e Health Connect, opcionais
-- Sincronização por revisão, com código de acesso opcional
+- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família
+- Dados separados por conta no mesmo aparelho
 - 4 abas: Início, Histórico, Conquistas, Ajustes
 
 **Constraints:**
-- Sem contas: um servidor por pessoa
+- Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa não vê as medições de outra
+- Sair da conta não apaga os dados dela do aparelho
 - Nome, lembretes, doses, semanas e pausas não são sincronizados
 - Leitura por foto e apps de saúde não existem no navegador nem no Expo Go; lembretes não existem no navegador
 - O app não protege os dados além do que o aparelho e a rede já protegem, e não pode dizer o contrário

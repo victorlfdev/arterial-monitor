@@ -15,6 +15,18 @@ test('no celular, confirmar é true; cancelar ou dispensar é false', async () =
   expect(await answer((_, options) => { expect(options.cancelable).toBe(true); options.onDismiss(); })).toBe(false);
 });
 
+test('escolher devolve a resposta; cancelar ou dispensar é null', async () => {
+  const alert = jest.spyOn(Alert, 'alert');
+  const answer = async reply => {
+    alert.mockImplementationOnce((title, message, buttons, options) => reply(buttons, options));
+    return native.choose({ title: 'São suas?', message: '', options: [{ label: 'Não', value: 'other' }, { label: 'Sim', value: 'mine' }] });
+  };
+  expect(await answer(buttons => { expect(buttons.map(button => button.text)).toEqual(['Cancelar', 'Não', 'Sim']); buttons[2].onPress(); })).toBe('mine');
+  expect(await answer(([, no]) => no.onPress())).toBe('other');
+  expect(await answer(([cancel]) => cancel.onPress())).toBeNull();
+  expect(await answer((_, options) => options.onDismiss())).toBeNull();
+});
+
 test('na web, usa a caixa do navegador', async () => {
   const previous = window.confirm;
   window.confirm = jest.fn(() => true);

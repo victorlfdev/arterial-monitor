@@ -3,7 +3,7 @@ jest.mock('@/lib/bpClassification', () => ({
   classifyPressure: systolic => (systolic >= 140 ? { key: 'stage1', label: 'Estágio 1', tone: 'high' } : { key: 'normal', label: 'Normal', tone: 'normal' }),
 }));
 jest.mock('@/store/useAppStore', () => {
-  const state = { syncStatus: 'idle', lastSync: null, pendingCount: 0, fetchReadings: jest.fn(async () => {}) };
+  const state = { account: { id: 'a', email: 'ana@example.com', name: null }, syncStatus: 'idle', lastSync: null, pendingCount: 0, fetchReadings: jest.fn(async () => {}) };
   return { __esModule: true, default: Object.assign(selector => selector(state), { state }) };
 });
 
@@ -150,6 +150,17 @@ test('Banner urgente é um alerta e aceita uma ação', async () => {
   await render(h(Banner, { tone: 'urgent', title: 'Pressão muito alta', message: 'Ligue 192.' }, h(Text, null, 'ação')));
   expect(rntl.screen.getByRole('alert').props.accessibilityLiveRegion).toBe('assertive');
   expect(rntl.screen.getByText('ação')).toBeTruthy();
+});
+
+test('SyncStatus sem conta não fala em envio; com sessão vencida, manda entrar de novo', async () => {
+  const { account } = useAppStore.state;
+  Object.assign(useAppStore.state, { account: null, syncStatus: 'idle', pendingCount: 2 });
+  const view = await render(h(SyncStatus));
+  expect(rntl.screen.getByText('Dados guardados neste aparelho')).toBeTruthy();
+  expect(rntl.screen.queryByText(/envio/)).toBeNull();
+  Object.assign(useAppStore.state, { account, syncStatus: 'unauthorized' });
+  await view.rerender(h(SyncStatus, { key: 'vencida' }));
+  expect(rntl.screen.getByText('Entre de novo na sua conta')).toBeTruthy();
 });
 
 test('SyncStatus explica a falta de conexão e deixa tentar de novo', async () => {

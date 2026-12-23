@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Section } from "@/components/ui/section";
+import { useOwnerChanged } from "@/components/use-owner-changed";
 import { REFERENCE_NOTE, classifyPressure, guidanceFor } from "@/lib/bpClassification";
 import { weekProgress } from "@/lib/measurementWeek";
 import { weeklyGoal } from "@/lib/readingStats";
@@ -23,7 +24,8 @@ import type { Reading } from "@/types";
 
 export default function ResultScreen() {
   const { id, mode, from } = useLocalSearchParams<{ id?: string; mode?: string; from?: string }>();
-  return <WhenReady key={id}>{() => <Result id={Number(id)} justSaved={mode === "new"} fromHistory={from === "history"} />}</WhenReady>;
+  const changed = useOwnerChanged(id);
+  return <WhenReady key={id}>{() => <Result id={changed ? NaN : Number(id)} justSaved={mode === "new"} fromHistory={from === "history"} />}</WhenReady>;
 }
 
 function Result({ id, justSaved, fromHistory }: { id: number; justSaved: boolean; fromHistory: boolean }) {

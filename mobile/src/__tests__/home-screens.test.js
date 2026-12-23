@@ -199,6 +199,23 @@ describe('Nova medição', () => {
     expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: '/result', params: { id: '9', mode: 'edited' } });
   });
 
+  test('trocar de conta com o formulário aberto não edita a medição de mesmo id da outra pessoa', async () => {
+    mockParams = { id: '9' };
+    store.setState({ dataOwner: 0, readings: [reading({ id: 9 })] });
+    await render(h(NewReading));
+    await act(async () => store.setState({ dataOwner: 1, readings: [reading({ id: 9, systolic: 170 })] }));
+    expect(rntl.screen.getByText('Medição não encontrada')).toBeTruthy();
+    expect(rntl.screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+  });
+
+  test('o que foi digitado e não salvo não passa para a próxima conta', async () => {
+    store.setState({ dataOwner: 0 });
+    await render(h(NewReading));
+    await type(SYS, '150');
+    await act(async () => store.setState({ dataOwner: 1 }));
+    expect(rntl.screen.getByLabelText(SYS).props.value).toBe('');
+  });
+
   test('câmera preenche, deixa vazio o que não leu e nunca salva sozinha', async () => {
     isOcrAvailable.mockReturnValue(true);
     readMonitor.mockResolvedValue({ systolic: 131, diastolic: 84, heartRate: null, confident: false });

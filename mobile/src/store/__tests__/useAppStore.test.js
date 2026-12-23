@@ -20,7 +20,7 @@ let notifications;
 let appState;
 
 function openApp(previous) {
-  const device = openDevice(previous?.database, { storage: previous?.storage, url });
+  const device = openDevice(undefined, { previous, url });
   jest.doMock('../../services/notifications', () => notifications);
   const { AppState } = require('react-native');
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => { appState = listener; return { remove() {} }; });
@@ -44,7 +44,7 @@ beforeEach(() => {
   serve({ [url]: server });
   notifications = {
     configureNotifications: jest.fn(async () => {}), restoreMedicationReminders: jest.fn(async () => {}),
-    scheduleMedicationReminder: jest.fn(async () => {}), cancelMedicationReminder: jest.fn(async () => {}),
+    scheduleMedicationReminder: jest.fn(async () => {}), cancelMedicationReminders: jest.fn(async () => {}), cancelMedicationReminder: jest.fn(async () => {}),
   };
 });
 afterEach(() => { global.fetch = originalFetch; jest.useRealTimers(); });
@@ -123,13 +123,12 @@ test('falha ao gravar rejeita em português e não aparece na lista', async () =
 
 test('banco ilegível vira loadError, e tentar de novo recupera', async () => {
   const app = openApp();
-  const read = app.adapter.getAllAsync;
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  app.adapter.getAllAsync = async () => { throw new Error('malformed'); };
+  app.failOpen = () => true;
   await app.state().init();
   expect(app.state().loadError).toContain('Elas não foram apagadas');
   expect(server.requests).toEqual([]);
-  app.adapter.getAllAsync = read;
+  app.failOpen = null;
   await app.state().fetchReadings();
   expect(app.state().loadError).toBeNull();
   log.mockRestore();

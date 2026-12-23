@@ -1,23 +1,42 @@
 import * as SQLite from 'expo-sqlite';
 import { doseDay, parseInstant, toIsoInstant } from '../lib/dates';
 import { UserError } from '../lib/errors';
-import type { DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput } from '../types';
+import type { Account, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput } from '../types';
+import { activeAccount, readRegistry, writeRegistry, type Registry } from './account-files';
 import { createClientId } from './client-id';
 import { migrateLocalDatabase, writeRows, type LocalDatabase, type StoredReading } from './local-schema';
 
-let opening: Promise<LocalDatabase> | null = null;
+interface OpenFile {
+  db: LocalDatabase;
+  file: string;
+  /** Dona do arquivo; null para o visitante. */
+  account: Account | null;
+}
+
+let opening: Promise<OpenFile> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let userChanges = 0;
 let readingsVersion = 0;
 
-function open(): Promise<LocalDatabase> {
+async function openFile(file: string): Promise<LocalDatabase> {
+  const database = await SQLite.openDatabaseAsync(file);
+  try {
+    await migrateLocalDatabase(database);
+    return database;
+  } catch (error) {
+    await database.closeAsync().catch(() => {});
+    throw error;
+  }
+}
+
+function open(): Promise<OpenFile> {
   opening ??= (async () => {
-    const database = await SQLite.openDatabaseAsync('bp-monitor.db');
+    const registry = await readRegistry();
+    const db = await openFile(registry.active);
     try {
-      await migrateLocalDatabase(database);
-      return database;
+      return { db, file: registry.active, account: await confirmOwner(db, registry) };
     } catch (error) {
-      await database.closeAsync().catch(() => {});
+      await db.closeAsync().catch(() => {});
       throw error;
     }
   })().catch(error => {
@@ -32,23 +51,25 @@ function open(): Promise<LocalDatabase> {
  * cairia dentro da transação de outro e seria desfeito junto com ela.
  */
 function withDatabase<T>(task: (db: LocalDatabase) => Promise<T>): Promise<T> {
-  const result = queue.then(async () => task(await open()));
+  const result = queue.then(async () => task((await open()).db));
   queue = result.catch(() => {});
   return result;
 }
 
+async function inTransaction<T>(db: LocalDatabase, task: () => Promise<T>): Promise<T> {
+  await db.execAsync('BEGIN IMMEDIATE');
+  try {
+    const result = await task();
+    await db.execAsync('COMMIT');
+    return result;
+  } catch (error) {
+    await db.execAsync('ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
 function transaction<T>(task: (db: LocalDatabase) => Promise<T>): Promise<T> {
-  return withDatabase(async db => {
-    await db.execAsync('BEGIN IMMEDIATE');
-    try {
-      const result = await task(db);
-      await db.execAsync('COMMIT');
-      return result;
-    } catch (error) {
-      await db.execAsync('ROLLBACK').catch(() => {});
-      throw error;
-    }
-  });
+  return withDatabase(db => inTransaction(db, () => task(db)));
 }
 
 /** Conta as gravações feitas pela pessoa; o sync usa para saber se precisa rodar de novo. */
@@ -76,9 +97,10 @@ export function getReading(id: number): Promise<Reading | null> {
     `SELECT ${READING_COLUMNS} FROM readings WHERE id = ? AND deleted_at IS NULL`, [id]))[0] ?? null);
 }
 
+/** Sem base_revision, a medição foi enviada no máximo a um servidor antigo: ainda falta neste. */
 export function getPendingCount(): Promise<number> {
-  return withDatabase(async db =>
-    (await db.getAllAsync<{ count: number }>('SELECT COUNT(*) AS count FROM readings WHERE synced_at IS NULL'))[0].count);
+  return withDatabase(async db => (await db.getAllAsync<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM readings WHERE synced_at IS NULL OR base_revision IS NULL'))[0].count);
 }
 
 const MAX_TEXT_LENGTH = 2000;
@@ -162,7 +184,7 @@ export async function deleteReading(id: number): Promise<void> {
 
 // ---------------------------------------------------------------- Metadados
 
-export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'last_sync' | 'profile_name' | 'health_connected';
+export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'last_sync' | 'profile_name' | 'health_connected' | 'account';
 
 async function readMeta(db: LocalDatabase, key: MetaKey): Promise<string | null> {
   return (await db.getAllAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [key]))[0]?.value ?? null;
@@ -179,6 +201,123 @@ export function getMeta(key: MetaKey): Promise<string | null> {
 
 export function setMeta(key: MetaKey, value: string | null): Promise<void> {
   return withDatabase(db => writeMeta(db, key, value));
+}
+
+// ---------------------------------------------------------------- Arquivos por conta
+
+/** Desfaz os vínculos com um banco do servidor sem tocar nas medições; o próximo pull casa por client_id. */
+async function unlink(db: LocalDatabase): Promise<void> {
+  await db.runAsync('UPDATE readings SET server_id = NULL, base_json = CASE WHEN base_revision IS NULL THEN base_json END, base_revision = NULL, sync_error = NULL');
+  await writeMeta(db, 'cursor', '0');
+  await writeMeta(db, 'linking', '1');
+}
+
+async function readOwner(db: LocalDatabase): Promise<Account | null> {
+  const saved = await readMeta(db, 'account');
+  return saved ? JSON.parse(saved) as Account : null;
+}
+
+/** Anota no próprio arquivo de quem ele é. Na primeira vez, esquece o servidor de antes das contas. */
+async function writeOwner(db: LocalDatabase, account: Account): Promise<void> {
+  await inTransaction(db, async () => {
+    if (!await readOwner(db)) {
+      if (await readMeta(db, 'database_id')) {
+        await db.runAsync('DELETE FROM readings WHERE deleted_at IS NOT NULL');
+        await unlink(db);
+        await writeMeta(db, 'database_id', null);
+      }
+      await writeMeta(db, 'last_sync', null);
+    }
+    await writeMeta(db, 'account', JSON.stringify(account));
+  });
+}
+
+/** O registro e o arquivo precisam dizer a mesma coisa. */
+async function confirmOwner(db: LocalDatabase, registry: Registry): Promise<Account | null> {
+  const registered = activeAccount(registry);
+  const owner = await readOwner(db);
+  if (!owner) {
+    // Também completa uma troca interrompida logo depois de gravar o registro.
+    if (registered) await writeOwner(db, registered);
+    return registered;
+  }
+  if (registered?.id === owner.id) return registered;
+  // O registro se perdeu: sem isto, os dados desta conta passariam por dados de visitante.
+  if (registered || registry.accounts[owner.id]) throw new Error('O arquivo local é de outra conta.');
+  await writeRegistry({
+    active: registry.active, guest: `bp-monitor-${createClientId()}.db`,
+    accounts: { ...registry.accounts, [owner.id]: { file: registry.active, email: owner.email, name: owner.name } },
+  });
+  return owner;
+}
+
+/** Conta dona do arquivo em uso; null para o visitante. */
+export function getFileAccount(): Promise<Account | null> {
+  const result = queue.then(async () => (await open()).account);
+  queue = result.catch(() => {});
+  return result;
+}
+
+/**
+ * Passa a usar o arquivo ativo de `next`. `commit` grava a troca e só é chamado depois que o
+ * arquivo abriu; se algo falhar, o atual continua em uso.
+ */
+export function activateFile(next: Registry, commit: () => Promise<void>): Promise<void> {
+  const result = queue.then(async () => {
+    const account = activeAccount(next);
+    // Se o atual nem abre, ainda deve ser possível sair dele.
+    const previous = await opening?.catch(() => null);
+    const same = previous?.file === next.active;
+    const db = same ? previous.db : await openFile(next.active);
+    try {
+      const owner = await readOwner(db);
+      if (owner && owner.id !== account?.id) throw new Error('O arquivo local é de outra conta.');
+      await commit();
+    } catch (error) {
+      if (!same) await db.closeAsync().catch(() => {});
+      throw error;
+    }
+    opening = Promise.resolve({ db, file: next.active, account });
+    userChanges++;
+    readingsVersion++;
+    if (!same) await previous?.db.closeAsync().catch(() => {});
+    if (!account) return;
+    try {
+      await writeOwner(db, account);
+    } catch {
+      opening = null; // Reabrir tenta anotar de novo.
+      await db.closeAsync().catch(() => {});
+    }
+  });
+  queue = result.catch(() => {});
+  return result;
+}
+
+export interface FileSummary {
+  readings: number;
+  /** Lembretes, doses, semanas, pausas, nome ou remédios digitados pela pessoa. */
+  other: boolean;
+}
+
+/** O que há em um arquivo, sem passar a usá-lo. */
+export function summarizeFile(file: string): Promise<FileSummary> {
+  const result = queue.then(async () => {
+    const current = await open();
+    const db = current.file === file ? current.db : await openFile(file);
+    try {
+      const [row] = await db.getAllAsync<{ readings: number; other: number }>(`SELECT
+        (SELECT COUNT(*) FROM readings WHERE deleted_at IS NULL) AS readings,
+        EXISTS (SELECT 1 FROM medication_reminders) OR EXISTS (SELECT 1 FROM medication_doses)
+          OR EXISTS (SELECT 1 FROM measurement_weeks) OR EXISTS (SELECT 1 FROM streak_pauses)
+          OR EXISTS (SELECT 1 FROM medications_cache WHERE pending = 1)
+          OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name') AS other`);
+      return { readings: row.readings, other: !!row.other };
+    } finally {
+      if (db !== current.db) await db.closeAsync().catch(() => {});
+    }
+  });
+  queue = result.catch(() => {});
+  return result;
 }
 
 // ---------------------------------------------------------------- Sincronização
@@ -289,10 +428,7 @@ export function getSyncState(): Promise<{ databaseId: string | null; cursor: num
   }));
 }
 
-/**
- * O servidor não é mais o mesmo: outro banco, ou este restaurado de um backup.
- * Desfaz os vínculos sem tocar nas medições; o próximo pull casa por client_id.
- */
+/** O servidor não é mais o mesmo: outro banco, ou este restaurado de um backup. */
 export function resetSyncLinks(databaseId: string): Promise<void> {
   readingsVersion++;
   return transaction(async db => {
@@ -300,10 +436,8 @@ export function resetSyncLinks(databaseId: string): Promise<void> {
       // Exclusões pendentes eram do outro banco e não podem ser enviadas a este.
       await db.runAsync('DELETE FROM readings WHERE deleted_at IS NOT NULL');
     }
-    await db.runAsync('UPDATE readings SET server_id = NULL, base_json = CASE WHEN base_revision IS NULL THEN base_json END, base_revision = NULL, sync_error = NULL');
+    await unlink(db);
     await writeMeta(db, 'database_id', databaseId);
-    await writeMeta(db, 'cursor', '0');
-    await writeMeta(db, 'linking', '1');
   });
 }
 

@@ -6,6 +6,7 @@ import { Section } from "@/components/ui/section";
 import { SyncStatus } from "@/components/ui/sync-status";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
+import { AccountBlock } from "./account-block";
 import { formatWhen, plural } from "./format";
 import { LinkRow } from "./link-row";
 import { ServerSettings } from "./server-settings";
@@ -14,6 +15,7 @@ export function SyncSection() {
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
+  const account = useAppStore(state => state.account);
   const status = useAppStore(state => state.syncStatus);
   const syncError = useAppStore(state => state.syncError);
   const lastSync = useAppStore(state => state.lastSync);
@@ -24,19 +26,19 @@ export function SyncSection() {
   const rejected = useMemo(() => readings.filter(reading => reading.sync_error), [readings]);
   const last = formatWhen(lastSync);
   // Nestes estados o SyncStatus já oferece "Tentar de novo", que faz a mesma coisa.
-  const failed = status === "offline" || status === "unauthorized" || status === "error";
+  const failed = status === "offline" || status === "error";
 
   return (
-    <Section title="Sincronização">
+    <Section title="Conta e sincronização">
       <SyncStatus />
       {status === "error" && syncError && <Text style={[type.callout, { color: colors.label }]}>{syncError}</Text>}
       {/* Quando deu certo, o SyncStatus já traz o horário. */}
-      {status !== "ok" && (
+      {account && status !== "ok" && (
         <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
-          {last ? `Última sincronização: ${last}.` : "Ainda não sincronizou com um servidor."}
+          {last ? `Última sincronização: ${last}.` : "Ainda não sincronizou com o servidor."}
         </Text>
       )}
-      {rejected.length > 0 && (
+      {account && rejected.length > 0 && (
         <View style={styles.rejected}>
           <Text style={[type.subhead, { color: colors.danger.text }]}>
             O servidor recusou {plural(rejected.length, "medição", "medições")}. Corrija para enviar:
@@ -53,13 +55,14 @@ export function SyncSection() {
           ))}
         </View>
       )}
-      {!failed && (
+      {account && !failed && status !== "unauthorized" && (
         <Button title="Sincronizar agora" icon="sync" variant="secondary" loading={status === "syncing"} onPress={() => { void fetchReadings(); }} />
       )}
+      <AccountBlock />
       <LinkRow
         quiet
         title="Servidor (avançado)"
-        detail={status === "unauthorized" ? "Confira aqui o código de acesso." : "Só mude se alguém pediu."}
+        detail="Só mude se alguém pediu."
         expanded={serverOpen}
         onPress={() => setServerOpen(open => !open)}
       />

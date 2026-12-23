@@ -23,9 +23,11 @@ export function Page({ children, contentContainerStyle, ...rest }: ScrollViewPro
 export function WhenReady({ children }: { children: () => React.ReactNode }) {
   const ready = useDataReady();
   const loadError = useAppStore(state => state.loadError);
+  // Trocar de conta refaz o conteúdo: um rascunho não passa de uma pessoa para outra.
+  const owner = useAppStore(state => state.dataOwner);
   const colors = useAppColors();
   const type = useType();
-  if (ready) return children();
+  if (ready) return <React.Fragment key={owner}>{children()}</React.Fragment>;
   if (loadError) return <Page><LoadError message={loadError} /></Page>;
   return (
     <View style={styles.loading}>

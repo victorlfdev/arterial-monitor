@@ -15,11 +15,11 @@ const topics = [
   },
   {
     title: "Onde ficam seus dados",
-    text: "As medições ficam neste aparelho e são copiadas para o servidor configurado em Sincronização. Seu nome e os lembretes ficam só neste aparelho. O backup do próprio celular, se estiver ligado, pode incluir esses dados.",
+    text: "As medições ficam neste aparelho. Se você entrar com uma conta Google, elas também são copiadas para o servidor da família. Seu nome e os lembretes ficam só neste aparelho. Sair da conta não apaga nada: os dados dela continuam guardados aqui. O backup do próprio celular, se estiver ligado, pode incluir esses dados.",
   },
   {
     title: "Quem pode ver",
-    text: "O app não tem senha própria: quem usar este aparelho desbloqueado vê suas medições. Quem cuida do servidor também pode vê-las.",
+    text: "O app não tem senha própria: quem usar este aparelho desbloqueado vê suas medições. Sair da conta esconde os dados dela, mas não os protege com senha. Quem cuida do servidor também pode vê-las.",
   },
 ];
 

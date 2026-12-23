@@ -1,7 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const SERVER_URL_STORAGE_KEY = '@pressao_arterial_server_url';
-const SERVER_TOKEN_STORAGE_KEY = '@pressao_arterial_server_token';
 export const DEFAULT_SERVER_URL = 'http://100.109.39.19:3001';
 
 export function normalizeServerUrl(value: string): string {
@@ -38,18 +37,34 @@ export async function resetServerUrl(): Promise<string> {
   return defaultServerUrl();
 }
 
-/** Senha de acesso (Bearer) do servidor, quando ele exige uma. */
-export async function getServerToken(): Promise<string | null> {
-  return (await AsyncStorage.getItem(SERVER_TOKEN_STORAGE_KEY)) || null;
+/** Restos da versão sem contas: o código de acesso não serve mais e não deve ficar guardado. */
+export async function removeLegacyAccess(): Promise<void> {
+  await AsyncStorage.removeItem('@pressao_arterial_server_token');
+  await AsyncStorage.removeItem('@pressao_arterial_last_sync');
 }
 
-export async function setServerToken(token: string | null): Promise<void> {
-  const trimmed = token?.trim();
-  if (!trimmed) {
-    await AsyncStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
-    return;
+/**
+ * Endereços em que http:// não sai da rede da pessoa: este aparelho, a rede
+ * local e o Tailscale (100.64.0.0/10, fd7a:… e *.ts.net).
+ */
+function isPrivateHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (name.includes(':')) return name === '::1' || /^f[cd][0-9a-f]{2}:/.test(name) || /^fe[89ab][0-9a-f]:/.test(name);
+  const parts = name.split('.').map(Number);
+  if (parts.length === 4 && parts.every(part => Number.isInteger(part) && part >= 0 && part <= 255)) {
+    const [a, b] = parts;
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
   }
-  // Um caractere fora do ASCII visível faria o fetch falhar com um erro incompreensível.
-  if (!/^[\x21-\x7e]+$/.test(trimmed)) throw new Error('O token não pode ter espaços nem acentos.');
-  await AsyncStorage.setItem(SERVER_TOKEN_STORAGE_KEY, trimmed);
+  return !name.includes('.') || /\.(local|lan|home\.arpa|internal|ts\.net)$/.test(name);
+}
+
+/** true se as medições viajariam pela internet sem criptografia. */
+export function isInsecureUrl(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'http:' && !isPrivateHost(hostname);
+  } catch {
+    return false;
+  }
 }

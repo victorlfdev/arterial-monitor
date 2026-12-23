@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { UserError, toUserError } from '../lib/errors';
 import type { Reading } from '../types';
+import { getDataVersion, usingData } from './data-gate';
 import {
   deleteHealthLinks, getAllReadings, getHealthLinks, getHealthLinksFor, getMeta, insertImportedReadings, saveHealthLink, setMeta,
   validateReading, type ImportedReading,
@@ -285,10 +286,15 @@ export async function healthAvailability(): Promise<HealthAvailability> {
 }
 
 export async function connectHealth(): Promise<boolean> {
+  const version = getDataVersion();
   const provider = await loadProvider();
   try {
     if (!provider || await provider.availability() !== 'available' || !await provider.requestAccess()) return false;
-    await setMeta('health_connected', '1');
+    await usingData(async () => {
+      // A permissão pode demorar: a ligação vale só para quem a pediu.
+      if (version !== getDataVersion()) throw new UserError('A conta mudou. Toque em Conectar de novo.');
+      await setMeta('health_connected', '1');
+    });
     return true;
   } catch (error) {
     throw toUserError(error, 'Não foi possível conectar ao app de saúde.');
@@ -297,7 +303,7 @@ export async function connectHealth(): Promise<boolean> {
 
 /** Para de usar o app de saúde. As permissões e os dados já gravados ficam como estão. */
 export async function disconnectHealth(): Promise<void> {
-  await setMeta('health_connected', null);
+  await usingData(() => setMeta('health_connected', null));
 }
 
 export async function isHealthConnected(): Promise<boolean> {
@@ -311,11 +317,13 @@ export async function isHealthConnected(): Promise<boolean> {
 
 let work: Promise<unknown> = Promise.resolve();
 
-/** Uma operação por vez, para duas chamadas seguidas não gravarem a mesma medição. */
-function exclusive<T>(task: () => Promise<T>): Promise<T> {
-  const result = work.then(task);
-  work = result.catch(() => {});
-  return result;
+/** Uma operação por vez, para duas chamadas seguidas não gravarem a mesma medição. A troca de conta espera por ela. */
+function exclusive<T>(task: () => Promise<T>, continuing = false): Promise<T> {
+  return usingData(() => {
+    const result = work.then(task);
+    work = result.catch(() => {});
+    return result;
+  }, continuing);
 }
 
 /** Grava a medição no app de saúde. Não faz nada se não estiver conectado ou se nada mudou desde a última vez. */
@@ -335,7 +343,7 @@ export function exportReading(reading: Reading): Promise<void> {
     } catch (error) {
       throw toUserError(error, 'Não foi possível gravar a medição no app de saúde.');
     }
-  });
+  }, true);
 }
 
 /** Medição excluída aqui: apaga a cópia que este app gravou. O que veio de outros apps fica como está. */
@@ -345,7 +353,7 @@ export function removeFromHealth(reading: Reading): Promise<void> {
     if (!links.length || links.some(link => link.version === 'import') || !await isHealthConnected()) return;
     await (await loadProvider())?.remove(reading.client_id);
     await deleteHealthLinks(reading.client_id);
-  });
+  }, true);
 }
 
 const minuteKey = (time: number, systolic: number, diastolic: number) => `${Math.floor(time / 60_000)}|${systolic}|${diastolic}`;

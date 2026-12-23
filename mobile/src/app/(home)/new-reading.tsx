@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { GradientButton } from "@/components/ui/gradient-button";
 import { Icon } from "@/components/ui/Icon";
 import { Field } from "@/components/ui/input";
+import { useOwnerChanged } from "@/components/use-owner-changed";
 import { confirm } from "@/lib/confirm";
 import { isOcrAvailable } from "@/services/ocr";
 import useAppStore from "@/store/useAppStore";
@@ -31,7 +32,8 @@ type NumberField = (typeof NUMBER_FIELDS)[number];
 
 export default function NewReadingScreen() {
   const { id, from } = useLocalSearchParams<{ id?: string; from?: string }>();
-  return <WhenReady key={id ?? "new"}>{() => (id ? <EditReading id={Number(id)} from={from} /> : <ReadingForm original={null} />)}</WhenReady>;
+  const changed = useOwnerChanged(id);
+  return <WhenReady key={id ?? "new"}>{() => (id ? <EditReading id={changed ? NaN : Number(id)} from={from} /> : <ReadingForm original={null} />)}</WhenReady>;
 }
 
 function EditReading({ id, from }: { id: number; from?: string }) {

@@ -1,4 +1,4 @@
-// Servidor em memória que segue a seção 2 do contrato (API /api/sync).
+// Servidores em memória: FakeServer é o banco de uma pessoa; FamilyServer acrescenta contas e sessões.
 const nodeCrypto = require('node:crypto');
 
 const FIELDS = ['systolic', 'diastolic', 'heart_rate', 'medication_used', 'medication_name', 'symptoms', 'notes', 'arm', 'created_at'];
@@ -120,6 +120,49 @@ class FakeServer {
   count(method, path = '/api/sync') { return this.requests.filter(item => item.method === method && item.path.startsWith(path)).length; }
 }
 
+/** O servidor da família: um FakeServer por conta, escolhido pelo token da sessão. */
+class FamilyServer {
+  constructor() {
+    this.people = new Map(); // ID token do Google -> { account, data }
+    this.sessions = new Map(); // token -> pessoa
+    this.requests = [];
+    this.before = null;
+  }
+
+  /** O ID token do Google desta pessoa é o próprio e-mail. */
+  add(account) {
+    const person = { account, data: new FakeServer() };
+    this.people.set(account.email, person);
+    return person.data;
+  }
+
+  async handle(href, options) {
+    const { pathname } = new URL(href);
+    const token = options.headers?.Authorization?.replace('Bearer ', '') ?? null;
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    const request = { path: pathname, token, body };
+    this.requests.push(request);
+    const reply = (status, value) => ({ ok: status < 300, status, text: async () => JSON.stringify(value), headers: { get: () => null } });
+    const early = await this.before?.(request, options);
+    if (early) return reply(early.status, early.body);
+    if (pathname === '/health') return reply(200, { status: 'ok', timestamp: new Date().toISOString() });
+    if (pathname === '/api/auth/google') {
+      const person = this.people.get(body.id_token);
+      if (!person) return reply(403, { success: false, code: 'not_allowed', error: 'Este e-mail não está autorizado neste servidor.' });
+      const created = `sessao-${nodeCrypto.randomUUID()}`;
+      this.sessions.set(created, person);
+      return reply(200, { success: true, token: created, account: person.account });
+    }
+    const person = this.sessions.get(token);
+    if (!person) return reply(401, { success: false, code: 'unauthorized', error: 'Sua sessão terminou.' });
+    if (pathname === '/api/auth/logout') {
+      this.sessions.delete(token);
+      return reply(200, { success: true });
+    }
+    return person.data.handle(href, options);
+  }
+}
+
 /** Liga endereços a servidores; o que não estiver na lista está sem rede. */
 function serve(servers) {
   global.fetch = async (href, options = {}) => {
@@ -129,4 +172,4 @@ function serve(servers) {
   };
 }
 
-module.exports = { FakeServer, serve };
+module.exports = { FakeServer, FamilyServer, serve };

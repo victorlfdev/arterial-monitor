@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { usingData } from "@/services/data-gate";
 import { getReminderState, restoreMedicationReminders } from "@/services/notifications";
 import useAppStore from "@/store/useAppStore";
 
@@ -22,7 +23,10 @@ export function useReminderState(): { state: ReminderState | null; refresh: () =
     if (call !== latest.current) return next;
     // Permissão recém-liberada nos ajustes do aparelho: agenda os remédios que estavam sem aviso.
     const { reminders } = useAppStore.getState();
-    if (permission.current === false && next.permission && reminders.length) void restoreMedicationReminders(reminders);
+    if (permission.current === false && next.permission && reminders.length) {
+      // Durante uma troca de conta é recusado: ela mesma refaz os avisos no fim.
+      usingData(() => restoreMedicationReminders(reminders)).catch(() => {});
+    }
     permission.current = next.permission;
     setState(next);
     return next;

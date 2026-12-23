@@ -14,7 +14,7 @@ App para registrar a pressão medida em casa e gerar um relatório para o médic
 - `src/app`: rotas do Expo Router. 4 abas, definidas em `src/components/tabs.ts`: Início `(home)`, Histórico `(graficos)`, Conquistas `(conquistas)`, Ajustes `(profile)`. Só `(home)` tem `index`: as outras telas iniciais têm nome próprio (`/historico`, `/conquistas`, `/ajustes`), senão duas abas disputam a rota `/`.
 - `src/components/ui`: componentes compartilhados. Os de uma só área ficam em `src/components/<área>`.
 - `src/store/useAppStore.ts`: estado e ações (Zustand). As ações rejeitam com mensagem em português pronta para mostrar.
-- `src/services`: banco local, sync, API, notificações, app de saúde, foto e relatório.
+- `src/services`: contas, banco local, sync, API, notificações, app de saúde, foto e relatório.
 - `src/lib`: regras puras, sem React nem acesso a disco.
 - `src/theme`: tokens. `src/types.ts`: tipos do domínio.
 
@@ -30,13 +30,17 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 ## Dados
 
 - **Local primeiro.** A medição é gravada no SQLite do aparelho e só então confirmada na tela; o sync roda em segundo plano. `addReading`, `updateReading` e `deleteReading` já o disparam.
+- **Um arquivo SQLite por conta.** `src/services/account-files.ts` guarda no AsyncStorage qual arquivo é de quem e qual está em uso; o visitante começa em `bp-monitor.db`. O próprio arquivo também anota a dona (`meta.account`). As medições de uma conta nunca passam para outra; só o arquivo do visitante pode virar o de uma conta, e só se a pessoa disser que é dela.
+- **Troca de conta** (`src/store/useAppStore.ts`, `src/services/account.ts`): para o sync, espera o que está em curso e só então troca. Todo código que lê ou grava dados fora de `localDB` roda dentro de `usingData()` (`src/services/data-gate.ts`), inteiro, da primeira leitura ao último `set`. Estado novo em memória que seja de uma pessoa precisa ser zerado em `clearData()` ou `stopSync()`.
+- Tela que recebe um `id` usa `useOwnerChanged()`: os ids locais se repetem entre contas.
+- **Sessão** (`src/services/session.ts`): endereço, token e conta em um só valor no SecureStore. O token só vai ao endereço que o criou, e o sync só roda se a conta da sessão for a dona do arquivo. Falha ao ler não apaga nada nem troca de arquivo.
 - **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração. Ela roda em uma transação e não pode perder medições. Não altere migrações já publicadas.
 - **Sync por revisão** (`src/services/sync.ts`): baixa o que mudou depois do cursor e então envia as pendências com a `base_revision`. Conflitos são mesclados por campo, e exclusões também sincronizam.
-- `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar medições.
+- `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar medições, e o app reenvia o que há no arquivo da conta.
 - `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes.
 - `medication_used` nulo significa "não informado", não "não tomou".
 - Datas gravadas em UTC ISO. Contas por dia usam o horário local (`src/lib/dates.ts`); a madrugada, até 4h, conta como noite do dia anterior.
-- Endereço e código do servidor: `src/constants/server.ts`.
+- Endereço do servidor: `src/constants/server.ts`. Só muda com a pessoa fora da conta.
 
 ## Classificação
 
@@ -57,4 +61,5 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - `android/` e `ios/` são gerados (CNG): mude `app.json`, não eles. Depois de mudar `app.json` ou uma dependência nativa, compile de novo com `npx expo run:android` ou `run:ios`.
 - Módulos nativos podem faltar (web, Expo Go): os serviços os carregam sob demanda e degradam sem erro. Mantenha assim.
 - Consulte os tipos em `node_modules` e a [documentação do SDK 57](https://docs.expo.dev/versions/v57.0.0/) antes de usar uma API. Instale com `npx expo install` e não atualize `expo` ou `react-native` isoladamente.
-- `EXPO_PUBLIC_SERVER_URL` é lida na compilação.
+- `EXPO_PUBLIC_SERVER_URL` e `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` são lidas na compilação.
+- Login do Google só no Android, sem Firebase. Não acrescente o plugin de `@react-native-google-signin/google-signin` ao `app.json`: no Android sem Firebase ele não faz nada.

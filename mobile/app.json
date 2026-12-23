@@ -56,7 +56,8 @@
           "NSHealthUpdateUsageDescription": "O PressãoViva grava suas medições de pressão no app Saúde, se você autorizar.",
           "background": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": "pressaoarterial",
     "ios": {
