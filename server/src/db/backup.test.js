@@ -74,7 +74,7 @@ test('the daily backup runs once a day, skips an empty database and prunes only 
 
 describe('process', () => {
   async function startServer(env) {
-    const child = spawn(process.execPath, ['src/index.js'], { cwd: SERVER_DIR, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['src/index.js'], { cwd: SERVER_DIR, env: { ...process.env, API_TOKEN: 'a'.repeat(32), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const closed = once(child, 'close');
     await new Promise(resolve => {
@@ -86,19 +86,31 @@ describe('process', () => {
     return { child, closed, output: () => output };
   }
 
-  test.each([['true', 1], ['false', 0]])('BACKUP_DAILY=%s, warns about the missing token and closes cleanly', async (BACKUP_DAILY, expected) => {
+  test.each([['true', 1], ['false', 0]])('BACKUP_DAILY=%s, starts and closes cleanly', async (BACKUP_DAILY, expected) => {
     const seeded = loadApp();
     await add(seeded.app);
     await seeded.database.closeDb();
     const PORT = String(20000 + Math.floor(Math.random() * 20000));
-    const { child, closed, output } = await startServer({ DATA_DIR: seeded.dataDir, PORT, BACKUP_DAILY, API_TOKEN: '' });
-    expect(output()).toContain('API_TOKEN não está definido');
+    const { child, closed, output } = await startServer({ DATA_DIR: seeded.dataDir, PORT, BACKUP_DAILY });
+    expect(output()).toContain('ouvindo');
     expect((await fetch(`http://127.0.0.1:${PORT}/health`)).status).toBe(200);
     child.kill('SIGTERM');
     expect(await closed).toEqual([0, null]);
     expect(listBackups(path.join(seeded.dataDir, 'backups'), 'auto')).toHaveLength(expected);
     expect(fs.readdirSync(seeded.dataDir).sort()).toEqual(['backups', 'readings.db']);
   }, 20000);
+
+  test.each([
+    ['', 'não está definido'], ['a'.repeat(31), 'curto demais'], ['código '.repeat(6), 'espaços nem acentos'],
+  ])('refuses to start with the token "%s"', async (API_TOKEN, reason) => {
+    const dataDir = tempDir();
+    const { closed, output } = await startServer({ DATA_DIR: dataDir, PORT: '0', API_TOKEN });
+    expect(await closed).toEqual([1, null]);
+    expect(output()).toContain(reason);
+    if (API_TOKEN) expect(output()).not.toContain(API_TOKEN.trim());
+    expect(fs.readdirSync(dataDir)).toEqual([]);
+    fs.rmSync(dataDir, { recursive: true });
+  });
 
   test('exits with an error when the database cannot be opened', async () => {
     const dataDir = tempDir();

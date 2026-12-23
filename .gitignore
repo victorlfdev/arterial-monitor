@@ -38,6 +38,7 @@ lerna-debug.log*
 /data/**/*.sqlite3
 /data/**/*.sqlite3-*
 /data/**/*.log
+/deploy/**/data/
 
 # Docker
 docker-compose.override.yml

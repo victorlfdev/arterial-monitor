@@ -6,11 +6,15 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { openDevice, DatabaseSync } = require('./support/device');
+const { openDevice: openAnyDevice, DatabaseSync } = require('./support/device');
 
 const SERVER = path.resolve(__dirname, '../../../../server');
 const installed = fs.existsSync(path.join(SERVER, 'node_modules'));
 if (!installed && process.env.CI) throw new Error('Instale as dependências de server/ antes dos testes de contrato.');
+
+// O servidor não inicia sem um código de acesso.
+const TOKEN = 'codigo-de-teste-com-mais-de-32-caracteres';
+const openDevice = (database, options) => openAnyDevice(database, { token: TOKEN, ...options });
 
 const originalFetch = global.fetch;
 const cleanups = [];
@@ -37,7 +41,7 @@ async function startServer(dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-c
   const port = 20000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER, stdio: 'ignore',
-    env: { ...process.env, NODE_ENV: 'test', API_TOKEN: '', PORT: String(port), DATA_DIR: dataDir, BACKUP_DAILY: 'false', ...env },
+    env: { ...process.env, NODE_ENV: 'test', API_TOKEN: TOKEN, PORT: String(port), DATA_DIR: dataDir, BACKUP_DAILY: 'false', ...env },
   });
   const url = `http://127.0.0.1:${port}`;
   const stop = () => new Promise(resolve => {
@@ -57,7 +61,7 @@ async function startServer(dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-c
 }
 
 const api = async (url, method, route, body) =>
-  (await realFetch(url + route, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+  (await realFetch(url + route, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: body && JSON.stringify(body) })).json();
 const measure = (device, systolic, extra = {}) => device.local.saveReading({ systolic, diastolic: 70, ...extra });
 const values = async device => (await device.local.getAllReadings()).map(reading => reading.systolic).sort();
 

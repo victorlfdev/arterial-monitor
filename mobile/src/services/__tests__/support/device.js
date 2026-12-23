@@ -17,9 +17,10 @@ function createAdapter(database) {
 }
 
 /** Abre o app sobre um banco. Chamar de novo com o mesmo banco simula fechar e abrir o app. */
-function openDevice(database = new DatabaseSync(':memory:'), { storage = new Map(), url = 'http://servidor-a' } = {}) {
+function openDevice(database = new DatabaseSync(':memory:'), { storage = new Map(), url = 'http://servidor-a', token = null } = {}) {
   const device = { database, storage, adapter: createAdapter(database) };
   if (!storage.has('@pressao_arterial_server_url')) storage.set('@pressao_arterial_server_url', url);
+  if (token) storage.set('@pressao_arterial_server_token', token);
   jest.resetModules();
   jest.doMock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn(async () => device.adapter) }));
   jest.doMock('expo-crypto', () => ({ getRandomValues: array => nodeCrypto.getRandomValues(array) }));

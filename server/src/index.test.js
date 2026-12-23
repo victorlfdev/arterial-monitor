@@ -52,6 +52,12 @@ describe('token', () => {
   });
 });
 
+test('the public root reveals neither version nor routes', async () => {
+  const { app } = loadApp();
+  expect((await request(app).get('/')).body).toEqual({ name: 'BP API' });
+  expect((await request(app).get('/docs')).status).toBe(404);
+});
+
 describe('rate limit', () => {
   test('answers 429 with Retry-After, CORS headers and exempts /health', async () => {
     const { app } = loadApp({ RATE_LIMIT_MAX_REQUESTS: '2', CORS_ORIGINS: 'http://casa.local' });

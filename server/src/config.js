@@ -15,6 +15,17 @@ function trustProxy(value) {
   return /^\d+$/.test(text) ? Number(text) : text;
 }
 
+const MIN_TOKEN_LENGTH = 32;
+
+/** Explica por que o token não serve para proteger a API, ou devolve null. */
+function tokenProblem(token) {
+  if (!token) return 'API_TOKEN não está definido.';
+  if (token.length < MIN_TOKEN_LENGTH) return `API_TOKEN é curto demais: use pelo menos ${MIN_TOKEN_LENGTH} caracteres.`;
+  // O aplicativo só aceita ASCII visível.
+  if (!/^[\x21-\x7e]+$/.test(token)) return 'API_TOKEN não pode ter espaços nem acentos.';
+  return null;
+}
+
 function loadConfig(env = process.env) {
   return {
     port: positiveInt(env.PORT, 3001),
@@ -28,4 +39,4 @@ function loadConfig(env = process.env) {
   };
 }
 
-module.exports = { loadConfig };
+module.exports = { loadConfig, tokenProblem };

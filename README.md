@@ -49,12 +49,15 @@ Precisa de Docker com Compose. Na pasta do projeto:
 | Variável | Para que serve |
 |---|---|
 | `BP_BIND_ADDR` | **Obrigatória.** Endereço deste computador em que a API atende: o IP do Tailscale, o da rede local ou `127.0.0.1`. Evite `0.0.0.0`, que abre a API em todas as redes |
-| `API_TOKEN` | Código de acesso, pedido em toda a `/api`. Sem ele, qualquer pessoa com acesso à rede lê e altera as medições. Digite o mesmo código no app, em Ajustes |
+| `API_TOKEN` | **Obrigatória**, com pelo menos 32 caracteres: o servidor não inicia sem ela. Código de acesso, pedido em toda a `/api`. Digite o mesmo código no app, em Ajustes |
 | `CORS_ORIGINS` | Só para a versão web do app: origens permitidas, separadas por vírgula. O app no celular não precisa |
 | `BACKUP_DAILY`, `BACKUP_KEEP` | Cópia diária (ligada) e quantas manter (14) |
-| `TRUST_PROXY`, `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX_REQUESTS` | Proxy reverso e limite de requisições |
+| `TRUST_PROXY` | Use `1` atrás de um proxy ou do `cloudflared`. Sem ela, todos os clientes dividem o mesmo limite, e um estranho pode bloquear o seu acesso. Sem proxy na frente, deixe vazia |
+| `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX_REQUESTS` | Limite de requisições por endereço IP |
 
-O servidor fala HTTP, sem criptografia. Use pelo Tailscale ou na rede de casa. Para expor à internet, coloque na frente um proxy com HTTPS.
+O servidor fala HTTP, sem criptografia. Use pelo Tailscale ou na rede de casa. Para expor à internet, coloque na frente um proxy com HTTPS e defina `TRUST_PROXY=1`.
+
+Com um domínio na Cloudflare, use [deploy/cloudflared/docker-compose.yml](deploy/cloudflared/docker-compose.yml): ele sobe a API e um túnel próprio, sem abrir porta no computador. As instruções estão no início do arquivo. A Cloudflare termina o HTTPS, então tecnicamente consegue ver os dados.
 
 Sem Docker: `cd server && npm ci && npm start`, com as variáveis de `server/.env.example`.
 
@@ -71,7 +74,7 @@ Sem Docker: `cd server && npm ci && npm start`, com as variáveis de `server/.en
 
 3. Baixe a versão nova do código.
 4. Acerte o dono da pasta: `sudo chown -R 1000:1000 ./data`
-5. Crie o `.env`, como na instalação. Sem `BP_BIND_ADDR`, o Compose não sobe.
+5. Crie o `.env`, como na instalação. Sem `BP_BIND_ADDR` e `API_TOKEN`, o Compose não sobe.
 6. Suba: `docker compose up -d --build`
 7. Confira se o estado chega a `healthy` e se não há erro no log:
 
@@ -80,7 +83,7 @@ Sem Docker: `cd server && npm ci && npm start`, com as variáveis de `server/.en
    docker compose logs bp-api
    ```
 
-8. Instale o app novo. Se definiu `API_TOKEN`, digite o código em Ajustes, Sincronização, Servidor (avançado).
+8. Instale o app novo. Digite o código de `API_TOKEN` em Ajustes, Sincronização, Servidor (avançado).
 
 A migração do banco é automática na primeira partida. Antes dela, o servidor grava uma cópia em `data/backups/`, com `antes-da-migracao` no nome. Se a migração falhar, o banco fica como estava e o log diz o motivo.
 
