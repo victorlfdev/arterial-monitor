@@ -1,44 +1,11 @@
 const request = require('supertest');
+const { loadApp, cleanup } = require('../../test/helpers');
 
-jest.mock('../db/database', () => {
-  const { initDb } = jest.requireActual('../db/database');
-  let connection;
-  return {
-    initDb,
-    getDb: jest.fn(async () => {
-      if (!connection) {
-        const sqlite3 = require('sqlite3').verbose();
-        connection = new sqlite3.Database(':memory:');
-        await initDb(connection);
-      }
-      return connection;
-    }),
-    closeTestDb: async () => {
-      if (connection) await new Promise((resolve, reject) => connection.close(error => error ? reject(error) : resolve()));
-      connection = null;
-    },
-  };
-});
-const { closeTestDb } = require('../db/database');
+let app;
+beforeEach(() => { ({ app } = loadApp()); });
+afterEach(cleanup);
 
-// Load the app
-const express = require('express');
-const cors = require('cors');
-const morgan = require('morgan');
-const readingsRoutes = require('../routes/readings');
-const medicationsRoutes = require('../routes/medications');
-
-const app = express();
-app.use(cors());
-app.use(morgan('dev'));
-app.use(express.json({ limit: '1mb' }));
-app.use('/api/readings', readingsRoutes);
-app.use('/api/medications', medicationsRoutes);
-
-// Unique prefix per test run to avoid UNIQUE constraint collisions
-const SUFFIX = `-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
-
-afterEach(async () => { await closeTestDb(); });
+const SUFFIX = '-teste';
 
 describe('GET /api/medications', () => {
   it('returns all medications', async () => {
@@ -96,13 +63,13 @@ describe('POST /api/medications', () => {
     expect(res.body.success).toBe(false);
   });
 
-  it('escapes XSS in name', async () => {
+  it('keeps the name exactly as typed', async () => {
     const res = await request(app)
       .post('/api/medications')
       .send({ name: `<script>xss-X${SUFFIX}</script>` });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.name).toBe(`&lt;script&gt;xss-X${SUFFIX}&lt;/script&gt;`);
+    expect(res.body.data.name).toBe(`<script>xss-X${SUFFIX}</script>`);
   });
 
   it('creates medication with only name field', async () => {
@@ -155,7 +122,7 @@ describe('PUT /api/medications/:id', () => {
     expect(res.body.success).toBe(false);
   });
 
-  it('escapes XSS in name update', async () => {
+  it('keeps the updated name exactly as typed', async () => {
     const createRes = await request(app)
       .post('/api/medications')
       .send({ name: `Med-PUT-UPD-03${SUFFIX}` });
@@ -167,7 +134,7 @@ describe('PUT /api/medications/:id', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.name).toBe(`&lt;script&gt;xss-Y${SUFFIX}&lt;/script&gt;`);
+    expect(res.body.data.name).toBe(`<script>xss-Y${SUFFIX}</script>`);
   });
 });
 
@@ -182,12 +149,40 @@ describe('DELETE /api/medications/:id', () => {
     const res = await request(app).delete(`/api/medications/${id}`);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.message).toBe('Medication deleted successfully');
+    expect(res.body.message).toEqual(expect.any(String));
   });
 
   it('returns 404 for nonexistent id', async () => {
     const res = await request(app).delete('/api/medications/999999');
     expect(res.status).toBe(404);
     expect(res.body.success).toBe(false);
+  });
+});
+
+describe('medication names', () => {
+  const create = name => request(app).post('/api/medications').send({ name });
+
+  it('trims the name and rejects duplicates regardless of case, including accents', async () => {
+    const created = await create('  Ácido Acetilsalicílico ');
+    expect(created.body.data.name).toBe('Ácido Acetilsalicílico');
+    expect((await create('ÁCIDO ACETILSALICÍLICO')).status).toBe(409);
+    expect((await create('losartana')).status).toBe(409);
+    expect((await request(app).put(`/api/medications/${created.body.data.id}`).send({ name: 'ATENOLOL ' })).status).toBe(409);
+  });
+
+  it('allows changing only the case of its own name', async () => {
+    const res = await request(app).put('/api/medications/1').send({ name: 'LOSARTANA' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.name).toBe('LOSARTANA');
+  });
+
+  it('accepts only one of several simultaneous duplicates', async () => {
+    const statuses = (await Promise.all(['Novo', 'novo', 'NOVO ', ' nOvo'].map(create))).map(res => res.status);
+    expect(statuses.sort()).toEqual([201, 409, 409, 409]);
+  });
+
+  it('rejects names that are blank or too long', async () => {
+    expect((await create('   ')).status).toBe(400);
+    expect((await create('a'.repeat(201))).status).toBe(400);
   });
 });

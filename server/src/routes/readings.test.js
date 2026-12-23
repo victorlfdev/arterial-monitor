@@ -1,41 +1,9 @@
 const request = require('supertest');
+const { loadApp, cleanup } = require('../../test/helpers');
 
-jest.mock('../db/database', () => {
-  const { initDb } = jest.requireActual('../db/database');
-  let connection;
-  return {
-    initDb,
-    getDb: jest.fn(async () => {
-      if (!connection) {
-        const sqlite3 = require('sqlite3').verbose();
-        connection = new sqlite3.Database(':memory:');
-        await initDb(connection);
-      }
-      return connection;
-    }),
-    closeTestDb: async () => {
-      if (connection) await new Promise((resolve, reject) => connection.close(error => error ? reject(error) : resolve()));
-      connection = null;
-    },
-  };
-});
-const { closeTestDb } = require('../db/database');
-
-// Load the app
-const express = require('express');
-const cors = require('cors');
-const morgan = require('morgan');
-const readingsRoutes = require('../routes/readings');
-const medicationsRoutes = require('../routes/medications');
-
-const app = express();
-app.use(cors());
-app.use(morgan('dev'));
-app.use(express.json({ limit: '1mb' }));
-app.use('/api/readings', readingsRoutes);
-app.use('/api/medications', medicationsRoutes);
-
-afterEach(async () => { await closeTestDb(); });
+let app;
+beforeEach(() => { ({ app } = loadApp()); });
+afterEach(cleanup);
 
 describe('GET /api/readings', () => {
   it('does not skip readings when earlier pages are deleted during cursor pagination', async () => {
@@ -349,7 +317,7 @@ describe('POST /api/readings', () => {
     expect(res.body.data.heart_rate).toBe(60);
   });
 
-  it('escapes XSS in string fields', async () => {
+  it('keeps text exactly as typed', async () => {
     const res = await request(app)
       .post('/api/readings')
       .send({
@@ -359,8 +327,8 @@ describe('POST /api/readings', () => {
         notes: 'a & b',
       });
     expect(res.status).toBe(201);
-    expect(res.body.data.symptoms).toBe('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
-    expect(res.body.data.notes).toBe('a &amp; b');
+    expect(res.body.data.symptoms).toBe('<script>alert("xss")</script>');
+    expect(res.body.data.notes).toBe('a & b');
   });
 
   it('rejects empty body', async () => {
@@ -451,5 +419,73 @@ describe('DELETE /api/readings/:id', () => {
     const res = await request(app).delete('/api/readings/999999');
     expect(res.status).toBe(404);
     expect(res.body.success).toBe(false);
+  });
+});
+
+describe('v2 rules', () => {
+  const create = (body = {}) => request(app).post('/api/readings').send({ systolic: 120, diastolic: 80, ...body });
+
+  it('distinguishes "not informed" from "no" in medication_used', async () => {
+    expect((await create()).body.data.medication_used).toBeNull();
+    expect((await create({ medication_used: 0 })).body.data.medication_used).toBe(0);
+    const yes = (await create({ medication_used: true })).body.data;
+    expect(yes.medication_used).toBe(1);
+    expect((await request(app).put(`/api/readings/${yes.id}`).send({ medication_used: null })).body.data.medication_used).toBeNull();
+  });
+
+  it('always fills client_id and increases the revision on every change', async () => {
+    const first = (await create()).body.data;
+    expect(first.client_id).toMatch(/^[a-f\d-]{36}$/);
+    const edited = (await request(app).put(`/api/readings/${first.id}`).send({ notes: 'x' })).body.data;
+    expect(edited.revision).toBeGreaterThan(first.revision);
+    expect((await create()).body.data.revision).toBeGreaterThan(edited.revision);
+  });
+
+  it('hides deleted readings from list, stats, GET, PUT and DELETE, and a resend does not revive them', async () => {
+    const body = { client_id: 'apagada', notes: 'guardada' };
+    const { id } = (await create(body)).body.data;
+    await request(app).delete(`/api/readings/${id}`);
+    expect((await request(app).get('/api/readings')).body.count).toBe(0);
+    expect((await request(app).get('/api/readings/stats')).body.data.count).toBe(0);
+    expect((await request(app).get(`/api/readings/${id}`)).status).toBe(404);
+    expect((await request(app).put(`/api/readings/${id}`).send({ systolic: 130 })).status).toBe(404);
+    expect((await request(app).delete(`/api/readings/${id}`)).status).toBe(404);
+    const resent = await create(body);
+    expect(resent.status).toBe(200);
+    expect(resent.body.data).toMatchObject({ id, notes: 'guardada', deleted_at: expect.any(String) });
+  });
+
+  it('edits created_at, treats a missing zone as UTC and rejects impossible or future dates', async () => {
+    const { id } = (await create()).body.data;
+    const put = created_at => request(app).put(`/api/readings/${id}`).send({ created_at });
+    expect((await put('2025-03-01T10:00:00-03:00')).body.data.created_at).toBe('2025-03-01T13:00:00.000Z');
+    expect((await put('2025-03-01 10:00:00')).body.data.created_at).toBe('2025-03-01T10:00:00.000Z');
+    for (const bad of ['2025-02-30', 'ontem', '2025-03-01T25:00:00Z', 5, new Date(Date.now() + 25 * 3600000).toISOString()]) {
+      expect((await put(bad)).status).toBe(400);
+      expect((await create({ created_at: bad })).status).toBe(400);
+    }
+    expect((await put(new Date(Date.now() + 23 * 3600000).toISOString())).status).toBe(200);
+  });
+
+  it('limits text length and validates the arm', async () => {
+    expect((await create({ notes: 'a'.repeat(2000) })).status).toBe(201);
+    for (const field of ['notes', 'symptoms', 'medication_name']) {
+      expect((await create({ [field]: 'a'.repeat(2001) })).status).toBe(400);
+    }
+    expect((await create({ arm: 'esquerdo' })).status).toBe(400);
+  });
+
+  it('filters dates in UTC, includes the whole final day and rejects invalid dates', async () => {
+    for (const created_at of ['2025-01-01T00:00:00Z', '2025-01-02T23:59:59.999Z', '2025-01-03T00:00:00Z']) await create({ created_at });
+    const count = async query => (await request(app).get('/api/readings').query(query)).body.count;
+    expect(await count({ date_from: '2025-01-01', date_to: '2025-01-02' })).toBe(2);
+    expect(await count({ date_from: '2025-01-02T20:59:59.999-03:00' })).toBe(2);
+    expect(await count({ date_to: '2025-01-03T00:00:00Z' })).toBe(3);
+    expect((await request(app).get('/api/readings/stats').query({ date_to: '2025-01-02' })).body.data.count).toBe(2);
+    for (const path of ['/api/readings', '/api/readings/stats']) {
+      for (const query of ['date_from=ontem', 'date_to=2025-13-01', 'date_from=2025-01-01&date_from=2025-01-02', 'date_to=%E0']) {
+        expect((await request(app).get(`${path}?${query}`)).status).toBe(400);
+      }
+    }
   });
 });
