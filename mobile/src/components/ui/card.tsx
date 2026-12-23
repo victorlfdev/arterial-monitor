@@ -1,38 +1,17 @@
 import React from "react";
-import { View, ViewProps, StyleSheet } from "react-native";
-import { useAppColors, spacing, radius, shadows } from "@/theme";
+import { StyleSheet, View, ViewProps } from "react-native";
+import { radius, shadows, spacing, useAppColors } from "@/theme";
 
-interface CardProps extends ViewProps {
-  children: React.ReactNode;
-  variant?: "flat" | "elevated";
-}
-
-export function Card({ children, style, variant = "elevated", ...rest }: CardProps) {
+/** Superfície para UM objeto. Não coloque Card dentro de Card. */
+export function Card({ children, style, ...rest }: ViewProps) {
   const colors = useAppColors();
   return (
-    <View
-      style={[
-        styles.card,
-        variant === "elevated" && {
-          backgroundColor: colors.isDark ? colors.tertiarySystemBackground : colors.systemBackground,
-          borderRadius: radius.lg,
-          ...shadows.card,
-        },
-        variant === "flat" && {
-          backgroundColor: colors.tertiarySystemBackground,
-          borderRadius: radius.md,
-        },
-        style,
-      ]}
-      {...rest}
-    >
+    <View style={[styles.card, !colors.isDark && shadows.card, { backgroundColor: colors.systemBackground }, style]} {...rest}>
       {children}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    padding: spacing.lg,
-  },
+  card: { borderRadius: radius.lg, padding: spacing.lg },
 });

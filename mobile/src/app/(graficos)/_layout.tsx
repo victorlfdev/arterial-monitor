@@ -1,27 +1,11 @@
-import { Stack } from 'expo-router/stack';
-import { useAppColors } from '@/theme/colors';
+import { Stack } from "expo-router/stack";
+import { useStackOptions } from "@/components/use-stack-options";
 
-export default function GraficosLayout() {
-  const colors = useAppColors();
-
+export default function HistoricoLayout() {
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: {
-          backgroundColor: colors.headerBackgroundColor,
-        },
-        headerTintColor: colors.headerTintColor,
-        headerTitleStyle: {
-          fontWeight: '600' as const,
-        },
-      }}
-    >
-      <Stack.Screen
-        name="index"
-        options={{
-          title: 'Gráfico',
-        }}
-      />
+    <Stack screenOptions={useStackOptions()}>
+      <Stack.Screen name="index" options={{ title: "Histórico" }} />
+      <Stack.Screen name="report" options={{ title: "Relatório" }} />
     </Stack>
   );
 }
