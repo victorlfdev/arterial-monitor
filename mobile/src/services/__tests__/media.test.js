@@ -51,6 +51,10 @@ describe('relatório', () => {
     expect(html).toContain('131/81');
     expect(html).not.toContain('177');
     expect(sharing.shareAsync).toHaveBeenCalledWith('file:///r.pdf', expect.objectContaining({ mimeType: 'application/pdf' }));
+    // No iOS só esta opção dá margem à página.
+    expect(print.printToFileAsync.mock.calls[0][0].margins.left).toBeGreaterThan(30);
+    await shareReport({ week: { started_on: '2020-01-01', ended_on: null } });
+    expect(print.printToFileAsync.mock.calls[1][0].html).toContain('177/81');
     sharing.isAvailableAsync.mockResolvedValue(false);
     await shareReport({ days: 7 });
     expect(print.printAsync).toHaveBeenCalledWith({ uri: 'file:///r.pdf' });

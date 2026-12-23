@@ -7,7 +7,7 @@ export interface ConfirmOptions {
   destructive?: boolean;
 }
 
-/** Pergunta antes de agir. Devolve true só se a pessoa confirmar. */
+/** Pergunta antes de uma ação. Dispensar a caixa é o mesmo que cancelar. */
 export function confirm({ title, message, confirmLabel, destructive = false }: ConfirmOptions): Promise<boolean> {
   return new Promise(resolve => {
     Alert.alert(title, message, [

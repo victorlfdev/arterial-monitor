@@ -1,299 +1,184 @@
-import React, { useMemo, useEffect } from "react";
-import {
-  StyleSheet,
-  View,
-  ScrollView,
-  Text,
-  TouchableOpacity,
-} from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import React, { useMemo, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { GoalRing } from "@/components/history/goal-ring";
+import { nextGoals, streakMessage, weekMessage } from "@/components/history/goals";
+import { plural } from "@/components/history/history-data";
+import { Medal, MedalShelf } from "@/components/history/medal";
+import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Icon } from "@/components/ui/Icon";
-import useAppStore from "@/store/useAppStore";
-import { useAppColors, spacing, radius, shadowCard } from "@/theme";
-import { useFontScale, scaleFont } from "@/theme/fontScale";
+import { Section } from "@/components/ui/section";
 import { showToast } from "@/components/ui/snackbar";
-import { readingStreaks } from "@/lib/readingStats";
+import { WeekStrip } from "@/components/ui/week-strip";
+import { achievements } from "@/lib/achievements";
+import { periodOf, readingStreaks, weeklyGoal } from "@/lib/readingStats";
+import useAppStore from "@/store/useAppStore";
+import { maxScale, radius, scaleFont, spacing, type as baseType, useAppColors, useFontScale, useType } from "@/theme";
 
-export default function ConquistasScreen() {
+export default function AchievementsScreen() {
   const colors = useAppColors();
-  const insets = useSafeAreaInsets();
+  const type = useType();
+  // Com letra grande, o texto desce para baixo do desenho em vez de se espremer ao lado.
   const fontScale = useFontScale();
-  const { readings, fetchReadings } = useAppStore();
-  const count = readings.length;
-  const has7DayStreak = useMemo(() => readingStreaks(readings).longest >= 7, [readings]);
-  const has100Readings = count >= 100;
-  const hasFirstReading = count >= 1;
+  const wide = Math.min(fontScale, 1.5);
+  // Na web não existe maxFontSizeMultiplier: o teto entra na conta do tamanho.
+  const display = Math.min(fontScale, maxScale.display);
+  const streakFont = { fontSize: scaleFont(baseType.largeTitle.fontSize, display), lineHeight: scaleFont(baseType.largeTitle.lineHeight, display) };
+  const readings = useAppStore(state => state.readings);
+  const pauses = useAppStore(state => state.streakPauses);
+  const weeksCompleted = useAppStore(state => state.weeksCompleted);
+  const dosesTaken = useAppStore(state => state.dosesTaken);
+  const today = useAppStore(state => state.today);
+  const loading = useAppStore(state => state.loading);
+  const loadError = useAppStore(state => state.loadError);
+  const fetchReadings = useAppStore(state => state.fetchReadings);
+  const togglePauseToday = useAppStore(state => state.togglePauseToday);
+  const [pausing, setPausing] = useState(false);
 
-  const s = useMemo(() => {
-    const fs = (base: number) => scaleFont(base, fontScale);
-    return StyleSheet.create({
-      title: { fontSize: fs(28), fontWeight: "700" as const, color: colors.label, marginBottom: spacing.xs },
-      subtitle: { fontSize: fs(15), color: colors.secondaryLabel, marginTop: spacing.xs },
-      progressText: { fontSize: fs(13), color: colors.tertiaryLabel, marginTop: spacing.sm, textAlign: "right" },
-      cardTitle: { fontSize: fs(14), fontWeight: "600" as const, color: colors.label, textAlign: "center", marginBottom: spacing.xs },
-      cardDesc: { fontSize: fs(12), color: colors.secondaryLabel, textAlign: "center", marginBottom: spacing.sm },
-      unlockedText: { fontSize: fs(11), fontWeight: "600" as const, color: colors.onTint },
-    });
-  }, [fontScale, colors]);
+  const { week, streak, measuredToday, pausedToday, next, earned } = useMemo(() => {
+    const now = new Date();
+    const goal = weeklyGoal(readings, now);
+    const streaks = readingStreaks(readings, now, pauses);
+    const all = achievements({ readings, pauses, weeksCompleted, dosesTaken, today: now });
+    return {
+      week: goal,
+      streak: streaks,
+      measuredToday: goal.days.some(day => day.isToday && day.any),
+      pausedToday: pauses.includes(periodOf(now).day),
+      next: nextGoals(all, streaks.current),
+      earned: all.filter(item => item.unlocked),
+    };
+    // `today` refaz as contas quando o dia vira.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readings, pauses, weeksCompleted, dosesTaken, today]);
 
-  useEffect(() => {
-    fetchReadings();
-  }, [fetchReadings]);
+  if (loadError) {
+    return <View style={styles.content}><ErrorState message={loadError} onRetry={() => { void fetchReadings(); }} /></View>;
+  }
+  if (loading && !readings.length) {
+    return <View style={styles.content}><ActivityIndicator size="large" color={colors.accent} accessibilityLabel="Carregando conquistas" /></View>;
+  }
 
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
-  const achievements = [
-    {
-      id: "first",
-      title: "Primeira Medição",
-      description: "Registre sua primeira medição de pressão arterial",
-      icon: "medical",
-      color: colors.systemBlue,
-      unlocked: hasFirstReading,
-    },
-    {
-      id: "week",
-      title: "Uma Semana de Dedicação",
-      description: "Mantenha registros por 7 dias consecutivos",
-      icon: "flame",
-      color: colors.systemOrange,
-      unlocked: has7DayStreak,
-    },
-    {
-      id: "hundred",
-      title: "Cento Medições",
-      description: "Complete 100 medições no seu histórico",
-      icon: "trophy",
-      color: colors.systemYellow,
-      unlocked: has100Readings,
-    },
-    {
-      id: "controller",
-      title: "Controlador",
-      description: "Mantenha pressão normal por 30 dias",
-      icon: "checkmark-done-circle",
-      color: colors.systemGreen,
-      unlocked: false,
-    },
-    {
-      id: "punctual",
-      title: "Pontualidade",
-      description: "Registre medições pela manhã e à noite por uma semana",
-      icon: "time",
-      color: colors.systemPurple,
-      unlocked: false,
-    },
-    {
-      id: "sharing",
-      title: "Compartilhador",
-      description: "Compartilhe seus relatórios com seu médico",
-      icon: "share",
-      color: colors.systemPink,
-      unlocked: false,
-    },
-  ];
-
-  const unlockedCount = achievements.filter((a) => a.unlocked).length;
+  const togglePause = async () => {
+    setPausing(true);
+    try {
+      await togglePauseToday();
+    } catch (error) {
+      showToast({ message: (error as Error).message, type: "error" });
+    } finally {
+      setPausing(false);
+    }
+  };
+  // Sem sequência não há o que pausar; medir hoje já a protege.
+  const canPause = pausedToday ? !measuredToday : streak.current > 0 && !measuredToday;
+  const ink = { color: colors.onGradient };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
-        contentInsetAdjustmentBehavior="automatic"
-      >
-        <View style={styles.header}>
-          <Text style={s.title}>Conquistas</Text>
-          <Text style={s.subtitle}>
-            {unlockedCount} de {achievements.length} desbloqueadas
-          </Text>
-        </View>
-
-        {/* Progress bar */}
-        <View style={styles.progressWrap}>
-          <View style={styles.progressBar}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${(unlockedCount / achievements.length) * 100}%`,
-                  backgroundColor: colors.systemGreen,
-                },
-              ]}
-            />
-          </View>
-          <Text style={s.progressText}>
-            {Math.round((unlockedCount / achievements.length) * 100)}% concluído
-          </Text>
-        </View>
-
-        {/* Achievements grid */}
-        <View style={styles.grid}>
-          {achievements.map((a) => (
-            <TouchableOpacity
-              key={a.id}
-              style={[
-                styles.card,
-                !a.unlocked && styles.cardLocked,
-              ]}
-              onPress={() => {
-                if (!a.unlocked) {
-                  showToast({
-                    message: `🔒 ${a.title}: ${a.description}`,
-                    type: "info",
-                  });
-                }
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={a.unlocked ? `${a.title} — Desbloqueada` : `${a.title} — Bloqueada: ${a.description}`}
-              accessibilityState={{ disabled: !a.unlocked }}
-            >
-              <View
-                style={[
-                  styles.iconCircle,
-                  {
-                    backgroundColor: a.unlocked
-                      ? a.color
-                      : colors.separator,
-                  },
-                ]}
-              >
-                <Icon
-                  name={a.icon as any}
-                  size={28}
-                  color={a.unlocked ? colors.onTint : colors.tertiaryLabel}
-                />
-              </View>
-              <Text
-                style={[
-                  s.cardTitle,
-                  !a.unlocked && styles.cardTitleLocked,
-                ]}
-              >
-                {a.title}
+    <ScrollView contentInsetAdjustmentBehavior="automatic">
+      <View style={styles.content}>
+        <View style={[styles.week, { backgroundColor: colors.coral }]}>
+          <View accessible style={styles.weekTop}>
+            <GoalRing current={week.measuredDays} target={week.goal} size={128} color={colors.onGradient} track={colors.onGradient}>
+              <Text maxFontSizeMultiplier={1} style={[baseType.pressureLarge, ink]}>{week.measuredDays}</Text>
+            </GoalRing>
+            <View style={[styles.weekText, { flexBasis: 150 * wide }]}>
+              <Text accessibilityRole="header" style={[type.title, ink]}>Meta da semana</Text>
+              <Text style={[type.headline, ink]}>
+                {week.reached ? `${week.measuredDays} dias com medição` : `${week.measuredDays} de ${week.goal} dias com medição`}
               </Text>
-              <Text style={s.cardDesc}>{a.description}</Text>
-              {a.unlocked && (
-                <View style={styles.unlockedBadge}>
-                  <Icon name="checkmark" size={14} color={colors.onTint} />
-                  <Text style={s.unlockedText}>Desbloqueada</Text>
-                </View>
-              )}
-              {!a.unlocked && (
-                <View style={styles.lockedHint}>
-                  <Icon name="lock-closed" size={12} color={colors.tertiaryLabel} />
-                  <Text style={styles.lockedHintText}>Toque para ver detalhes</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          ))}
+              <Text style={[type.body, ink]}>{weekMessage(week)}</Text>
+            </View>
+          </View>
+          <View style={[styles.strip, { backgroundColor: colors.systemBackground }]}>
+            <WeekStrip days={week.days} />
+          </View>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+
+        <View style={[styles.streak, { backgroundColor: colors.teal }]}>
+          <View accessible style={styles.streakTop}>
+            <Icon name="flame" size={52} color={colors.onGradient} />
+            <View style={[styles.streakText, { flexBasis: 180 * wide }]}>
+              <Text accessibilityRole="header" maxFontSizeMultiplier={maxScale.display} style={[type.largeTitle, streakFont, ink]}>
+                {streak.current ? plural(streak.current, "dia seguido", "dias seguidos") : "Dias seguidos"}
+              </Text>
+              <Text style={[type.body, ink]}>
+                {streakMessage({ ...streak, measuredToday, pausedToday })}
+              </Text>
+            </View>
+          </View>
+          {canPause ? (
+            <View style={styles.pause}>
+              {!pausedToday ? (
+                <Text style={[type.body, ink]}>
+                  Não vai medir hoje? Pausar não quebra a sequência: o dia só não entra na conta.
+                </Text>
+              ) : null}
+              <Button
+                title={pausedToday ? "Retirar a pausa" : "Pausar hoje"}
+                icon={pausedToday ? "play" : "pause"}
+                variant="secondary"
+                loading={pausing}
+                onPress={togglePause}
+                style={{ backgroundColor: colors.systemBackground }}
+              />
+            </View>
+          ) : null}
+        </View>
+
+        <Section title="Próximas metas">
+          {next.length ? next.map((goal, index) => {
+            const tone = index % 2 ? "teal" : "coral";
+            return (
+              <View key={goal.id} accessible style={styles.goal}>
+                <GoalRing current={goal.current} target={goal.target} size={76} color={colors[`${tone}Strong`]} track={colors.controlBorder}>
+                  <View style={[styles.goalDisc, { backgroundColor: colors[`${tone}Soft`] }]}>
+                    <Icon name={goal.icon} size={26} color={colors.label} />
+                  </View>
+                </GoalRing>
+                <View style={styles.goalText}>
+                  <Text style={[type.headline, { color: colors.label }]}>{goal.title}</Text>
+                  <Text style={[type.callout, { color: colors.secondaryLabel }]}>{goal.description}</Text>
+                  <Text style={[type.subhead, { color: colors.label }]}>
+                    {goal.current > 0 ? `${goal.current} de ${goal.target}. ` : ""}{goal.remaining}
+                  </Text>
+                </View>
+              </View>
+            );
+          }) : (
+            <Text style={[type.body, { color: colors.secondaryLabel }]}>
+              Você chegou a todas as metas. A meta da semana recomeça toda segunda-feira.
+            </Text>
+          )}
+        </Section>
+
+        {earned.length > 0 ? (
+          <Section title="Já conquistadas">
+            <Text style={[type.body, { color: colors.secondaryLabel }]}>
+              {earned.length === 1 ? "Uma conquista sua, pelo cuidado de medir." : `${earned.length} conquistas suas, pelo cuidado de medir.`}
+            </Text>
+            <MedalShelf>
+              {earned.map((item, index) => (
+                <Medal key={item.id} title={item.title} description={item.description} icon={item.icon} tone={index % 2 ? "teal" : "coral"} />
+              ))}
+            </MedalShelf>
+          </Section>
+        ) : null}
+      </View>
+    </ScrollView>
   );
 }
 
-const createStyles = (c: ReturnType<typeof useAppColors>) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: c.secondarySystemBackground,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  content: {
-    padding: spacing.lg,
-  },
-  header: {
-    marginBottom: spacing.lg,
-  },
-  title: {
-    fontWeight: "700" as const,
-    color: c.label,
-  },
-  subtitle: {
-    color: c.secondaryLabel,
-    marginTop: spacing.xs,
-  },
-  progressWrap: {
-    marginBottom: spacing.xxl,
-  },
-  progressBar: {
-    height: 8,
-    backgroundColor: c.separator,
-    borderRadius: 4,
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 4,
-  },
-  progressText: {
-    color: c.tertiaryLabel,
-    marginTop: spacing.sm,
-    textAlign: "right",
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.md,
-  },
-  card: {
-    flex: 1,
-    minWidth: "48%",
-    backgroundColor: c.systemBackground,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    alignItems: "center",
-    ...shadowCard,
-  },
-  cardLocked: {
-    opacity: 0.5,
-  },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: spacing.sm,
-  },
-  cardTitle: {
-    fontWeight: "600" as const,
-    color: c.label,
-    textAlign: "center",
-    marginBottom: spacing.xs,
-  },
-  cardTitleLocked: {
-    color: c.tertiaryLabel,
-  },
-  cardDesc: {
-    color: c.secondaryLabel,
-    textAlign: "center",
-    marginBottom: spacing.sm,
-  },
-  unlockedBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: c.systemGreen,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.full,
-  },
-  unlockedText: {
-    fontWeight: "600" as const,
-    color: c.onTint,
-  },
-  lockedHint: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: spacing.xs,
-  },
-  lockedHintText: {
-    fontSize: 10,
-    fontWeight: "500" as const,
-    color: c.tertiaryLabel,
-  },
+const styles = StyleSheet.create({
+  content: { width: "100%", maxWidth: 672, alignSelf: "center", padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.xxl },
+  week: { borderRadius: radius.xl, padding: spacing.sm, gap: spacing.sm },
+  weekTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.lg, padding: spacing.md },
+  weekText: { flexGrow: 1, flexShrink: 1, gap: spacing.xs },
+  strip: { borderRadius: radius.lg, padding: spacing.md },
+  streak: { borderRadius: radius.xl, padding: spacing.xl, gap: spacing.lg },
+  streakTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.md },
+  streakText: { flexGrow: 1, flexShrink: 1, gap: spacing.xs },
+  pause: { gap: spacing.md },
+  goal: { flexDirection: "row", alignItems: "center", gap: spacing.lg, paddingVertical: spacing.sm },
+  goalDisc: { width: 50, height: 50, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
+  goalText: { flex: 1, gap: 2 },
 });
