@@ -1,4 +1,4 @@
-const { buildReportHtml } = require('../report');
+const { buildReportHtml, groupReminders, reportRange, summarizeReport } = require('../report');
 
 const reading = (day, hour, systolic, diastolic, extra = {}) => ({
   id: day, client_id: `c${day}-${hour}`, server_id: null, systolic, diastolic, heart_rate: 70, medication_used: null, medication_name: null,
@@ -14,8 +14,8 @@ test('traz período, médias, comparação, tabela, remédios e avisos', () => {
   });
   expect(html).toContain('01/10/2026 a 31/10/2026');
   expect(html).toContain('31/10/2026 às 22:05');
-  expect(html).toContain('<td>Geral</td><td>2</td><td>127,5/77,5 mmHg</td><td>Média na referência residencial (130/80)</td>');
-  expect(html).toContain('<td>135/85 mmHg</td><td>Média acima da referência residencial (130/80)</td>');
+  expect(html).toContain('<th scope="row">Geral</th><td class="value">128/78</td><td>2</td><td>Média na referência residencial (130/80)</td>');
+  expect(html).toContain('<td class="value">135/85</td><td>1</td><td>Média acima da referência residencial (130/80)</td>');
   expect(html.indexOf('01/10/2026 20:00')).toBeLessThan(html.indexOf('02/10/2026 08:00'));
   expect(html).toContain('Esquerdo');
   expect(html).toContain('08:05');
@@ -39,4 +39,43 @@ test('sem medições continua um documento válido', () => {
   const html = buildReportHtml({ ...range, readings: [] });
   expect(html).toContain('Nenhuma medição neste período.');
   expect(html).not.toMatch(/<svg|NaN|undefined|null/);
+});
+
+test('o período termina hoje, mesmo gerado perto da meia-noite', () => {
+  const now = new Date(2026, 9, 31, 23, 58);
+  expect(buildReportHtml({ ...reportRange({ days: 7 }, now), readings: [], now })).toContain('25/10/2026 a 31/10/2026');
+});
+
+test('semana guiada vai das 4h às 4h e deixa a tarde fora da média, não da lista', () => {
+  const now = new Date(2026, 9, 31);
+  const range = reportRange({ week: { started_on: '2026-10-05', ended_on: '2026-10-09' } }, now);
+  const readings = [
+    reading(5, 3, 200, 100), reading(5, 8, 120, 70), reading(6, 14, 171, 99), reading(9, 20, 130, 80),
+    reading(10, 2, 125, 75), reading(10, 8, 201, 100),
+  ];
+  expect(summarizeReport({ ...range, readings })).toMatchObject({
+    count: 4, outside: 1, overall: { count: 3, systolic: 125, diastolic: 75 }, morning: { count: 1 }, evening: { count: 2 },
+  });
+  const html = buildReportHtml({ ...range, readings, now });
+  expect(html).toContain('Semana de medição guiada:</b> 05/10/2026 a 09/10/2026');
+  expect(html).toContain('171/99');
+  expect(html).toContain('Uma medição feita à tarde está na lista, mas não entra');
+  expect(html).not.toMatch(/200\/100|201\/100/);
+});
+
+test('com muitas medições o gráfico usa a média do dia e a tabela traz todas', () => {
+  const readings = Array.from({ length: 30 }, (_, day) => [7, 20].map(hour => reading(day + 1, hour, 130, 80))).flat();
+  const html = buildReportHtml({ ...range, readings });
+  expect(html.match(/<circle/g)).toHaveLength(30);
+  expect(html).toContain('média do dia');
+  expect(html).toContain('Todas as medições (60)');
+});
+
+test('duas medições no mesmo instante não quebram o gráfico', () => {
+  expect(buildReportHtml({ ...range, readings: [reading(2, 8, 120, 80), reading(2, 8, 122, 81)] })).not.toMatch(/NaN|Infinity/);
+});
+
+test('junta os horários do mesmo remédio', () => {
+  const at = (id, name, hour) => ({ id, name, hour, minute: 0, enabled: true });
+  expect(groupReminders([at(1, 'B', 20), at(2, 'A', 9), at(3, 'B', 8)])).toEqual([{ name: 'B', times: ['08:00', '20:00'] }, { name: 'A', times: ['09:00'] }]);
 });

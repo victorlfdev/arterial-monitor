@@ -1,7 +1,6 @@
 import { Platform } from 'react-native';
 import { UserError, toUserError } from '../lib/errors';
-import { filterByDays } from '../lib/readingStats';
-import { buildReportHtml } from '../lib/report';
+import { buildReportHtml, reportRange, summarizeReport, type ReportPeriod } from '../lib/report';
 import { getAllReadings, getReminders } from './localDB';
 
 /** Imprime em um quadro à parte: window.print() imprimiria a tela do app, não o relatório. */
@@ -26,23 +25,21 @@ function printOnWeb(html: string): Promise<void> {
   });
 }
 
-/** Gera o PDF das medições dos últimos `days` dias e abre o compartilhamento do sistema. */
-export async function shareReport({ days, name }: { days: number; name?: string }): Promise<void> {
+/** Gera o PDF dos últimos `days` dias, ou de uma semana guiada, e abre o compartilhamento do sistema. */
+export async function shareReport({ name, ...period }: ReportPeriod & { name?: string }): Promise<void> {
   try {
     const now = new Date();
-    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
-    const [all, reminders] = await Promise.all([getAllReadings(), getReminders()]);
-    const readings = filterByDays(all, days, now);
-    if (!readings.length) throw new UserError('Não há medições neste período para gerar o relatório.');
-    // Uma medição pode estar alguns minutos à frente do relógio; ela também entra.
-    const to = new Date(now.getTime() + 5 * 60_000);
-    const html = buildReportHtml({ readings, from, to, name, reminders, now });
+    const range = reportRange(period, now);
+    const [readings, reminders] = await Promise.all([getAllReadings(), getReminders()]);
+    if (!summarizeReport({ ...range, readings }).count) throw new UserError('Não há medições neste período para gerar o relatório.');
+    const html = buildReportHtml({ ...range, readings, name, reminders, now });
     if (Platform.OS === 'web') return await printOnWeb(html);
 
     const Print = await import('expo-print');
     const Sharing = await import('expo-sharing');
-    // A4 a 72 ppp.
-    const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842 });
+    // A4 a 72 ppp. O iOS ignora a margem do @page; 43 pontos são os mesmos 15 mm.
+    const margins = { top: 43, right: 43, bottom: 43, left: 43 };
+    const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842, margins });
     if (await Sharing.isAvailableAsync()) {
       await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: 'Compartilhar relatório' });
     } else {
