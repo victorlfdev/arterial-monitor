@@ -96,7 +96,11 @@ beforeEach(() => {
       ? { type: 'success', data: { idToken: google.next, user: { email: google.next } } } : { type: 'cancelled', data: null })),
   };
 });
-afterEach(() => { global.fetch = originalFetch; });
+afterEach(async () => {
+  // O app confere os avisos em segundo plano: sem esperar, o Jest encerraria o ambiente no meio disso.
+  await pause();
+  global.fetch = originalFetch;
+});
 
 test('sem entrar, tudo funciona só no aparelho, sem falar com o servidor nem parecer erro', async () => {
   const app = await start();
