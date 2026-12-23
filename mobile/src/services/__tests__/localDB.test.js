@@ -1,89 +1,156 @@
-jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+const { openDevice, DatabaseSync } = require('./support/device');
 
-const { DatabaseSync } = require('node:sqlite');
-const { prepareLocalSchema } = require('../local-schema');
-let database;
-let adapter;
-let local;
+const LEGACY_FULL = `CREATE TABLE readings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, server_id INTEGER UNIQUE, systolic INTEGER NOT NULL, diastolic INTEGER NOT NULL,
+  heart_rate INTEGER, medication_used INTEGER DEFAULT 0, medication_name TEXT, symptoms TEXT, notes TEXT, arm TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, synced_at TEXT, client_id TEXT, deleted_at TEXT)`;
 
-beforeEach(() => {
-  database = new DatabaseSync(':memory:');
-  adapter = {
-    execAsync: async sql => database.exec(sql),
-    getAllAsync: async (sql, params = []) => database.prepare(sql).all(...params),
-    runAsync: async (sql, params = []) => {
-      const result = database.prepare(sql).run(...params);
-      return { lastInsertRowId: Number(result.lastInsertRowid), changes: Number(result.changes) };
-    },
-    closeAsync: async () => database.close(),
-  };
-  jest.resetModules();
-  require('expo-sqlite').openDatabaseAsync.mockResolvedValue(adapter);
-  local = require('../localDB');
+describe('migração', () => {
+  test('banco novo nasce na versão atual e reabrir não refaz nada', async () => {
+    const device = openDevice();
+    await device.local.saveReading({ systolic: 120, diastolic: 80 });
+    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(1);
+    const again = openDevice(device.database);
+    expect(await again.local.getAllReadings()).toHaveLength(1);
+  });
+
+  test('primeira versão, sem server_id, client_id nem arm', async () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(`CREATE TABLE readings (id INTEGER PRIMARY KEY, systolic INTEGER, diastolic INTEGER, created_at TEXT);
+      INSERT INTO readings VALUES (41, 120, 80, '2025-01-01T12:00:00Z'), (42, 130, 85, '2025-01-02 09:30:00')`);
+    const { local, rows } = openDevice(database);
+    expect(await local.getAllReadings()).toEqual([
+      expect.objectContaining({ id: 42, systolic: 130, created_at: '2025-01-02T09:30:00.000Z', medication_used: null, arm: null }),
+      expect.objectContaining({ id: 41, systolic: 120, created_at: '2025-01-01T12:00:00.000Z' }),
+    ]);
+    expect(new Set(rows().map(row => row.client_id)).size).toBe(2);
+    expect(rows().every(row => row.synced_at === null)).toBe(true);
+  });
+
+  test('sem arm e sem client_id preserva valores 0/1, vínculo e textos sem entidades HTML', async () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(`CREATE TABLE readings (id INTEGER PRIMARY KEY AUTOINCREMENT, server_id INTEGER UNIQUE, systolic INTEGER NOT NULL,
+      diastolic INTEGER NOT NULL, heart_rate INTEGER, medication_used INTEGER DEFAULT 0, medication_name TEXT, symptoms TEXT,
+      notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, synced_at TEXT);
+      INSERT INTO readings VALUES
+      (1, 900, 120, 80, 70, 1, 'A &amp; B', 'dor &quot;leve&quot;', '&amp;amp;lt;b&amp;amp;gt; d&#x27;água', '2025-01-01T10:00:00.000Z', '2025-01-01T10:00:00.000Z', '2025-01-01T10:00:01.000Z'),
+      (2, NULL, 125, 82, NULL, 0, NULL, '', NULL, '2025-01-02T10:00:00.000Z', '2025-01-02T10:00:00.000Z', NULL);`);
+    const { local } = openDevice(database);
+    expect(await local.getReading(1)).toMatchObject({
+      server_id: 900, medication_used: 1, medication_name: 'A & B', symptoms: 'dor "leve"', notes: "<b> d'água", synced_at: '2025-01-01T10:00:01.000Z',
+    });
+    expect(await local.getReading(2)).toMatchObject({ medication_used: 0, symptoms: null, synced_at: null });
+  });
+
+  test('client_id repetido ou vazio vira único, e exclusões pendentes continuam pendentes', async () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(`${LEGACY_FULL};
+      INSERT INTO readings (id, systolic, diastolic, created_at, updated_at, client_id, deleted_at) VALUES
+      (1, 120, 80, '2025-01-01', '2025-01-01', 'abc', NULL), (2, 121, 80, '2025-01-01', '2025-01-01', 'abc', NULL),
+      (3, 122, 80, '2025-01-01', '2025-01-01', '', NULL), (4, 123, 80, '2025-01-01', '2025-01-01', 'x', '2025-02-01')`);
+    const { local, rows } = openDevice(database);
+    expect(await local.getAllReadings()).toHaveLength(3);
+    expect(rows()[0].client_id).toBe('abc');
+    expect(new Set(rows().map(row => row.client_id)).size).toBe(4);
+    expect(rows()[3].deleted_at).toBe('2025-02-01');
+    expect(() => database.exec("INSERT INTO readings (systolic, diastolic, created_at, updated_at, client_id) VALUES (1,1,'','','abc')")).toThrow(/UNIQUE/);
+  });
+
+  test('recupera a cópia deixada por uma migração antiga interrompida', async () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec("CREATE TABLE readings_backup AS SELECT 7 AS id, 120 AS systolic, 80 AS diastolic, '2025-01-01T12:00:00Z' AS created_at");
+    const { local } = openDevice(database);
+    expect(await local.getAllReadings()).toEqual([expect.objectContaining({ id: 7, systolic: 120 })]);
+  });
+
+  test('falha no meio desfaz tudo, e a próxima abertura conclui', async () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(`${LEGACY_FULL}; INSERT INTO readings (id, systolic, diastolic, created_at, updated_at) VALUES (42, 120, 80, '2025-01-01', '2025-01-01')`);
+    const device = openDevice(database);
+    const run = device.adapter.runAsync;
+    device.adapter.runAsync = async () => { throw new Error('disk full'); };
+    await expect(device.local.getAllReadings()).rejects.toThrow('disk full');
+    expect(database.prepare('SELECT id FROM readings').all()).toHaveLength(1);
+    expect(database.prepare('PRAGMA user_version').get().user_version).toBe(0);
+    device.adapter.runAsync = run;
+    expect(await device.local.getAllReadings()).toHaveLength(1);
+  });
+
+  test('chamadas simultâneas abrem uma única conexão', async () => {
+    const { local } = openDevice();
+    await Promise.all([local.getAllReadings(), local.getPendingCount(), local.getReminders()]);
+    expect(require('expo-sqlite').openDatabaseAsync).toHaveBeenCalledTimes(1);
+  });
 });
-afterEach(() => database.close());
 
-test('legacy migration preserves data and the initializer never enters the destructive branch', async () => {
-  database.exec("CREATE TABLE readings (id INTEGER PRIMARY KEY, systolic INTEGER, diastolic INTEGER, created_at TEXT); INSERT INTO readings VALUES (41, 120, 80, '2025-01-01T12:00:00Z')");
-  await local.initializeDB();
-  expect(await local.getAllReadings()).toEqual([expect.objectContaining({ id: 41, systolic: 120, created_at: '2025-01-01T12:00:00Z' })]);
-  await local.initializeDB();
-  expect(await local.getAllReadings()).toHaveLength(1);
+describe('medições', () => {
+  test('edição parcial preserva os demais campos, a hora e o vínculo', async () => {
+    const { local, rows } = openDevice();
+    const { id, created_at } = await local.saveReading({ systolic: 120, diastolic: 80, notes: 'preservar', medication_used: 1, created_at: '2025-01-01T08:00:00Z' });
+    await local.saveReading({ id, systolic: 125, diastolic: 80, notes: undefined });
+    expect(rows()[0]).toMatchObject({ systolic: 125, notes: 'preservar', medication_used: 1, created_at });
+  });
+
+  test('medication_used não informado fica NULL, diferente de "não"', async () => {
+    const { local } = openDevice();
+    expect((await local.saveReading({ systolic: 120, diastolic: 80 })).medication_used).toBeNull();
+    expect((await local.saveReading({ systolic: 120, diastolic: 80, medication_used: 0 })).medication_used).toBe(0);
+  });
+
+  test('valores inválidos nunca entram no banco', async () => {
+    const { local } = openDevice();
+    for (const systolic of [NaN, null, '120', 120.5, 700, 70]) {
+      await expect(local.saveReading({ systolic, diastolic: 80 })).rejects.toThrow(/sistólica/);
+    }
+    await expect(local.saveReading({ systolic: 120, diastolic: 80, created_at: 'ontem' })).rejects.toThrow(/Data/);
+    await expect(local.saveReading({ systolic: 120, diastolic: 80, created_at: '2999-01-01T00:00:00Z' })).rejects.toThrow(/futuro/);
+    await expect(local.saveReading({ id: 99, systolic: 120, diastolic: 80 })).rejects.toThrow('Medição não encontrada.');
+    expect(await local.getAllReadings()).toEqual([]);
+  });
+
+  test('gravação simultânea a uma transação que falha não é desfeita junto', async () => {
+    const { local, adapter } = openDevice();
+    await local.getAllReadings();
+    const run = adapter.runAsync;
+    adapter.runAsync = async (sql, params) => {
+      if (params?.includes(131)) throw new Error('disk full');
+      return run(sql, params);
+    };
+    const results = await Promise.allSettled([
+      local.saveReading({ systolic: 131, diastolic: 80 }), local.saveReading({ systolic: 120, diastolic: 80 }),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['rejected', 'fulfilled']);
+    expect(await local.getAllReadings()).toEqual([expect.objectContaining({ systolic: 120 })]);
+  });
 });
 
-test('concurrent first use shares one initialized connection', async () => {
-  const connections = await Promise.all([local.getDB(), local.getDB(), local.getDB()]);
-  expect(new Set(connections).size).toBe(1);
-  expect(require('expo-sqlite').openDatabaseAsync).toHaveBeenCalledTimes(1);
+test('remédios funcionam sem rede, sem repetir por maiúsculas, com "Outro" no fim', async () => {
+  const { local } = openDevice();
+  await local.addMedicationName('  losartana ');
+  await local.addMedicationName('Ácido  acetilsalicílico');
+  const names = await local.getMedicationNames();
+  expect(names[0]).toBe('Ácido acetilsalicílico');
+  expect(names.filter(name => /losartana/i.test(name))).toHaveLength(1);
+  expect(names.at(-1)).toBe('Outro');
+  await expect(local.addMedicationName('  ')).rejects.toThrow('Digite o nome do remédio.');
+  await local.cacheMedications(['Outro', 'Captopril']);
+  expect(await local.getMedicationNames()).toEqual(expect.arrayContaining(['Ácido acetilsalicílico', 'Captopril']));
 });
 
-test('local and server IDs do not collide or duplicate results', async () => {
-  await local.saveReading({ systolic: 120, diastolic: 80 });
-  await local.syncToLocal([{ id: 1, systolic: 130, diastolic: 85, heart_rate: null, created_at: '2025-01-01', updated_at: '2025-01-01' }]);
-  const readings = await local.getAllReadings();
-  expect(readings).toHaveLength(2);
-  expect(readings.find(r => r.server_id === 1).id).not.toBe(1);
-});
-
-test('partial updates preserve optional fields, timestamps and server identity', async () => {
-  await local.syncToLocal([{ id: 300, systolic: 120, diastolic: 80, notes: 'preservar', created_at: '2025-01-01', updated_at: '2025-01-01' }]);
-  const [before] = await local.getAllReadings();
-  await local.saveReading({ id: before.id, systolic: 125 });
-  const [after] = await local.getAllReadings();
-  expect(after).toMatchObject({ id: before.id, server_id: 300, systolic: 125, diastolic: 80, notes: 'preservar', created_at: '2025-01-01', synced_at: null });
-  expect(await local.getUnsyncedReadings()).toHaveLength(1);
-  await local.syncToLocal([{ id: 300, systolic: 110, diastolic: 70, created_at: '2025-01-01' }]);
-  expect((await local.getAllReadings())[0].systolic).toBe(125);
-});
-
-test('invalid numbers never enter the database and optional heart rate can be empty', async () => {
-  for (const systolic of [NaN, null, '120', 120.5]) {
-    await expect(local.saveReading({ systolic, diastolic: 80 })).rejects.toThrow();
-  }
-  await local.saveReading({ systolic: 120, diastolic: 80, heart_rate: null });
-  expect(await local.getAllReadings()).toHaveLength(1);
-});
-
-test('an upload acknowledgement cannot mark a newer local edit as synchronized', async () => {
-  const id = await local.saveReading({ systolic: 120, diastolic: 80 });
-  await local.markSynced(id, 500, 'old-version');
-  expect((await local.getAllReadings())[0]).toMatchObject({ server_id: 500, synced_at: null });
-});
-
-test('offline deletion remains durable and cannot be resurrected by downloads', async () => {
-  await local.syncToLocal([{ id: 300, systolic: 120, diastolic: 80, created_at: '2025-01-01' }]);
-  const [reading] = await local.getAllReadings();
-  await local.deleteLocalReading(reading.id);
-  await local.syncToLocal([{ id: 300, systolic: 120, diastolic: 80, created_at: '2025-01-01' }]);
-  expect(await local.getAllReadings()).toEqual([]);
-  expect(await local.getPendingDeletions()).toHaveLength(1);
-  await local.completeDeletion(reading.id);
-  expect(await local.getPendingDeletions()).toEqual([]);
-});
-
-test('failed schema migration rolls back existing data', async () => {
-  database.exec('CREATE TABLE readings (id INTEGER PRIMARY KEY, systolic INTEGER, diastolic INTEGER); INSERT INTO readings VALUES (42,120,80)');
-  const failing = { ...adapter, runAsync: async () => { throw new Error('disk full'); } };
-  await expect(prepareLocalSchema(failing)).rejects.toThrow('disk full');
-  expect(database.prepare('SELECT * FROM readings').all()).toHaveLength(1);
+test('doses, semanas e pausas são por dia', async () => {
+  const { local } = openDevice();
+  const { id } = await local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
+  await local.toggleDose(id, '2026-01-01');
+  expect((await local.getDoses('2026-01-01'))[0].takenAt).toEqual(expect.any(String));
+  expect((await local.getDoses('2026-01-02'))[0].takenAt).toBeNull();
+  await local.toggleDose(id, '2026-01-02');
+  await local.toggleDose(id, '2026-01-02');
+  await local.deleteReminder(id);
+  expect(await local.getDosesTaken()).toBe(1);
+  await expect(local.toggleDose(99, '2026-01-01')).rejects.toThrow('Lembrete não encontrado.');
+  await expect(local.saveReminder({ name: 'X', hour: 24, minute: 0, enabled: true })).rejects.toThrow('Horário');
+  await local.toggleStreakPause('2026-01-01');
+  expect(await local.getStreakPauses()).toEqual(['2026-01-01']);
+  await local.toggleStreakPause('2026-01-01');
+  expect(await local.getStreakPauses()).toEqual([]);
 });
