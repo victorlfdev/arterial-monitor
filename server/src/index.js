@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const express = require('express');
 const cors = require('cors');
 const { version } = require('../package.json');
-const { loadConfig } = require('./config');
+const { loadConfig, tokenProblem } = require('./config');
 const { getDb, closeDb } = require('./db/database');
 const { getSyncState } = require('./db/readings');
 const { startDailyBackups } = require('./daily-backup');
@@ -75,14 +75,9 @@ app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
 app.use('/api/sync', syncRoutes);
 
-const endpoints = {
-  health: 'GET /health',
-  readings: 'GET/POST /api/readings, GET/PUT/DELETE /api/readings/:id, GET /api/readings/stats',
-  medications: 'GET/POST /api/medications, GET/PUT/DELETE /api/medications/:id',
-  sync: 'GET/POST /api/sync',
-};
-app.get(['/', '/docs'], (req, res) => {
-  res.json({ name: 'BP API', version, endpoints });
+// Sem token, então não revela a versão nem as rotas.
+app.get('/', (req, res) => {
+  res.json({ name: 'BP API' });
 });
 
 app.get('/favicon.ico', (req, res) => {
@@ -109,6 +104,13 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 async function start() {
+  // Antes de abrir o banco: sem um token forte, a API não pode atender ninguém.
+  const problem = tokenProblem(config.apiToken);
+  if (problem) {
+    console.error(`O servidor não pôde iniciar: ${problem} Gere um com: openssl rand -hex 24`);
+    process.exit(1);
+  }
+
   let server = null;
   let stopBackups = () => {};
   let shuttingDown = false;
@@ -148,9 +150,6 @@ async function start() {
   }
   if (shuttingDown) return;
 
-  if (!config.apiToken) {
-    console.warn('AVISO: API_TOKEN não está definido. Qualquer pessoa com acesso a esta rede pode ler e alterar as medições.');
-  }
   server = app.listen(config.port, () => console.log(`BP API ${version} ouvindo na porta ${config.port}`));
   if (config.backupDaily) stopBackups = startDailyBackups(config.backupKeep);
 }

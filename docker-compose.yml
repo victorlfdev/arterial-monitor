@@ -1,6 +1,6 @@
 # Variáveis: crie um arquivo .env ao lado deste, por exemplo:
 #   BP_BIND_ADDR=192.168.0.10
-#   API_TOKEN=um-codigo-longo-e-aleatorio
+#   API_TOKEN=o-resultado-de-openssl-rand-hex-24
 #
 # O servidor roda como usuário comum (UID 1000), não como root. Se ./data já
 # existia ou foi criada pelo Docker, ela pode pertencer ao root. Antes de subir:
@@ -18,8 +18,9 @@ services:
     environment:
       - NODE_ENV=production
       - DATA_DIR=/app/data
-      - API_TOKEN=${API_TOKEN:-}
+      - API_TOKEN=${API_TOKEN:?defina no arquivo .env um código com pelo menos 32 caracteres; gere com openssl rand -hex 24}
       - CORS_ORIGINS=${CORS_ORIGINS:-}
+      # Use 1 atrás de um proxy ou do cloudflared. Sem proxy na frente, deixe vazio.
       - TRUST_PROXY=${TRUST_PROXY:-}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-900000}
       - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-600}
