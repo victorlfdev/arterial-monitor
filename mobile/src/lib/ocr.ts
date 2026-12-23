@@ -1,0 +1,156 @@
+/**
+ * Lê os números do visor de um aparelho de pressão a partir do texto reconhecido.
+ * Regra principal: nunca adivinhar. O que ficar em dúvida volta null, com confident: false.
+ */
+
+export interface MonitorReading {
+  systolic: number | null;
+  diastolic: number | null;
+  heartRate: number | null;
+  confident: boolean;
+}
+
+type Field = 'systolic' | 'diastolic' | 'heartRate';
+type Token = { field: Field } | { value: number };
+
+const RANGES: Record<Field, [number, number]> = {
+  systolic: [60, 280],
+  diastolic: [30, 180],
+  heartRate: [30, 220],
+};
+
+const LABELS: [Field, string][] = [
+  ['systolic', 'SYSTOLIC|SISTOLICA|SYS|SIS'],
+  ['diastolic', 'DIASTOLIC|DIASTOLICA|DIA'],
+  ['heartRate', 'PULSE|PULSO|PULS|PUL|PR|BPM'],
+];
+const TOKEN = new RegExp(`${LABELS.map(([, words]) => `\\b(${words})(?![A-Z])`).join('|')}|(?<![\\d.,])(\\d{2,3})(?![\\d.,]*\\d)`, 'g');
+
+function clean(line: string): string {
+  return line
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toUpperCase()
+    // Unidades, para não serem confundidas com rótulos ("/min" acompanha o pulso).
+    .replace(/MM\s*HG|KPA|\/\s*MIN\b/g, ' ')
+    // Data e hora mostradas pelo aparelho.
+    .replace(/\b\d{4}[/.-]\d{1,2}[/.-]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, ' ')
+    .replace(/\b(0?[1-9]|[12]\d|3[01])[/.-](0?[1-9]|[12]\d|3[01])\b/g, ' ')
+    .replace(/\b\d{1,2}\s*[:H]\s*\d{2}(\s*[:M]\s*\d{2})?\s*([AP]\.?M\b\.?)?/g, ' ')
+    .replace(/\b\d{1,2}\s*[AP]\.?M\b\.?/g, ' ')
+    // Posição na memória e usuário.
+    .replace(/\b(MEMORIA|MEMORY|MEM|M|USER|USUARIO|NO|N)\s*[.:#]?\s*\d{1,3}\b/g, ' ')
+    // Dígitos do visor separados um a um: "1 2 8".
+    .replace(/(?<![\d.,])\d(?: \d){1,2}(?![\d.,]| \d)/g, digits => digits.replace(/ /g, ''))
+    // Rótulo colado ao número: "SYS128", "128SYS".
+    .replace(/([A-Z])(\d)/g, '$1 $2')
+    .replace(/(\d)([A-Z])/g, '$1 $2');
+}
+
+function tokenize(line: string): Token[] {
+  const tokens: Token[] = [];
+  for (const match of clean(line).matchAll(TOKEN)) {
+    const label = LABELS.findIndex((_, index) => match[index + 1] !== undefined);
+    if (label >= 0) tokens.push({ field: LABELS[label][0] });
+    else tokens.push({ value: Number(match[LABELS.length + 1]) });
+  }
+  return tokens;
+}
+
+/** Liga rótulos a números só quando a disposição não deixa dúvida. */
+function pair(tokens: Token[]): Partial<Record<Field, number>> | null {
+  const labels = tokens.filter((token): token is { field: Field } => 'field' in token);
+  const numbers = tokens.filter((token): token is { value: number } => 'value' in token);
+  if (!labels.length || labels.length !== numbers.length) return null;
+  if (new Set(labels.map(label => label.field)).size !== labels.length) return null;
+  const shape = tokens.map(token => ('field' in token ? 'L' : 'N')).join('');
+  if (!/^(L+N+|N+L+|(LN)+|(NL)+)$/.test(shape)) return null;
+  return Object.fromEntries(labels.map((label, index) => [label.field, numbers[index].value]));
+}
+
+function inRange(field: Field, value: number): boolean {
+  return value >= RANGES[field][0] && value <= RANGES[field][1];
+}
+
+function plausiblePair(systolic: number, diastolic: number): boolean {
+  return inRange('systolic', systolic) && inRange('diastolic', diastolic) && systolic - diastolic >= 10;
+}
+
+const NOTHING: MonitorReading = { systolic: null, diastolic: null, heartRate: null, confident: false };
+
+export function parseMonitorText(lines: string[]): MonitorReading {
+  let rows = lines.flatMap(line => line.split(/\r?\n/));
+  // O aparelho está mostrando um erro de medição, não um resultado.
+  if (rows.some(row => /\b(ERR|ERRO|ERROR|E)[ -]?(\d{1,2})?\b/i.test(row))) return NOTHING;
+  // "PUL 72 BPM": rótulo e unidade falam do mesmo número.
+  if (rows.some(row => /\bPU?L/i.test(row))) rows = rows.map(row => row.replace(/BPM/gi, ' '));
+
+  // "128/82" ou "128 x 82", com o pulso rotulado ou sozinho.
+  const text = rows.map(clean).join('\n');
+  const slashes = [...text.matchAll(/(?<!\d)(\d{2,3})\s*[/X]\s*(\d{2,3})(?!\d)/g)];
+  if (slashes.length === 1) {
+    const [whole, first, second] = slashes[0];
+    const rest = text.replace(whole, ' ').split('\n').flatMap(tokenize);
+    const numbers = rest.flatMap(token => ('value' in token ? [token.value] : []));
+    if (!plausiblePair(Number(first), Number(second)) || numbers.length > 1) return NOTHING;
+    const [pulse] = numbers;
+    const heartRate = pulse !== undefined && inRange('heartRate', pulse) ? pulse : null;
+    const pulseMissing = heartRate === null && (pulse !== undefined || rest.some(token => 'field' in token && token.field === 'heartRate'));
+    return { systolic: Number(first), diastolic: Number(second), heartRate, confident: !pulseMissing };
+  }
+
+  // Primeiro as linhas que se explicam sozinhas; depois o que sobrou, na ordem do visor.
+  const found: Partial<Record<Field, number>> = {};
+  const conflicts = new Set<Field>();
+  const assign = (values: Partial<Record<Field, number>>) => {
+    for (const [field, value] of Object.entries(values) as [Field, number][]) {
+      if (found[field] !== undefined && found[field] !== value) conflicts.add(field);
+      found[field] = value;
+    }
+  };
+  const all = rows.map(tokenize);
+  const pending: Token[] = [];
+  for (const tokens of all) {
+    const values = pair(tokens);
+    if (values) assign(values);
+    else pending.push(...tokens);
+  }
+  const labels = all.flat().filter((token): token is { field: Field } => 'field' in token);
+  const numbers = all.flat().flatMap(token => ('value' in token ? [token.value] : []));
+
+  let leftovers = pending.some(token => 'value' in token);
+  const rest = pair(pending);
+  if (rest) {
+    assign(rest);
+    leftovers = false;
+  }
+
+  // Sem rótulos (ou com rótulos incompletos), vale a ordem de cima para baixo:
+  // sistólica, diastólica, pulso. Exige exatamente os três números.
+  if (leftovers && numbers.length === 3) {
+    const [systolic, diastolic, heartRate] = numbers;
+    const agrees = (Object.keys(found) as Field[]).every(field => found[field] === { systolic, diastolic, heartRate }[field]);
+    // Um rótulo antes do número que não é o seu desmente essa ordem.
+    const order: Field[] = ['systolic', 'diastolic', 'heartRate'];
+    const labelOrder = labels.map(label => order.indexOf(label.field));
+    const ordered = labelOrder.every((value, index) => index === 0 || value > labelOrder[index - 1]);
+    if (agrees && ordered && plausiblePair(systolic, diastolic) && inRange('heartRate', heartRate)) {
+      return { systolic, diastolic, heartRate, confident: true };
+    }
+  }
+
+  for (const field of Object.keys(found) as Field[]) {
+    if (conflicts.has(field) || !inRange(field, found[field]!)) {
+      conflicts.add(field);
+      delete found[field];
+    }
+  }
+  const { systolic = null, diastolic = null, heartRate = null } = found;
+  // Se a sistólica não supera a diastólica, uma das duas foi mal lida: nenhuma serve.
+  if (systolic !== null && diastolic !== null && !plausiblePair(systolic, diastolic)) return { ...NOTHING, heartRate };
+  const pulseMissing = heartRate === null && labels.some(label => label.field === 'heartRate');
+  return {
+    systolic, diastolic, heartRate,
+    confident: systolic !== null && diastolic !== null && !conflicts.size && !leftovers && !pulseMissing,
+  };
+}

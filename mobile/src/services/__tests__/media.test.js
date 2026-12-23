@@ -1,0 +1,58 @@
+const { openDevice } = require('./support/device');
+
+function open(platform = 'android') {
+  const device = openDevice();
+  require('react-native').Platform.OS = platform;
+  return device;
+}
+
+describe('leitura por foto', () => {
+  const picker = result => ({
+    requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+    launchCameraAsync: jest.fn(async () => result), launchImageLibraryAsync: jest.fn(async () => result),
+  });
+  function load(platform, imagePicker, extract = async () => []) {
+    open(platform);
+    jest.doMock('expo', () => ({ requireOptionalNativeModule: () => ({ isSupported: true }) }));
+    jest.doMock('expo-image-picker', () => imagePicker);
+    jest.doMock('expo-text-extractor', () => ({ extractTextFromImage: extract }));
+    return require('../ocr');
+  }
+
+  test('lê, cancela e explica as falhas', async () => {
+    const photo = picker({ canceled: false, assets: [{ uri: 'file:///foto.jpg' }] });
+    expect(await load('android', photo, async () => ['SYS 128', 'DIA 82', 'PUL 71']).readMonitor('camera')).toEqual({ systolic: 128, diastolic: 82, heartRate: 71, confident: true });
+    expect(await load('ios', picker({ canceled: true, assets: null })).readMonitor('library')).toBeNull();
+    photo.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+    await expect(load('android', photo).readMonitor('camera')).rejects.toThrow('Permita o uso da câmera');
+    await expect(load('android', photo, async () => { throw new Error('ML Kit'); }).readMonitor('library')).rejects.toThrow('Digite os números');
+  });
+
+  test('indisponível na web', async () => {
+    const ocr = load('web', picker({ canceled: true }));
+    expect(ocr.isOcrAvailable()).toBe(false);
+    await expect(ocr.readMonitor('camera')).rejects.toThrow('não está disponível');
+  });
+});
+
+describe('relatório', () => {
+  test('gera o PDF só com o período pedido e compartilha', async () => {
+    const device = open();
+    const print = { printToFileAsync: jest.fn(async () => ({ uri: 'file:///r.pdf' })), printAsync: jest.fn() };
+    const sharing = { isAvailableAsync: jest.fn(async () => true), shareAsync: jest.fn() };
+    jest.doMock('expo-print', () => print);
+    jest.doMock('expo-sharing', () => sharing);
+    const { shareReport } = require('../report');
+    await expect(shareReport({ days: 7 })).rejects.toThrow('Não há medições neste período');
+    await device.local.saveReading({ systolic: 131, diastolic: 81 });
+    await device.local.saveReading({ systolic: 177, diastolic: 81, created_at: '2020-01-01T10:00:00Z' });
+    await shareReport({ days: 7, name: 'Maria' });
+    const [{ html }] = print.printToFileAsync.mock.calls[0];
+    expect(html).toContain('131/81');
+    expect(html).not.toContain('177');
+    expect(sharing.shareAsync).toHaveBeenCalledWith('file:///r.pdf', expect.objectContaining({ mimeType: 'application/pdf' }));
+    sharing.isAvailableAsync.mockResolvedValue(false);
+    await shareReport({ days: 7 });
+    expect(print.printAsync).toHaveBeenCalledWith({ uri: 'file:///r.pdf' });
+  });
+});

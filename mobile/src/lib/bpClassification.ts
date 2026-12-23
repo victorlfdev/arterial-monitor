@@ -1,77 +1,87 @@
 /**
- * Blood pressure classification per AHA/ACC 2017 & WHO 2021 guidelines.
- *
- * ┌──────────┬──────────────────┬──────────────────┐
- * │ Category │ Systolic         │ Diastolic        │
- * ├──────────┼──────────────────┼──────────────────┤
- * │ Normal   │ < 120            │ AND < 80         │
- * │ Elevated │ ≥ 120 AND < 130  │ AND < 80         │
- * │ High 1   │ ≥ 130 AND < 140  │ OR ≥ 80 AND < 90 │
- * │ High 2   │ ≥ 140            │ OR ≥ 90          │
- * └──────────┴──────────────────┴──────────────────┘
- *
- * Source:
- *   - 2017 ACC/AHA/AAFP Alert: "Blood Pressure Is Low, Not Optimal"
- *     (systolic < 120 and diastolic < 80 = normal)
- *   - 2021 WHO Guidelines for hypertension (Section 10.3):
- *     "Stage 1: clinic BP 140/90–159/104 mmHg … Stage 2: clinic BP
- *      ≥ 160/110 mmHg"  (WHO aligns Stage 1 at ≥ 140/90 for clinical
- *      diagnosis; AHA is stricter at ≥ 130/80.  The app targets
- *      self-monitored readings where AHA thresholds are more
- *      appropriate for early warning.)
- *
- * We adopt the stricter AHA thresholds so users see "Elevada" at
- * 120–129/ < 80 and "Alta 1" at 130–139 or 80–89, giving earlier
- * warnings than the clinical 140/90 diagnosis line.
+ * Classificação da pressão arterial: faixas de consultório da Diretriz
+ * Brasileira de Hipertensão 2025. Vale a faixa mais alta entre as duas pressões.
  */
 
-export type PressureCategory = "normal" | "elevated" | "high1" | "high2";
+export type PressureCategory = 'normal' | 'pre' | 'stage1' | 'stage2' | 'stage3';
+export type PressureTone = 'normal' | 'elevated' | 'high';
 
 export interface PressureResult {
-  label: string;
-  color: "green" | "orange" | "red" | "darkred";
-  /** AHA category key (lowercase) */
   key: PressureCategory;
+  label: string;
+  tone: PressureTone;
 }
 
 export function classifyPressure(sys: number, dia: number): PressureResult {
-  if (sys < 120 && dia < 80) {
-    return { label: "Normal", color: "green", key: "normal" };
-  }
-  if (sys < 130 && dia < 80) {
-    return { label: "Elevada", color: "orange", key: "elevated" };
-  }
-  if (sys < 140 && dia < 90) {
-    return { label: "Alta 1", color: "red", key: "high1" };
-  }
-  return { label: "Alta 2", color: "darkred", key: "high2" };
+  if (sys >= 180 || dia >= 110) return { key: 'stage3', label: 'Estágio 3', tone: 'high' };
+  if (sys >= 160 || dia >= 100) return { key: 'stage2', label: 'Estágio 2', tone: 'high' };
+  if (sys >= 140 || dia >= 90) return { key: 'stage1', label: 'Estágio 1', tone: 'high' };
+  if (sys >= 120 || dia >= 80) return { key: 'pre', label: 'Pré-hipertensão', tone: 'elevated' };
+  return { key: 'normal', label: 'Normal', tone: 'normal' };
 }
 
-/** Return true when the reading meets the "High" (Stage 1+) threshold. */
 export function isHighReading(sys: number, dia: number): boolean {
-  return sys >= 130 || dia >= 80;
+  return sys >= 140 || dia >= 90;
 }
 
-/** Return true when the reading meets the "Elevated" threshold. */
-export function isElevatedReading(sys: number, dia: number): boolean {
-  return (sys >= 120 && sys < 130) || (dia >= 80 && dia < 90);
+export type Guidance = {
+  level: 'info' | 'attention' | 'urgent';
+  title: string;
+  message: string;
+  actions: ('repeat' | 'call192')[];
+};
+
+/** Orientação geral após uma medida. Nunca diagnostica nem sugere mudar remédio ou dose. */
+export function guidanceFor(sys: number, dia: number): Guidance {
+  if (sys >= 180 || dia >= 120) {
+    return {
+      level: 'urgent',
+      title: 'Pressão muito alta',
+      message:
+        'Descanse sentado e meça de novo em alguns minutos. ' +
+        'Se tiver dor no peito, falta de ar, fraqueza, confusão ou alteração na fala ou na visão, ligue 192 agora. ' +
+        'Se continuar alta, mesmo sem sintomas, procure atendimento hoje.',
+      actions: ['repeat', 'call192'],
+    };
+  }
+  if (isHighReading(sys, dia)) {
+    return {
+      level: 'attention',
+      title: 'Pressão acima do esperado',
+      message:
+        'Descanse alguns minutos e meça de novo. Uma medida isolada não fecha diagnóstico. ' +
+        'Se as próximas medidas continuarem altas, converse com seu médico.',
+      actions: ['repeat'],
+    };
+  }
+  if (sys < 90 || dia < 60) {
+    return {
+      level: 'attention',
+      title: 'Pressão baixa',
+      message:
+        'Para algumas pessoas, este valor é normal. ' +
+        'Se sentir tontura, desmaio ou mal-estar, procure atendimento.',
+      actions: ['repeat'],
+    };
+  }
+  return {
+    level: 'info',
+    title: 'Medição registrada',
+    message: 'Continue medindo nos horários combinados. O conjunto das medidas ajuda seu médico a acompanhar você.',
+    actions: [],
+  };
 }
 
-export interface PressureColorTokens {
-  normal: string;
-  elevated: string;
-  high: string;
+/** Referência para a média de medidas feitas em casa (MRPA), SBC 2025. */
+export const HOME_AVERAGE_THRESHOLD = { systolic: 130, diastolic: 80 };
+
+export function assessHomeAverage(sys: number, dia: number): { above: boolean; label: string } {
+  const above = sys >= HOME_AVERAGE_THRESHOLD.systolic || dia >= HOME_AVERAGE_THRESHOLD.diastolic;
+  return {
+    above,
+    label: above ? 'Média acima da referência residencial (130/80)' : 'Média na referência residencial (130/80)',
+  };
 }
 
-/**
- * Map a pressure category key to the correct color token.
- * Both "high1" and "high2" map to `high` — the distinction is only in the label.
- */
-export function pressureColorToken(
-  key: PressureCategory,
-  tokens: PressureColorTokens
-): string {
-  if (key === "normal") return tokens.normal;
-  if (key === "elevated") return tokens.elevated;
-  return tokens.high;
-}
+export const REFERENCE_NOTE =
+  'Faixas de consultório da Diretriz Brasileira de Hipertensão 2025. Uma medida isolada não fecha diagnóstico.';
