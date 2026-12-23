@@ -196,7 +196,7 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 - Para entrar, o servidor precisa alcançar o Google. Quem já entrou continua sincronizando sem isso.
 - Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
 - Ligar ou desligar um lembrete de remédio vale para todos os aparelhos da pessoa. Os lembretes de medir (8h e 20h) são de cada aparelho.
-- No Android 12 ou mais novo, o sistema pode atrasar os lembretes. Para recebê-los na hora, abra Ajustes, "Avisos na hora certa", e permita alarmes para o PressãoViva.
+- No Android 12, se os lembretes atrasarem, abra Ajustes, "Avisos na hora certa", e permita alarmes para o PressãoViva. Do Android 13 em diante, a permissão já vem concedida (`USE_EXACT_ALARM`). A Play Store restringe essa permissão: reveja isso antes de publicar o app lá.
 - Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.
 - O banco não é criptografado pelo app nem pelo servidor. A proteção é a do aparelho, do disco e da rede.
 - No navegador não há lembretes, leitura por foto nem app de saúde.

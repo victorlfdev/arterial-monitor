@@ -78,7 +78,8 @@ export function RemindersSection() {
           : "Nenhum lembrete cadastrado."}
         onPress={() => router.push("/(profile)/medications")}
       />
-      {Platform.OS === "android" && canNotify && permission && wanted && (
+      {/* Do Android 13 em diante, USE_EXACT_ALARM já vem concedida e não há o que permitir. */}
+      {Platform.OS === "android" && Number(Platform.Version) < 33 && canNotify && permission && wanted && (
         <LinkRow
           title="Avisos na hora certa"
           icon="clock"

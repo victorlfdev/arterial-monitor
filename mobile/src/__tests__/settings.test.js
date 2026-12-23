@@ -426,3 +426,28 @@ test('datas legíveis', () => {
   expect(formatWhen('2020-03-04T12:00:00Z')).toMatch(/^em 04\/03\/2020 às /);
   expect(formatWhen(null)).toBeNull();
 });
+
+describe('avisos na hora exata', () => {
+  const { Platform } = require('react-native');
+  const { OS, Version } = Platform;
+  const on = version => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'android' });
+    Object.defineProperty(Platform, 'Version', { configurable: true, get: () => version });
+  };
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => OS });
+    Object.defineProperty(Platform, 'Version', { configurable: true, get: () => Version });
+  });
+
+  test.each([[32, true], [33, false], [36, false]])('Android API %i: pedir para permitir alarmes = %s', async (version, asks) => {
+    on(version);
+    notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: true });
+    await open(SettingsScreen);
+    expect(seen('Avisos na hora certa')).toBe(asks);
+  });
+
+  test('o app declara a permissão que o Android 13 ou mais novo concede sozinho', () => {
+    const { permissions } = require('../../app.json').expo.android;
+    expect(permissions).toEqual(expect.arrayContaining(['android.permission.USE_EXACT_ALARM', 'android.permission.SCHEDULE_EXACT_ALARM']));
+  });
+});
