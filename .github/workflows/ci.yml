@@ -36,8 +36,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: mobile/package-lock.json
+          cache-dependency-path: |
+            mobile/package-lock.json
+            server/package-lock.json
       - run: npm ci
+      # O teste de contrato liga o app ao servidor real.
+      - run: npm ci
+        working-directory: server
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --runInBand
