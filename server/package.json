@@ -1,6 +1,6 @@
 {
   "name": "bp-api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Blood pressure monitoring API",
   "main": "src/index.js",
   "scripts": {
@@ -8,7 +8,8 @@
     "dev": "nodemon src/index.js",
     "test": "jest --verbose",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "backup": "node src/scripts/backup.js"
   },
   "engines": {
     "node": "^22.13.0 || >=24"
@@ -29,5 +30,8 @@
   },
   "allowScripts": {
     "sqlite3@6.0.1": true
+  },
+  "overrides": {
+    "tar": "^8.0.2"
   }
 }
