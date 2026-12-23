@@ -129,8 +129,16 @@ async function toVersion1(db) {
   await run(db, 'INSERT INTO sync_state (id, database_id, revision) VALUES (1, ?, ?)', [randomUUID(), revision]);
 }
 
+/** Versão 2: lembretes, doses, semanas, pausas e nome. `data` é um JSON; nulo marca um item excluído. */
+async function toVersion2(db) {
+  await run(db, `CREATE TABLE items (
+    kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT, updated_at TEXT NOT NULL, revision INTEGER NOT NULL,
+    PRIMARY KEY (kind, key))`);
+  await run(db, 'CREATE UNIQUE INDEX idx_items_revision ON items(revision)');
+}
+
 // A posição na lista é a versão. Só acrescente itens; nunca altere os já publicados.
-const MIGRATIONS = [toVersion1];
+const MIGRATIONS = [toVersion1, toVersion2];
 
 async function accountsToVersion1(db) {
   await run(db, `CREATE TABLE accounts (
@@ -146,7 +154,7 @@ async function accountsToVersion1(db) {
 const ACCOUNT_MIGRATIONS = [accountsToVersion1];
 
 async function hasData(db) {
-  for (const table of ['readings', 'medications', 'accounts']) {
+  for (const table of ['readings', 'medications', 'items', 'accounts']) {
     if (await tableExists(db, table) && await getSingle(db, `SELECT 1 FROM ${table} LIMIT 1`)) return true;
   }
   return false;

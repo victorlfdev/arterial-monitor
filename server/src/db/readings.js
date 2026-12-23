@@ -1,16 +1,11 @@
 const { randomUUID } = require('node:crypto');
 const { run, getSingle, runInsert } = require('../utils/db-helpers');
+const { nextRevision } = require('./sync-state');
 
 // Todas as funções daqui que gravam devem rodar dentro de write().
 
 const findByClientId = (db, clientId) => getSingle(db, 'SELECT * FROM readings WHERE client_id = ?', [clientId]);
 const findActive = (db, id) => getSingle(db, 'SELECT * FROM readings WHERE id = ? AND deleted_at IS NULL', [id]);
-const getSyncState = db => getSingle(db, 'SELECT database_id, revision FROM sync_state');
-
-async function nextRevision(db) {
-  await run(db, 'UPDATE sync_state SET revision = revision + 1');
-  return (await getSyncState(db)).revision;
-}
 
 async function writeFields(db, id, fields) {
   const values = { ...fields, revision: await nextRevision(db) };
@@ -38,4 +33,4 @@ function deleteReading(db, id) {
   return writeFields(db, id, { updated_at: now, deleted_at: now });
 }
 
-module.exports = { findByClientId, findActive, getSyncState, insertReading, updateReading, deleteReading };
+module.exports = { findByClientId, findActive, insertReading, updateReading, deleteReading };

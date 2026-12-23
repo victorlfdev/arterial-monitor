@@ -8,12 +8,12 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Faz a cópia do dia se a última tiver mais de 24 horas. Devolve o arquivo ou null. */
 async function backupIfDue(database, keep) {
-  const { name, file, backupDir, mainTable } = database;
+  const { name, file, backupDir, mainTables } = database;
   // Quem entrou e ainda não sincronizou não tem banco; a cópia não deve criá-lo.
   if (!fs.existsSync(file) || !isBackupDue(backupDir, name)) return null;
   return database.read(async db => {
     // Um banco vazio pode ser sinal de pasta trocada: não deixa cópias vazias expulsarem as boas.
-    if (!await getSingle(db, `SELECT 1 FROM ${mainTable} LIMIT 1`)) return null;
+    if (!await getSingle(db, mainTables.map(table => `SELECT 1 FROM ${table}`).join(' UNION ALL ') + ' LIMIT 1')) return null;
     return createBackup(db, backupDir, { name, kind: 'auto', keep });
   });
 }

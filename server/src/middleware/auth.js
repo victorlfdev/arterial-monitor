@@ -3,7 +3,7 @@ const { personDb } = require('../db/database');
 
 /**
  * Exige "Authorization: Bearer <token>" e liga a requisição à conta da sessão.
- * As rotas só chegam às medições por req.db; sem passar por aqui, elas falham.
+ * As rotas só chegam aos dados por req.db; sem passar por aqui, elas falham.
  */
 function requireSession(isAllowed) {
   return async (req, res, next) => {

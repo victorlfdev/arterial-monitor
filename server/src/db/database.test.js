@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 const migrate = options => initDb(db, { backupDir: path.join(dir, 'backups'), ...options });
-const backups = () => listBackups(path.join(dir, 'backups'), 'antes-da-migracao-v0');
+const backups = (version = 0) => listBackups(path.join(dir, 'backups'), `antes-da-migracao-v${version}`);
 
 test('creates a new database once, without a backup', async () => {
   await migrate();
@@ -37,7 +37,7 @@ test('creates a new database once, without a backup', async () => {
   await migrate();
   expect(await getSingle(db, 'SELECT * FROM sync_state')).toEqual(state);
   expect(await runQuery(db, 'SELECT * FROM medications')).toEqual([]);
-  expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+  expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 2 });
   expect(backups()).toEqual([]);
 });
 
@@ -82,6 +82,48 @@ test.each([
   await migrate();
   expect(await runQuery(db, 'SELECT * FROM readings ORDER BY id')).toEqual(rows);
   expect(backups()).toHaveLength(1);
+});
+
+describe('from version 1 to 2', () => {
+  const tables = () => Promise.all(['readings', 'medications', 'sync_state'].map(table => runQuery(db, `SELECT * FROM ${table}`)));
+  let before;
+  beforeEach(async () => {
+    await migrate({ migrations: MIGRATIONS.slice(0, 1) });
+    await run(db, `INSERT INTO readings (id, client_id, systolic, diastolic, notes, created_at, updated_at, deleted_at, revision) VALUES
+      (4, 'a', 130, 85, 'dor & cia', '2026-01-02T08:30:00.000Z', '2026-01-02T08:30:00.000Z', NULL, 5),
+      (9, 'b', 140, 90, NULL, '2026-01-03T08:30:00.000Z', '2026-01-04T08:30:00.000Z', '2026-01-04T08:30:00.000Z', 7)`);
+    await run(db, 'UPDATE sync_state SET revision = 7');
+    before = await tables();
+  });
+
+  test('changes nothing that exists and copies the database first', async () => {
+    await migrate();
+    // Inclui database_id e revisão: os celulares seguem sincronizando de onde pararam.
+    expect(await tables()).toEqual(before);
+    expect(await runQuery(db, 'SELECT * FROM items')).toEqual([]);
+    expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 2 });
+
+    expect(backups(1)).toHaveLength(1);
+    const copy = await openDatabase(backups(1)[0], sqlite3.OPEN_READONLY);
+    expect(await getSingle(copy, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+    expect(await runQuery(copy, 'SELECT * FROM readings')).toEqual(before[0]);
+    expect((await getSingle(copy, 'SELECT database_id FROM sync_state')).database_id).not.toBe(before[2][0].database_id);
+    await closeDatabase(copy);
+
+    await migrate();
+    expect(backups(1)).toHaveLength(1);
+  });
+
+  test('a failure leaves the database in version 1', async () => {
+    const failing = async connection => {
+      await MIGRATIONS[1](connection);
+      throw new Error('falha simulada');
+    };
+    await expect(migrate({ migrations: [MIGRATIONS[0], failing] })).rejects.toThrow('falha simulada');
+    expect(await tables()).toEqual(before);
+    expect(await getSingle(db, "SELECT name FROM sqlite_master WHERE name = 'items'")).toBeUndefined();
+    expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+  });
 });
 
 test('never reuses the ID of a reading deleted before the migration', async () => {

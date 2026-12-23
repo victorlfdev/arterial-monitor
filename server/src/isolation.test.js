@@ -47,6 +47,22 @@ test('ids, lists and statistics never reach the readings of another account', as
   expect((await systolics(ana.api)).sort()).toEqual([130, 131]);
 });
 
+test('items are separate, even with the same key', async () => {
+  const send = (api, op, name) => api.post('/api/items').send({ changes: [{ op, kind: 'profile', key: 'profile', data: { name } }] });
+  const items = async api => (await api.get('/api/items')).body;
+  await send(ana.api, 'upsert', 'Ana');
+  expect(await items(bia.api)).toMatchObject({ latest_revision: 0, data: [] });
+  await send(bia.api, 'upsert', 'Bia');
+  await send(bia.api, 'delete');
+  expect(await items(ana.api)).toMatchObject({ latest_revision: 1, data: [{ data: { name: 'Ana' } }] });
+  expect(await items(bia.api)).toMatchObject({ latest_revision: 2, data: [{ deleted: true, data: null }] });
+
+  const { database_id: ofAna } = await items(ana.api);
+  const change = { op: 'upsert', kind: 'pause', key: '2026-01-02', data: {} };
+  expect((await bia.api.post('/api/items').send({ database_id: ofAna, changes: [change] })).status).toBe(409);
+  expect((await items(bia.api)).data).toHaveLength(1);
+});
+
 test('medications are separate, even with the same name', async () => {
   const names = async api => (await api.get('/api/medications')).body.data.map(item => item.name);
   const before = await names(bia.api);
@@ -99,7 +115,7 @@ test('a broken database affects only its owner', async () => {
 
 test('no route works without a session, and the path accepts only a UUID', async () => {
   const { app, dataDir, database } = context;
-  for (const url of ['/api/readings', '/API/Readings/', '/api/readings/stats', '/api/medications', '/api/sync', '/api/account', '//api/sync']) {
+  for (const url of ['/api/readings', '/API/Readings/', '/api/readings/stats', '/api/medications', '/api/sync', '/api/items', '/api/account', '//api/sync']) {
     expect([401, 404]).toContain((await request(app).get(url)).status);
   }
   for (const id of [undefined, null, '', '..', '../..', `${ana.account.id}/../x`, ana.account.id.toUpperCase(), [ana.account.id]]) {

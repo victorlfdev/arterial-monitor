@@ -1,6 +1,6 @@
 # PressãoViva
 
-Aplicativo para registrar a pressão medida em casa e levar ao médico um relatório que ele consiga usar. Acompanha um servidor pequeno, que você mesmo hospeda, para guardar uma cópia das medições e sincronizar aparelhos. Cada pessoa da família entra com a própria conta Google e vê só as próprias medições.
+Aplicativo para registrar a pressão medida em casa e levar ao médico um relatório que ele consiga usar. Acompanha um servidor pequeno, que você mesmo hospeda, para guardar uma cópia dos dados e sincronizar aparelhos. Cada pessoa da família entra com a própria conta Google e vê só os próprios dados.
 
 O PressãoViva não é um dispositivo médico, não mede a pressão e não faz diagnóstico.
 
@@ -19,7 +19,7 @@ O PressãoViva não é um dispositivo médico, não mede a pressão e não faz d
 - Avisa a hora de medir (8h e 20h) e de tomar os remédios cadastrados, e marca as doses do dia.
 - Acompanha metas e conquistas de constância. Nenhuma depende do valor da pressão.
 - Grava e importa medições no Apple Saúde ou no Health Connect, se você conectar.
-- Funciona sem internet. Grava primeiro no aparelho e sincroniza depois.
+- Funciona sem internet. Grava primeiro no aparelho e sincroniza depois: medições, lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome.
 
 ## Criar o login no Google
 
@@ -84,13 +84,19 @@ Sem Docker: `cd server && npm ci && npm start`, com as variáveis de `server/.en
 
 Edite `ALLOWED_EMAILS` no `.env` e rode `docker compose up -d`. Quem estiver em um projeto do Google em modo de teste também precisa entrar em **Usuários de teste**.
 
-Quem sai da lista perde o acesso na hora em que o servidor reinicia, em todos os aparelhos. As medições dela continuam no servidor e voltam se ela for autorizada de novo e entrar com a mesma conta Google.
+Quem sai da lista perde o acesso na hora em que o servidor reinicia, em todos os aparelhos. Os dados dela continuam no servidor e voltam se ela for autorizada de novo e entrar com a mesma conta Google.
 
 Se um celular for perdido, retire o e-mail, rode `docker compose up -d`, coloque de volta e rode outra vez. Isso encerra todas as sessões da pessoa, e ela entra de novo nos aparelhos que ainda usa.
 
 ### Atualizar
 
 Atualize o servidor antes do app. Pare com `docker compose down`, copie a pasta `data` para fora do projeto, baixe a versão nova e suba com `docker compose up -d --build`. O banco de cada pessoa é migrado no primeiro acesso dela, depois de uma cópia em `data/backups/ID/` com `antes-da-migracao` no nome. Se a migração falhar, o banco fica como estava e o log diz o motivo.
+
+A versão 2.1.0 passou a sincronizar lembretes, doses, semanas, pausas e nome. O app 2.0.0 continua sincronizando só as medições com ela, e o app novo faz o mesmo com um servidor antigo até ele ser atualizado.
+
+### Voltar a uma versão antiga
+
+Um servidor antigo não abre um banco já migrado: a pessoa recebe erro até o banco dela ser trocado. Com o servidor parado, siga [Restaurar uma pessoa](#restaurar-uma-pessoa) para cada conta já migrada, usando a cópia `antes-da-migracao` mais recente, e só então suba a versão antiga. Quem entrou pela primeira vez na versão nova não tem essa cópia: mova o `readings.db` dela para fora de `data`, e o servidor cria um banco vazio. Nos dois casos, os celulares reenviam as medições que ainda têm.
 
 ### Se você usava a versão com código de acesso
 
@@ -107,9 +113,9 @@ docker compose exec bp-api npm run backup
 | Pasta | Conteúdo |
 |---|---|
 | `data/contas.db` | Contas e sessões |
-| `data/pessoas/ID/readings.db` | Medições de uma pessoa |
+| `data/pessoas/ID/readings.db` | Medições, lembretes, doses, semanas, pausas e nome de uma pessoa |
 | `data/backups/contas/` | Cópias de `contas.db`, sem as sessões |
-| `data/backups/ID/` | Cópias das medições dessa pessoa |
+| `data/backups/ID/` | Cópias do banco dessa pessoa |
 
 As cópias ficam no mesmo disco dos bancos. Leve algumas para outro lugar. Guarde sempre `contas.db` junto: é ele que diz de quem é cada pasta.
 
@@ -134,11 +140,11 @@ sudo chown -R 1000:1000 ./data
 docker compose up -d
 ```
 
-Confira o ID antes de copiar: a cópia de uma pessoa na pasta de outra mistura as medições das duas. No próximo sync, os aparelhos dela percebem que o banco mudou e reenviam as medições que faltam. Uma medição excluída depois da cópia pode reaparecer. As outras pessoas não são afetadas.
+Confira o ID antes de copiar: a cópia de uma pessoa na pasta de outra mistura os dados das duas. No próximo sync, os aparelhos dela percebem que o banco mudou e reenviam o que falta. O que foi excluído depois da cópia pode reaparecer. As outras pessoas não são afetadas.
 
 ### Restaurar as contas
 
-Só é preciso se `contas.db` se perder ou estragar. Sem ele, cada pessoa ganharia uma conta nova e vazia ao entrar. Com o servidor parado, copie `data/backups/contas/NOME-DA-COPIA.db` para `data/contas.db`, apague `data/contas.db-wal` e `data/contas.db-shm`, acerte o dono com `chown` e suba. Todos precisam entrar de novo; as medições continuam nas pastas.
+Só é preciso se `contas.db` se perder ou estragar. Sem ele, cada pessoa ganharia uma conta nova e vazia ao entrar. Com o servidor parado, copie `data/backups/contas/NOME-DA-COPIA.db` para `data/contas.db`, apague `data/contas.db-wal` e `data/contas.db-shm`, acerte o dono com `chown` e suba. Todos precisam entrar de novo; os dados continuam nas pastas.
 
 ## Instalar o app
 
@@ -161,6 +167,17 @@ O app usa, nesta ordem:
 
 Defina `EXPO_PUBLIC_SERVER_URL` antes de compilar. No celular, `localhost` é o próprio celular: use o IP ou o nome do computador com a API. Para trocar de servidor em Ajustes, saia da conta antes.
 
+## API de sincronização
+
+Todas as rotas de `/api`, menos o login, exigem `Authorization: Bearer` com o token da sessão e só alcançam o banco da conta dela.
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/sync`, `POST /api/sync` | Medições. Uma edição feita sobre uma versão antiga volta como conflito |
+| `GET /api/items`, `POST /api/items` | Nome, lembretes, doses, semanas e pausas. Vale a última gravação que chega, e uma exclusão guarda só a marca |
+
+As duas usam o mesmo `database_id` e o mesmo contador de revisão. O `GET` recebe `after` e `limit` (até 500 por página), e o `POST`, até 100 alterações. Se o `database_id` enviado não for o do banco, a resposta é 409 e nada é gravado.
+
 ## Testes
 
 ```bash
@@ -173,11 +190,12 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 ## Limites
 
 - O login é só com Google e só no Android. Não há senha nem código por e-mail.
-- Cada pessoa vê só as próprias medições. Não há compartilhamento entre familiares.
+- Cada pessoa vê só os próprios dados. Não há compartilhamento entre familiares.
 - Quem administra o servidor consegue ler os bancos e as cópias de todos.
 - Não há tela para ver ou encerrar sessões nem para excluir uma conta. Uma sessão termina ao sair, ao retirar o e-mail da lista ou após 180 dias sem uso.
 - Para entrar, o servidor precisa alcançar o Google. Quem já entrou continua sincronizando sem isso.
-- O nome escrito em Ajustes, os lembretes de remédio, as doses marcadas, as semanas guiadas e as pausas ficam só no aparelho e não são sincronizados.
+- Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
+- Ligar ou desligar um lembrete de remédio vale para todos os aparelhos da pessoa. Os lembretes de medir (8h e 20h) são de cada aparelho.
 - No Android 12 ou mais novo, o sistema pode atrasar os lembretes. Para recebê-los na hora, abra Ajustes, "Avisos na hora certa", e permita alarmes para o PressãoViva.
 - Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.
 - O banco não é criptografado pelo app nem pelo servidor. A proteção é a do aparelho, do disco e da rede.
