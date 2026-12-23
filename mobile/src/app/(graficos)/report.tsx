@@ -111,7 +111,7 @@ export default function ReportScreen() {
                 O arquivo tem dados da sua saúde. Ele só vai para quem você escolher.
               </Text>
               {error ? <Banner tone="attention" title="O relatório não foi gerado" message={error} /> : null}
-              <GradientButton title={sharing ? "Preparando o PDF…" : "Compartilhar PDF"} loading={sharing} onPress={share} />
+              <GradientButton title={sharing ? "Preparando o PDF…" : "Compartilhar PDF"} loading={sharing} onPress={() => { void share(); }} />
               {Platform.OS === "web" ? (
                 <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
                   O navegador abre a janela de impressão. Nela, escolha “Salvar como PDF”.
