@@ -70,11 +70,15 @@ async function healthConnect(): Promise<HealthProvider> {
     },
     async requestAccess() {
       if (!await hc.initialize()) return false;
+      // Sem ela, só dá para ler os últimos 30 dias. É opcional: versões antigas não a têm e a pessoa pode negar.
+      const history = await hc.getFeatureStatus(hc.HealthConnectFeature.READ_HEALTH_DATA_HISTORY)
+        .then(status => status === hc.FeatureStatus.AVAILABLE, () => false);
       const granted = await hc.requestPermission([
         { accessType: 'read', recordType: 'BloodPressure' },
         { accessType: 'write', recordType: 'BloodPressure' },
         { accessType: 'read', recordType: 'HeartRate' },
         { accessType: 'write', recordType: 'HeartRate' },
+        ...(history ? [{ accessType: 'read', recordType: 'ReadHealthDataHistory' } as const] : []),
       ]);
       return has(granted, 'read') || has(granted, 'write');
     },

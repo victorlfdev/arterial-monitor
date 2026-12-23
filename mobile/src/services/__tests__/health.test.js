@@ -2,6 +2,8 @@ const { openDevice } = require('./support/device');
 
 const constants = {
   SdkAvailabilityStatus: { SDK_UNAVAILABLE: 1, SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED: 2, SDK_AVAILABLE: 3 },
+  HealthConnectFeature: { READ_HEALTH_DATA_HISTORY: 4 },
+  FeatureStatus: { UNAVAILABLE: 1, AVAILABLE: 2 },
   RecordingMethod: { RECORDING_METHOD_MANUAL_ENTRY: 3 },
   BloodPressureBodyPosition: { UNKNOWN: 0 },
   BloodPressureMeasurementLocation: { UNKNOWN: 0, LEFT_WRIST: 1, RIGHT_WRIST: 2, LEFT_UPPER_ARM: 3, RIGHT_UPPER_ARM: 4 },
@@ -18,7 +20,8 @@ function fakeHealthConnect() {
     setStatus: value => { status = value; },
     getSdkStatus: async () => status,
     initialize: async () => true,
-    requestPermission: async permissions => permissions,
+    getFeatureStatus: jest.fn(async () => 2),
+    requestPermission: jest.fn(async permissions => permissions),
     getGrantedPermissions: async () => ['BloodPressure', 'HeartRate'].flatMap(recordType => ['read', 'write'].map(accessType => ({ recordType, accessType }))),
     insertRecords: async records => records.map(record => {
       const { clientRecordId } = record.metadata;
@@ -108,6 +111,27 @@ describe('Health Connect', () => {
     expect(hc.store).toHaveLength(before);
     await device.local.deleteReading(readings[2].id);
     expect(await device.health.importReadings()).toBe(0);
+  });
+
+  test('pede a permissão de histórico só onde ela existe, e negá-la não impede conectar', async () => {
+    const hc = fakeHealthConnect();
+    const device = open('android', hc, NAME);
+    const history = { accessType: 'read', recordType: 'ReadHealthDataHistory' };
+    hc.requestPermission.mockImplementationOnce(async permissions => permissions.filter(item => item.recordType !== history.recordType));
+    expect(await device.health.connectHealth()).toBe(true);
+    expect(hc.getFeatureStatus).toHaveBeenCalledWith(4);
+    expect(hc.requestPermission.mock.lastCall[0]).toContainEqual(history);
+
+    hc.getFeatureStatus.mockResolvedValueOnce(1);
+    expect(await device.health.connectHealth()).toBe(true);
+    expect(hc.requestPermission.mock.lastCall[0]).not.toContainEqual(history);
+    hc.getFeatureStatus.mockRejectedValueOnce(new Error('versão antiga'));
+    expect(await device.health.connectHealth()).toBe(true);
+    expect(hc.requestPermission.mock.lastCall[0]).not.toContainEqual(history);
+
+    // Só o histórico, sem a pressão, não é uma conexão.
+    hc.requestPermission.mockResolvedValueOnce([history]);
+    expect(await device.health.connectHealth()).toBe(false);
   });
 
   test('sem permissão de histórico, tenta de novo só com os últimos 30 dias', async () => {
