@@ -38,14 +38,15 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Lembretes de medição e de remédios, com marcação das doses do dia
 - Meta semanal, sequência com pausa e conquistas de constância
 - Apple Saúde e Health Connect, opcionais
-- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família
+- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses, semanas, pausas e nome
 - Dados separados por conta no mesmo aparelho
 - 4 abas: Início, Histórico, Conquistas, Ajustes
 
 **Constraints:**
-- Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa não vê as medições de outra
+- Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa não vê os dados de outra
 - Sair da conta não apaga os dados dela do aparelho
-- Nome, lembretes, doses, semanas e pausas não são sincronizados
+- Ligar, desligar ou mudar um lembrete de remédio vale em todos os aparelhos da conta; os de medir são de cada aparelho
+- Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app é aberto aqui, com internet
 - Leitura por foto e apps de saúde não existem no navegador nem no Expo Go; lembretes não existem no navegador
 - O app não protege os dados além do que o aparelho e a rede já protegem, e não pode dizer o contrário
 

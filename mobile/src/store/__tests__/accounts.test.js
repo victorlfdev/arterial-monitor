@@ -26,16 +26,18 @@ let server;
 let ana;
 let bia;
 let scheduled;
+let permission;
+const alerts = () => [...scheduled.values()].map(({ identifier, trigger, content }) => [identifier, `${trigger.hour}:${trigger.minute}`, content.body.split('.')[0]]).sort();
 let google;
 let appState;
 
 /** Notificações do sistema: sobrevivem ao app, como no aparelho. */
 const notifications = () => ({
   setNotificationHandler: () => {}, setNotificationChannelAsync: async () => {},
-  getPermissionsAsync: async () => ({ granted: true }),
-  scheduleNotificationAsync: async request => { scheduled.set(request.identifier, request.content.body); },
+  getPermissionsAsync: async () => ({ granted: permission }),
+  scheduleNotificationAsync: async request => { scheduled.set(request.identifier, request); },
   cancelScheduledNotificationAsync: async id => { scheduled.delete(id); },
-  getAllScheduledNotificationsAsync: async () => [...scheduled.keys()].map(identifier => ({ identifier })),
+  getAllScheduledNotificationsAsync: async () => [...scheduled.values()],
   SchedulableTriggerInputTypes: { DAILY: 'daily' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
 });
 
@@ -86,6 +88,7 @@ beforeEach(() => {
   url = `http://familia-${++testNumber}`;
   serve({ [url]: server });
   scheduled = new Map();
+  permission = true;
   google = {
     next: null,
     configure: jest.fn(), hasPlayServices: jest.fn(async () => true), signOut: jest.fn(async () => null),
@@ -151,7 +154,7 @@ describe('entrar', () => {
     await waitFor(() => server.sessions.size === 0);
     expect([app.session(), app.registry(), app.state().account]).toEqual([null, null, null]);
     expect(google.signOut).toHaveBeenCalled();
-    expect(scheduled.get('medication-1')).toContain('Losartana');
+    expect(alerts()).toEqual([['medication-1', '8:0', 'Losartana']]);
   });
 
   test('conta que já tem arquivo aqui: abre o dela, sem perguntar, e avisa do que há no visitante', async () => {
@@ -265,7 +268,7 @@ test('duas pessoas seguidas no mesmo aparelho: medições, remédios, nome e lem
   // O mesmo id local (1), em outro arquivo.
   await app.state().saveReminder({ name: 'Remédio da Bia', hour: 8, minute: 0, enabled: true });
   await app.state().fetchReadings();
-  expect([...scheduled]).toEqual([['medication-1', expect.stringContaining('Remédio da Bia')]]);
+  expect(alerts()).toEqual([['medication-1', '8:0', 'Remédio da Bia']]);
   expect([stored(ana), stored(bia)]).toEqual([[111], [122]]);
   expect([ana.medications.includes('Remédio da Bia'), bia.medications.includes('Remédio da Ana')]).toEqual([false, false]);
 
@@ -273,11 +276,142 @@ test('duas pessoas seguidas no mesmo aparelho: medições, remédios, nome e lem
   await enter(app, ANA);
   expect([shown(app), app.state().profile.name]).toEqual([[111], 'Ana']);
   await waitFor(() => scheduled.size === 1);
-  expect([...scheduled]).toEqual([['medication-1', expect.stringContaining('Remédio da Ana')]]);
+  expect(alerts()).toEqual([['medication-1', '8:0', 'Remédio da Ana']]);
   await app.state().fetchReadings();
   expect([stored(ana), stored(bia)]).toEqual([[111], [122]]);
   // Cada token só apareceu com as medições da própria pessoa.
   expect(app.rows(fileOf(app, BIA)).map(row => row.systolic)).toEqual([122]);
+});
+
+describe('lembretes entre aparelhos da mesma conta', () => {
+  const KEY = '33333333-3333-4333-8333-333333333333';
+  const remote = (name, hour, extra) => ana.setItem('reminder', KEY, { name, hour, minute: 0, enabled: true, ...extra });
+
+  test('criado, mudado e excluído em outro aparelho: a tela e os avisos acompanham, sem refazer o que está certo', async () => {
+    remote('Losartana', 8);
+    const app = await start();
+    await enter(app, ANA);
+    await waitFor(() => scheduled.size === 1);
+    expect(alerts()).toEqual([['medication-1', '8:0', 'Losartana']]);
+    const request = scheduled.get('medication-1');
+    await app.state().fetchReadings();
+    await pause();
+    expect(scheduled.get('medication-1')).toBe(request);
+
+    remote('Losartana', 9);
+    ana.setItem('dose', `${KEY}|2020-01-01`, { name: 'Losartana', taken_at: '2020-01-01T12:00:00.000Z' });
+    ana.setItem('profile', 'profile', { name: 'Ana' });
+    ana.setItem('week', KEY, { started_on: '2026-12-20', ended_on: null });
+    ana.setItem('pause', '2026-12-20', {});
+    await app.state().fetchReadings();
+    await waitFor(() => alerts()[0][1] === '9:0');
+    expect(app.state()).toMatchObject({
+      reminders: [{ id: 1, hour: 9 }], doses: [{ hour: 9 }], dosesTaken: 1, profile: { name: 'Ana' }, week: { started_on: '2026-12-20' }, streakPauses: ['2026-12-20'],
+    });
+
+    remote('Losartana', 9, { enabled: false });
+    await app.state().fetchReadings();
+    await waitFor(() => scheduled.size === 0);
+    remote('Losartana', 9);
+    await app.state().fetchReadings();
+    await waitFor(() => scheduled.size === 1);
+    ana.setItem('reminder', KEY, null);
+    await app.state().fetchReadings();
+    await waitFor(() => scheduled.size === 0);
+    expect(app.state()).toMatchObject({ reminders: [], doses: [], dosesTaken: 1 });
+  });
+
+  test('o mesmo lembrete já feito aqui sem conta continua com um aviso só', async () => {
+    remote('LOSARTANA', 8);
+    const app = await start();
+    await app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
+    await app.state().toggleDose(app.state().doses[0].id);
+    await enter(app, ANA, async () => 'mine');
+    await waitFor(() => alerts()[0]?.[2] === 'LOSARTANA');
+    expect(alerts()).toEqual([['medication-1', '8:0', 'LOSARTANA']]);
+    expect(app.state()).toMatchObject({ reminders: [{ id: 1 }], doses: [{ takenAt: expect.any(String) }], pendingCount: 0 });
+    expect(ana.liveItems('dose').map(item => item.key)).toEqual([expect.stringContaining(KEY)]);
+  });
+
+  test('sem permissão neste aparelho: nada é agendado, e corrigir o horário vale para os outros', async () => {
+    permission = false;
+    remote('Losartana', 8);
+    const app = await start();
+    await enter(app, ANA);
+    await pause();
+    expect(scheduled.size).toBe(0);
+    await app.state().saveReminder({ id: 1, hour: 10 });
+    await waitFor(() => ana.liveItems('reminder')[0].data.hour === 10);
+    expect(ana.liveItems('reminder')[0].data.enabled).toBe(true);
+    // Um lembrete novo, que não tocaria em lugar nenhum ainda, continua exigindo a permissão.
+    await expect(app.state().saveReminder({ name: 'X', hour: 9, minute: 0, enabled: true })).rejects.toThrow('Ative as notificações');
+    await app.state().fetchReadings();
+    expect(ana.liveItems('reminder')).toHaveLength(1);
+    permission = true;
+    await app.state().restoreReminders();
+    expect(alerts()).toEqual([['medication-1', '10:0', 'Losartana']]);
+  });
+
+  test('criar um lembrete no meio de um sync não perde o aviso', async () => {
+    const app = await start();
+    await enter(app, ANA);
+    for (let hour = 1; hour < 12; hour++) {
+      void app.state().fetchReadings();
+      await app.state().saveReminder({ name: `R${hour}`, hour, minute: 0, enabled: true });
+    }
+    await app.state().fetchReadings();
+    await pause();
+    expect(scheduled.size).toBe(11);
+    await waitFor(() => ana.liveItems('reminder').length === 11);
+  });
+
+  test('a dose que a tela mostra sem marcar, já marcada em outro aparelho, não é desmarcada', async () => {
+    remote('Losartana', 12);
+    const app = await start();
+    await enter(app, ANA);
+    const { doseDay } = require('../../lib/dates');
+    ana.setItem('dose', `${KEY}|${doseDay(12, new Date())}`, { name: 'Losartana', taken_at: new Date().toISOString() });
+    await app.sync.fullSync(); // O banco já sabe; a tela ainda não.
+    expect(app.state().doses[0].takenAt).toBeNull();
+    await app.state().toggleDose(1);
+    expect(app.state().doses[0].takenAt).toEqual(expect.any(String));
+    await app.state().fetchReadings();
+    expect(ana.liveItems('dose')).toHaveLength(1);
+  });
+
+  test('de uma conta para outra, nada passa; o que falta enviar conta ao sair', async () => {
+    const app = await start();
+    await enter(app, ANA);
+    serve({});
+    await app.state().saveReminder({ name: 'Da Ana', hour: 8, minute: 0, enabled: true });
+    await app.state().toggleDose(1);
+    await app.state().setName('Ana');
+    await app.state().startWeek();
+    await app.state().togglePauseToday();
+    expect(await app.state().countUnsent()).toBe(5);
+    await app.state().signOut();
+    expect(app.state()).toMatchObject({ reminders: [], dosesTaken: 0, week: null, streakPauses: [], profile: { name: '' } });
+    serve({ [url]: server });
+    await enter(app, BIA);
+    expect(app.state()).toMatchObject({ reminders: [], dosesTaken: 0, week: null, streakPauses: [], profile: { name: '' } });
+    expect(bia.items.size).toBe(0);
+    await app.state().signOut();
+    await enter(app, ANA);
+    expect(['reminder', 'dose', 'profile', 'week', 'pause'].map(kind => ana.liveItems(kind).length)).toEqual([1, 1, 1, 1, 1]);
+    expect([await app.state().countUnsent(), bia.items.size]).toEqual([0, 0]);
+  });
+
+  test('desmarcar a pausa sem conta não apaga a pausa que a conta já tinha', async () => {
+    const { periodOf } = require('../../lib/readingStats');
+    const { day } = periodOf(new Date());
+    ana.setItem('pause', day, {});
+    const app = await start();
+    await app.state().togglePauseToday();
+    await app.state().togglePauseToday();
+    await app.state().setName('Ana');
+    await enter(app, ANA, async () => 'mine');
+    expect(app.state().streakPauses).toEqual([day]);
+  });
 });
 
 describe('sair', () => {

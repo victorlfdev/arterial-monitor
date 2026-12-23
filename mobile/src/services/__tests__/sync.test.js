@@ -44,7 +44,7 @@ describe('envio e recebimento', () => {
     server.requests = [];
     server.insert({ systolic: 150, diastolic: 90 });
     await other.sync.fullSync();
-    expect(server.requests.map(item => item.path)).toEqual(['/api/sync?after=230&limit=500']);
+    expect(server.requests.map(item => item.path)).toEqual(['/api/sync?after=230&limit=500', '/api/items?after=0&limit=500']);
     expect(await other.local.getAllReadings()).toHaveLength(231);
   });
 

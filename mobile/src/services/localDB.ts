@@ -1,9 +1,13 @@
 import * as SQLite from 'expo-sqlite';
 import { doseDay, parseInstant, toIsoInstant } from '../lib/dates';
 import { UserError } from '../lib/errors';
-import type { Account, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput } from '../types';
+import type { Account, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput } from '../types';
 import { activeAccount, readRegistry, writeRegistry, type Registry } from './account-files';
 import { createClientId } from './client-id';
+import {
+  applyItemResults, applyRemoteItems, countPendingItems, markItemDeleted, readPendingItems, settleDuplicates, unlinkItems,
+  type ItemPushResult, type PendingItem, type RemoteItem,
+} from './local-items';
 import { migrateLocalDatabase, writeRows, type LocalDatabase, type StoredReading } from './local-schema';
 
 interface OpenFile {
@@ -17,6 +21,7 @@ let opening: Promise<OpenFile> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let userChanges = 0;
 let readingsVersion = 0;
+let itemsVersion = 0;
 
 async function openFile(file: string): Promise<LocalDatabase> {
   const database = await SQLite.openDatabaseAsync(file);
@@ -82,6 +87,19 @@ export function getReadingsVersion(): number {
   return readingsVersion;
 }
 
+/** Como getReadingsVersion, para lembretes, doses, semanas, pausas e nome. */
+export function getItemsVersion(): number {
+  return itemsVersion;
+}
+
+/** Gravação de um item feita pela pessoa. */
+async function changeItems<T>(task: (db: LocalDatabase) => Promise<T>): Promise<T> {
+  const result = await transaction(task);
+  userChanges++;
+  itemsVersion++;
+  return result;
+}
+
 // ---------------------------------------------------------------- Medições
 
 const READING_COLUMNS =
@@ -97,10 +115,13 @@ export function getReading(id: number): Promise<Reading | null> {
     `SELECT ${READING_COLUMNS} FROM readings WHERE id = ? AND deleted_at IS NULL`, [id]))[0] ?? null);
 }
 
-/** Sem base_revision, a medição foi enviada no máximo a um servidor antigo: ainda falta neste. */
+/**
+ * Medições e itens que faltam no servidor. Sem base_revision, a medição foi enviada no máximo a
+ * um servidor antigo: ainda falta neste.
+ */
 export function getPendingCount(): Promise<number> {
   return withDatabase(async db => (await db.getAllAsync<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM readings WHERE synced_at IS NULL OR base_revision IS NULL'))[0].count);
+    'SELECT COUNT(*) AS count FROM readings WHERE synced_at IS NULL OR base_revision IS NULL'))[0].count + await countPendingItems(db));
 }
 
 const MAX_TEXT_LENGTH = 2000;
@@ -184,7 +205,7 @@ export async function deleteReading(id: number): Promise<void> {
 
 // ---------------------------------------------------------------- Metadados
 
-export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'last_sync' | 'profile_name' | 'health_connected' | 'account';
+export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'items_cursor' | 'last_sync' | 'profile_name' | 'health_connected' | 'account';
 
 async function readMeta(db: LocalDatabase, key: MetaKey): Promise<string | null> {
   return (await db.getAllAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [key]))[0]?.value ?? null;
@@ -205,11 +226,13 @@ export function setMeta(key: MetaKey, value: string | null): Promise<void> {
 
 // ---------------------------------------------------------------- Arquivos por conta
 
-/** Desfaz os vínculos com um banco do servidor sem tocar nas medições; o próximo pull casa por client_id. */
+/** Desfaz os vínculos com um banco do servidor sem tocar nos dados; o próximo pull casa por client_id e por key. */
 async function unlink(db: LocalDatabase): Promise<void> {
   await db.runAsync('UPDATE readings SET server_id = NULL, base_json = CASE WHEN base_revision IS NULL THEN base_json END, base_revision = NULL, sync_error = NULL');
   await writeMeta(db, 'cursor', '0');
   await writeMeta(db, 'linking', '1');
+  await unlinkItems(db);
+  await writeMeta(db, 'items_cursor', '0');
 }
 
 async function readOwner(db: LocalDatabase): Promise<Account | null> {
@@ -227,6 +250,8 @@ async function writeOwner(db: LocalDatabase, account: Account): Promise<void> {
         await writeMeta(db, 'database_id', null);
       }
       await writeMeta(db, 'last_sync', null);
+      // Exclusões feitas sem conta não dizem respeito ao que a conta já tinha.
+      await db.runAsync('DELETE FROM item_base');
     }
     await writeMeta(db, 'account', JSON.stringify(account));
   });
@@ -280,6 +305,7 @@ export function activateFile(next: Registry, commit: () => Promise<void>): Promi
     opening = Promise.resolve({ db, file: next.active, account });
     userChanges++;
     readingsVersion++;
+    itemsVersion++;
     if (!same) await previous?.db.closeAsync().catch(() => {});
     if (!account) return;
     try {
@@ -310,7 +336,7 @@ export function summarizeFile(file: string): Promise<FileSummary> {
         EXISTS (SELECT 1 FROM medication_reminders) OR EXISTS (SELECT 1 FROM medication_doses)
           OR EXISTS (SELECT 1 FROM measurement_weeks) OR EXISTS (SELECT 1 FROM streak_pauses)
           OR EXISTS (SELECT 1 FROM medications_cache WHERE pending = 1)
-          OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name') AS other`);
+          OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name' AND value <> '') AS other`);
       return { readings: row.readings, other: !!row.other };
     } finally {
       if (db !== current.db) await db.closeAsync().catch(() => {});
@@ -421,10 +447,11 @@ function rowsByClientId(db: LocalDatabase, clientIds: string[]): Promise<StoredR
     'SELECT * FROM readings WHERE client_id IN (SELECT value FROM json_each(?))', [JSON.stringify(clientIds)]);
 }
 
-export function getSyncState(): Promise<{ databaseId: string | null; cursor: number }> {
+export function getSyncState(): Promise<{ databaseId: string | null; cursor: number; itemsCursor: number }> {
   return withDatabase(async db => ({
     databaseId: await readMeta(db, 'database_id'),
     cursor: Number(await readMeta(db, 'cursor')) || 0,
+    itemsCursor: Number(await readMeta(db, 'items_cursor')) || 0,
   }));
 }
 
@@ -534,6 +561,25 @@ export function applyPushResults(sent: StoredReading[], results: PushResult[]): 
   });
 }
 
+/** Aplica uma página de itens e avança o cursor deles na mesma transação. */
+export async function applyRemoteItemsPage(page: { rows: RemoteItem[]; next: number; hasMore: boolean }): Promise<void> {
+  const changed = await transaction(async db => {
+    const applied = await applyRemoteItems(db, page.rows);
+    const settled = !page.hasMore && await settleDuplicates(db);
+    await writeMeta(db, 'items_cursor', String(page.next));
+    return applied || settled;
+  });
+  if (changed) itemsVersion++;
+}
+
+export function getPendingItems(after: PendingItem | null, limit: number): Promise<PendingItem[]> {
+  return withDatabase(db => readPendingItems(db, after, limit));
+}
+
+export function applyItemPushResults(sent: PendingItem[], results: ItemPushResult[]): Promise<{ accepted: number; rejected: number }> {
+  return transaction(db => applyItemResults(db, sent, results));
+}
+
 // ---------------------------------------------------------------- Medicamentos
 
 const DEFAULT_MEDICATIONS = ['Losartana', 'Enalapril', 'Atenolol', 'Hidroclorotiazida', 'Amlodipina', 'Outro'];
@@ -594,7 +640,7 @@ export function getDoses(now: Date): Promise<DoseToday[]> {
   return withDatabase(async db =>
     (await db.getAllAsync<ReminderRow & { takenAt: string | null }>(
       `SELECT r.id, r.name, r.hour, r.minute, r.enabled, d.taken_at AS takenAt FROM medication_reminders r
-       LEFT JOIN medication_doses d ON d.reminder_id = r.id AND d.day = CASE WHEN r.hour < 4 THEN ? ELSE ? END
+       LEFT JOIN medication_doses d ON d.reminder_key = r.key AND d.day = CASE WHEN r.hour < 4 THEN ? ELSE ? END
        ORDER BY r.hour, r.minute, r.name`, [doseDay(0, now), doseDay(4, now)]))
       .map(row => ({ ...row, enabled: !!row.enabled })));
 }
@@ -603,62 +649,98 @@ export function getDosesTaken(): Promise<number> {
   return withDatabase(async db => (await db.getAllAsync<{ count: number }>('SELECT COUNT(*) AS count FROM medication_doses'))[0].count);
 }
 
-export async function saveReminder(input: Omit<MedicationReminder, 'id'> & { id?: number }): Promise<MedicationReminder> {
-  const name = cleanName(input.name, 'do remédio');
-  if (!integerBetween(input.hour, 0, 23) || !integerBetween(input.minute, 0, 59)) throw new UserError('Horário de lembrete inválido.');
-  const values = [name, input.hour, input.minute, input.enabled ? 1 : 0];
-  const id = await withDatabase(async db => {
-    if (input.id == null) {
-      return (await db.runAsync('INSERT INTO medication_reminders (name, hour, minute, enabled) VALUES (?, ?, ?, ?)', values)).lastInsertRowId;
-    }
-    const result = await db.runAsync('UPDATE medication_reminders SET name = ?, hour = ?, minute = ?, enabled = ? WHERE id = ?', [...values, input.id]);
-    if (!result.changes) throw new UserError('Lembrete não encontrado.');
-    return input.id;
+/** Cria (sem id) ou edita um lembrete. Na edição, os campos ausentes ficam como estão. */
+export async function saveReminder(input: ReminderInput): Promise<MedicationReminder> {
+  return changeItems(async db => {
+    const existing = input.id == null ? undefined : await readReminder(db, input.id);
+    if (input.id != null && !existing) throw new UserError('Lembrete não encontrado.');
+    const given = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
+    const data = { ...existing, ...given } as MedicationReminder;
+    const name = cleanName(data.name, 'do remédio');
+    if (!integerBetween(data.hour, 0, 23) || !integerBetween(data.minute, 0, 59)) throw new UserError('Horário de lembrete inválido.');
+    const values = [name, data.hour, data.minute, data.enabled ? 1 : 0];
+    const id = existing?.id ?? (await db.runAsync(
+      'INSERT INTO medication_reminders (name, hour, minute, enabled, key) VALUES (?, ?, ?, ?, ?)', [...values, createClientId()])).lastInsertRowId;
+    if (existing) await db.runAsync('UPDATE medication_reminders SET name = ?, hour = ?, minute = ?, enabled = ? WHERE id = ?', [...values, id]);
+    return { id, name, hour: data.hour, minute: data.minute, enabled: !!data.enabled };
   });
-  return { id, name, hour: input.hour, minute: input.minute, enabled: input.enabled };
+}
+
+async function readReminder(db: LocalDatabase, id: number): Promise<MedicationReminder | undefined> {
+  const [row] = await db.getAllAsync<ReminderRow>('SELECT id, name, hour, minute, enabled FROM medication_reminders WHERE id = ?', [id]);
+  return row && { ...row, enabled: !!row.enabled };
+}
+
+export function getReminder(id: number): Promise<MedicationReminder | undefined> {
+  return withDatabase(db => readReminder(db, id));
 }
 
 /** As doses já marcadas continuam no histórico. */
 export async function deleteReminder(id: number): Promise<void> {
-  await withDatabase(db => db.runAsync('DELETE FROM medication_reminders WHERE id = ?', [id]));
-}
-
-export async function toggleDose(reminderId: number, now: Date): Promise<void> {
-  await transaction(async db => {
-    const [reminder] = await db.getAllAsync<{ hour: number }>('SELECT hour FROM medication_reminders WHERE id = ?', [reminderId]);
-    if (!reminder) throw new UserError('Lembrete não encontrado.');
-    const day = doseDay(reminder.hour, now);
-    const removed = await db.runAsync('DELETE FROM medication_doses WHERE reminder_id = ? AND day = ?', [reminderId, day]);
-    if (removed.changes) return;
-    await db.runAsync(
-      'INSERT INTO medication_doses (reminder_id, day, taken_at, name) SELECT id, ?, ?, name FROM medication_reminders WHERE id = ?',
-      [day, now.toISOString(), reminderId]);
+  await changeItems(async db => {
+    const [reminder] = await db.getAllAsync<{ key: string }>('SELECT key FROM medication_reminders WHERE id = ?', [id]);
+    if (!reminder) return;
+    await db.runAsync('DELETE FROM medication_reminders WHERE id = ?', [id]);
+    await markItemDeleted(db, 'reminder', reminder.key);
   });
 }
 
-// ---------------------------------------------------------------- Semanas e pausas
+/** Marca ou desmarca a dose que vale agora. Repetir não muda nada: a hora da primeira marcação fica. */
+export async function setDose(reminderId: number, taken: boolean, now: Date): Promise<void> {
+  await changeItems(async db => {
+    const [reminder] = await db.getAllAsync<{ hour: number; key: string }>('SELECT hour, key FROM medication_reminders WHERE id = ?', [reminderId]);
+    if (!reminder) throw new UserError('Lembrete não encontrado.');
+    const day = doseDay(reminder.hour, now);
+    if (taken) {
+      await db.runAsync(
+        `INSERT INTO medication_doses (reminder_key, day, taken_at, name)
+         SELECT key, ?, ?, name FROM medication_reminders WHERE id = ? ON CONFLICT(reminder_key, day) DO NOTHING`,
+        [day, now.toISOString(), reminderId]);
+      return;
+    }
+    const removed = await db.runAsync('DELETE FROM medication_doses WHERE reminder_key = ? AND day = ?', [reminder.key, day]);
+    if (removed.changes) await markItemDeleted(db, 'dose', `${reminder.key}|${day}`);
+  });
+}
 
+// ---------------------------------------------------------------- Semanas, pausas e nome
+
+/** Da mais recente para a mais antiga, na mesma ordem em todos os aparelhos. */
 export function getWeeks(): Promise<MeasurementWeek[]> {
-  return withDatabase(db => db.getAllAsync<MeasurementWeek>('SELECT id, started_on, ended_on FROM measurement_weeks ORDER BY id DESC'));
+  return withDatabase(db => db.getAllAsync<MeasurementWeek>(
+    'SELECT id, started_on, ended_on FROM measurement_weeks ORDER BY started_on DESC, ended_on IS NOT NULL, ended_on DESC, key'));
 }
 
 export async function insertWeek(startedOn: string): Promise<void> {
-  await withDatabase(db => db.runAsync('INSERT INTO measurement_weeks (started_on) VALUES (?)', [startedOn]));
+  await changeItems(db => db.runAsync('INSERT INTO measurement_weeks (started_on, key) VALUES (?, ?)', [startedOn, createClientId()]));
 }
 
 export async function closeWeek(id: number, endedOn: string): Promise<void> {
-  await withDatabase(db => db.runAsync('UPDATE measurement_weeks SET ended_on = ? WHERE id = ? AND ended_on IS NULL', [endedOn, id]));
+  await changeItems(db => db.runAsync('UPDATE measurement_weeks SET ended_on = ? WHERE id = ? AND ended_on IS NULL', [endedOn, id]));
 }
 
 export function getStreakPauses(): Promise<string[]> {
   return withDatabase(async db => (await db.getAllAsync<{ day: string }>('SELECT day FROM streak_pauses ORDER BY day')).map(row => row.day));
 }
 
-export async function toggleStreakPause(day: string): Promise<void> {
-  await transaction(async db => {
+export async function setStreakPause(day: string, paused: boolean): Promise<void> {
+  await changeItems(async db => {
+    if (paused) {
+      await db.runAsync('INSERT INTO streak_pauses (day) VALUES (?) ON CONFLICT(day) DO NOTHING', [day]);
+      return;
+    }
     const removed = await db.runAsync('DELETE FROM streak_pauses WHERE day = ?', [day]);
-    if (!removed.changes) await db.runAsync('INSERT INTO streak_pauses (day) VALUES (?)', [day]);
+    if (removed.changes) await markItemDeleted(db, 'pause', day);
   });
+}
+
+export async function getProfileName(): Promise<string> {
+  return await getMeta('profile_name') ?? '';
+}
+
+/** Vazio é um nome apagado de propósito e sincroniza; sem a linha, o nome nunca foi preenchido aqui. */
+export async function setProfileName(name: string): Promise<void> {
+  await changeItems(db => writeMeta(db, 'profile_name', name));
 }
 
 // ---------------------------------------------------------------- Vínculos com o app de saúde

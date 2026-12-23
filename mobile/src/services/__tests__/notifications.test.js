@@ -76,11 +76,59 @@ test('reabrir o app refaz os avisos, menos o que ainda pode estar atrasado', asy
   await service.scheduleMedicationReminder(reminder);
   await service.setMeasurementReminder('morning', true);
   mockNative.scheduleNotificationAsync.mockClear();
-  await service.restoreMedicationReminders([reminder], new Date(2026, 0, 2, 0, 10));
+  await service.restoreMedicationReminders([reminder], { renew: true, now: new Date(2026, 0, 2, 0, 10) });
   expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['reading-morning']);
   mockNative.scheduleNotificationAsync.mockClear();
-  await service.restoreMedicationReminders([reminder], new Date(2026, 0, 2, 8, 20));
+  await service.restoreMedicationReminders([reminder], { renew: true, now: new Date(2026, 0, 2, 8, 20) });
   expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['medication-3']);
+});
+
+test('depois do sync: o que está certo não é tocado; hora ou nome mudados são refeitos mesmo na hora de tocar', async () => {
+  const reminder = { id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true };
+  const other = { id: 4, name: 'Metformina', hour: 8, minute: 0, enabled: true };
+  await service.scheduleMedicationReminder(reminder);
+  await service.scheduleMedicationReminder(other);
+  mockNative.scheduleNotificationAsync.mockClear();
+  const now = new Date(2026, 0, 2, 8, 5);
+  await service.restoreMedicationReminders([reminder, other], { now });
+  expect(mockNative.scheduleNotificationAsync).not.toHaveBeenCalled();
+  await service.restoreMedicationReminders([{ ...reminder, minute: 30 }, { ...other, name: 'Glifage' }], { now });
+  expect(scheduled.get('medication-3').trigger).toMatchObject({ hour: 8, minute: 30 });
+  expect(scheduled.get('medication-4').content.body).toContain('Glifage');
+  // Também na abertura do app: hora diferente não é um aviso atrasado.
+  await service.restoreMedicationReminders([{ ...reminder, minute: 45 }], { renew: true, now });
+  expect([...scheduled].map(([id, item]) => [id, item.trigger.minute])).toEqual([['medication-3', 45]]);
+});
+
+test('reconhece o agendamento como o iOS o devolve', async () => {
+  const reminder = { id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true };
+  await service.scheduleMedicationReminder(reminder);
+  scheduled.get('medication-3').trigger = { type: 'calendar', repeats: true, dateComponents: { hour: 8, minute: 0 } };
+  mockNative.scheduleNotificationAsync.mockClear();
+  await service.restoreMedicationReminders([reminder]);
+  expect(mockNative.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+test('um aviso que falha não deixa os outros sem agendar, e restaurar nunca pede permissão', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const reminders = [3, 4].map(id => ({ id, name: `R${id}`, hour: 8, minute: 0, enabled: true }));
+  mockNative.scheduleNotificationAsync.mockRejectedValueOnce(new Error('denied'));
+  await service.restoreMedicationReminders(reminders);
+  expect([...scheduled.keys()]).toEqual(['medication-4']);
+  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false });
+  await service.restoreMedicationReminders(reminders);
+  expect(mockNative.requestPermissionsAsync).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+test('pedir permissão distingue recusar agora de já estar bloqueado', async () => {
+  mockNative.requestPermissionsAsync.mockResolvedValue({ granted: false });
+  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
+  expect(await service.askPermission()).toBe('denied');
+  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: false });
+  expect(await service.askPermission()).toBe('blocked');
+  mockNative.requestPermissionsAsync.mockResolvedValue({ granted: true });
+  expect(await service.askPermission()).toBe('granted');
 });
 
 test('na web nada lança e nada é prometido', async () => {

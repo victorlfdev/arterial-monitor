@@ -228,6 +228,70 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     expect((await api(server, 'GET', '/api/readings', undefined, BIA)).data.map(row => row.systolic)).toEqual([140]);
   });
 
+  test('lembretes, doses, semanas, pausas e nome: vão, voltam, mudam, são excluídos e não cruzam contas', async () => {
+    const server = await startServer();
+    const at = new Date(2026, 11, 22, 12);
+    const a = openDevice(undefined, { server });
+    const b = openDevice(undefined, { server });
+    // Uma espera entre contas diferentes: veja support/device.
+    await b.local.getReminders();
+    const bia = openDevice(undefined, { server, session: server.sessions[BIA] });
+    const sync = async (...devices) => { for (const device of devices) expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 }); };
+    const view = async ({ local }) => ({
+      doses: (await local.getDoses(at)).map(({ id, ...dose }) => dose), taken: await local.getDosesTaken(), name: await local.getProfileName(),
+      weeks: (await local.getWeeks()).map(({ id, ...week }) => week), pauses: await local.getStreakPauses(), pending: await local.getPendingCount(),
+    });
+    const reminder = { name: 'Ácido "fólico" & cia\n5 mg \\', hour: 8, minute: 0, enabled: true };
+    const onA = await a.local.saveReminder(reminder);
+    const onB = await b.local.saveReminder({ ...reminder, name: reminder.name.toLowerCase() });
+    await a.local.setDose(onA.id, true, at);
+    await b.local.setDose(onB.id, true, new Date(2026, 11, 21, 12));
+    await a.local.insertWeek('2026-12-18');
+    await b.local.insertWeek('2026-12-20');
+    await a.local.setStreakPause('2026-12-19', true);
+    await a.local.setProfileName('Ana "Zê"');
+    await measure(a, 120);
+    await sync(a, b, a, bia);
+    expect(await view(b)).toEqual(await view(a));
+    expect(await view(a)).toMatchObject({
+      doses: [{ hour: 8, enabled: true, takenAt: at.toISOString() }], taken: 2, name: 'Ana "Zê"', pauses: ['2026-12-19'], pending: 0,
+      weeks: [{ started_on: '2026-12-20', ended_on: null }, { started_on: '2026-12-18', ended_on: '2026-12-20' }],
+    });
+    expect(await view(bia)).toEqual({ doses: [], taken: 0, name: '', weeks: [], pauses: [], pending: 0 });
+
+    const [{ id }] = await b.local.getReminders();
+    await b.local.saveReminder({ id, hour: 9, enabled: false });
+    await b.local.setDose(id, false, at);
+    await b.local.setStreakPause('2026-12-19', false);
+    await b.local.setProfileName('');
+    await measure(b, 130);
+    await sync(b, a);
+    expect(await view(a)).toEqual(await view(b));
+    expect(await view(a)).toMatchObject({ doses: [{ hour: 9, enabled: false, takenAt: null }], taken: 1, name: '', pauses: [] });
+    await a.local.deleteReminder(onA.id);
+    await sync(a, b);
+    expect(await b.local.getReminders()).toEqual([]);
+    expect([await values(a), await values(b)]).toEqual([[120, 130], [120, 130]]);
+    // Tudo confirmado: o próximo sync não envia nada.
+    const { latest_revision: revision } = await api(server, 'GET', '/api/items');
+    await sync(a, b);
+    expect((await api(server, 'GET', '/api/items')).latest_revision).toBe(revision);
+  });
+
+  test('itens: trocar de servidor reenvia tudo, e mais de um lote sobe inteiro', async () => {
+    const [first, second] = [await startServer(), await startServer()];
+    const device = openDevice(undefined, { server: first });
+    const { id } = await device.local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
+    for (let day = 1; day <= 230; day++) await device.local.setDose(id, true, new Date(2026, 0, day, 12));
+    expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
+    device.connect(second.url, second.sessions[ANA].token);
+    expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
+    expect(await device.local.getPendingCount()).toBe(0);
+    const other = openDevice(undefined, { server: second });
+    expect(await other.sync.fullSync()).toMatchObject({ status: 'ok' });
+    expect([await other.local.getDosesTaken(), (await other.local.getReminders()).length]).toEqual([230, 1]);
+  }, 30000);
+
   test('login, teste de endereço e saída falam a mesma língua', async () => {
     const server = await startServer();
     const device = openDevice(undefined, { server });

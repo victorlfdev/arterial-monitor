@@ -20,7 +20,7 @@ A versão web só sincroniza se a origem dela estiver em `CORS_ORIGINS` no servi
 
 ### Login com Google
 
-Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
+Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. Com conta, sincronizam medições, lembretes de remédio, doses, semanas guiadas, pausas e nome; os lembretes de medir são de cada aparelho. Só as medições sincronizam com um servidor anterior ao 2.1.0. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
 
 - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` é lida na compilação e é o ID do cliente do tipo **Web**, não o do Android.
 - O cliente do tipo Android precisa do pacote `com.pressaoarterial.app` e do SHA-1 do certificado que assina **este** APK. O de desenvolvimento e o de produção costumam ser diferentes. Um SHA-1 errado aparece como `DEVELOPER_ERROR`.

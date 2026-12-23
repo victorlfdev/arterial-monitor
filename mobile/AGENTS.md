@@ -29,14 +29,19 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 
 ## Dados
 
-- **Local primeiro.** A medição é gravada no SQLite do aparelho e só então confirmada na tela; o sync roda em segundo plano. `addReading`, `updateReading` e `deleteReading` já o disparam.
-- **Um arquivo SQLite por conta.** `src/services/account-files.ts` guarda no AsyncStorage qual arquivo é de quem e qual está em uso; o visitante começa em `bp-monitor.db`. O próprio arquivo também anota a dona (`meta.account`). As medições de uma conta nunca passam para outra; só o arquivo do visitante pode virar o de uma conta, e só se a pessoa disser que é dela.
+- **Local primeiro.** A medição é gravada no SQLite do aparelho e só então confirmada na tela; o sync roda em segundo plano. As ações do store que gravam já o disparam.
+- **Um arquivo SQLite por conta.** `src/services/account-files.ts` guarda no AsyncStorage qual arquivo é de quem e qual está em uso; o visitante começa em `bp-monitor.db`. O próprio arquivo também anota a dona (`meta.account`). Os dados de uma conta nunca passam para outra; só o arquivo do visitante pode virar o de uma conta, e só se a pessoa disser que é dela.
 - **Troca de conta** (`src/store/useAppStore.ts`, `src/services/account.ts`): para o sync, espera o que está em curso e só então troca. Todo código que lê ou grava dados fora de `localDB` roda dentro de `usingData()` (`src/services/data-gate.ts`), inteiro, da primeira leitura ao último `set`. Estado novo em memória que seja de uma pessoa precisa ser zerado em `clearData()` ou `stopSync()`.
 - Tela que recebe um `id` usa `useOwnerChanged()`: os ids locais se repetem entre contas.
 - **Sessão** (`src/services/session.ts`): endereço, token e conta em um só valor no SecureStore. O token só vai ao endereço que o criou, e o sync só roda se a conta da sessão for a dona do arquivo. Falha ao ler não apaga nada nem troca de arquivo.
-- **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração. Ela roda em uma transação e não pode perder medições. Não altere migrações já publicadas.
+- **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração. Ela roda em uma transação e não pode perder dados. Não altere migrações já publicadas.
 - **Sync por revisão** (`src/services/sync.ts`): baixa o que mudou depois do cursor e então envia as pendências com a `base_revision`. Conflitos são mesclados por campo, e exclusões também sincronizam.
-- `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar medições, e o app reenvia o que há no arquivo da conta.
+- **Itens** (`src/services/local-items.ts`): lembretes, doses, semanas, pausas e nome sincronizam por `/api/items` como `{ kind, key, data }`, item inteiro, depois das medições e com cursor próprio (`items_cursor`). `item_base` guarda a última versão que o servidor tem; a pendência é a diferença entre ela e a tabela local, não uma marca. Ao excluir, chame `markItemDeleted`, mesmo o que nunca subiu.
+- `key` identifica lembretes e semanas em todos os aparelhos; o `id` do lembrete é local e dá nome ao aviso agendado. Doses apontam para a `key` e podem ser de um lembrete que não existe aqui.
+- Itens iguais criados em dois aparelhos só são unidos se o daqui nunca subiu (`settleDuplicates`). Um servidor sem `/api/items` (404) não é erro.
+- **Avisos de remédio**: só o store agenda e cancela, um por vez (`withReminders`). Depois de cada sync, `restoreMedicationReminders` compara com o que está no sistema e só mexe no que mudou: refazer um aviso perto da hora pode perder o de hoje. O sync nunca pede permissão; sem ela, mostre `BlockedNotice`.
+- Marcar dose ou pausa grava o estado que a pessoa escolheu na tela, nunca o inverso do que estiver no banco.
+- `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar dados, e o app reenvia o que há no arquivo da conta.
 - `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes.
 - `medication_used` nulo significa "não informado", não "não tomou".
 - Datas gravadas em UTC ISO. Contas por dia usam o horário local (`src/lib/dates.ts`); a madrugada, até 4h, conta como noite do dia anterior.

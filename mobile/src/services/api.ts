@@ -1,4 +1,5 @@
 import type { Account } from '../types';
+import { ITEM_KINDS, type ItemData, type ItemKind, type ItemPushResult, type RemoteItem } from './local-items';
 import type { PushResult, RemoteReading, SyncFields } from './localDB';
 
 export interface Connection {
@@ -61,7 +62,7 @@ async function request(connection: Connection, path: string, body?: unknown): Pr
       });
       text = await response.text();
     } catch (cause) {
-      throw new ApiError('offline', 'Sem conexão com o servidor. Suas medições estão salvas neste aparelho.', { cause });
+      throw new ApiError('offline', 'Sem conexão com o servidor. Seus dados estão salvos neste aparelho.', { cause });
     }
     let data: Json | null = null;
     try {
@@ -124,25 +125,30 @@ export async function checkHealth(url: string): Promise<void> {
   if (typeof status !== 'string') invalidResponse();
 }
 
-export interface PullPage {
+export interface Page<T> {
   databaseId: string;
   latestRevision: number;
-  rows: RemoteReading[];
+  rows: T[];
   next: number;
   hasMore: boolean;
 }
 
-export async function pullPage(connection: Connection, after: number, limit = 500): Promise<PullPage> {
-  const data = await request(connection, `/api/sync?after=${after}&limit=${limit}`);
+async function requestPage(connection: Connection, route: 'sync' | 'items', after: number, limit: number): Promise<Page<unknown>> {
+  const data = await request(connection, `/api/${route}?after=${after}&limit=${limit}`);
   if (typeof data.database_id !== 'string' || !data.database_id || !Array.isArray(data.data) ||
       !Number.isSafeInteger(data.latest_revision) || !Number.isSafeInteger(data.next)) return invalidResponse();
   return {
     databaseId: data.database_id,
     latestRevision: data.latest_revision as number,
-    rows: data.data.map(checkRemoteReading),
+    rows: data.data,
     next: data.next as number,
     hasMore: data.has_more === true,
   };
+}
+
+export async function pullPage(connection: Connection, after: number, limit = 500): Promise<Page<RemoteReading>> {
+  const page = await requestPage(connection, 'sync', after, limit);
+  return { ...page, rows: page.rows.map(checkRemoteReading) };
 }
 
 export type SyncChange =
@@ -161,6 +167,64 @@ export async function pushChanges(connection: Connection, databaseId: string, ch
     if (!['ok', 'conflict', 'deleted'].includes(result.status)) return invalidResponse();
     if (checkRemoteReading(result.reading).client_id !== change.client_id) return invalidResponse();
     return result;
+  });
+}
+
+const UUID = '[a-f\\d]{8}(?:-[a-f\\d]{4}){3}-[a-f\\d]{12}';
+const DAY = '\\d{4}-\\d{2}-\\d{2}';
+const isDay = (value: unknown) => typeof value === 'string' && new RegExp(`^${DAY}$`).test(value) && Number.isFinite(Date.parse(value));
+const isUpTo = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
+const isName = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+
+const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => boolean }> = {
+  profile: { key: /^profile$/, isData: data => typeof data.name === 'string' },
+  reminder: {
+    key: new RegExp(`^${UUID}$`),
+    isData: data => isName(data.name) && isUpTo(data.hour, 23) && isUpTo(data.minute, 59) && typeof data.enabled === 'boolean',
+  },
+  dose: {
+    key: new RegExp(`^${UUID}\\|${DAY}$`),
+    isData: data => isName(data.name) && typeof data.taken_at === 'string' && Number.isFinite(Date.parse(data.taken_at)),
+  },
+  week: { key: new RegExp(`^${UUID}$`), isData: data => isDay(data.started_on) && (data.ended_on === null || isDay(data.ended_on)) },
+  pause: { key: new RegExp(`^${DAY}$`), isData: () => true },
+};
+
+/** Um aviso com nome ou hora errados é pior do que nenhum: o que não for reconhecido não entra. */
+function checkRemoteItem(value: unknown): RemoteItem {
+  const item = value as (RemoteItem & { deleted?: unknown }) | null;
+  const rules = item && ITEM_RULES[item.kind];
+  const valid = rules && typeof item.key === 'string' && rules.key.test(item.key) && Number.isSafeInteger(item.revision) &&
+    typeof item.updated_at === 'string' && (item.deleted === true || (!!item.data && typeof item.data === 'object' && rules.isData(item.data)));
+  if (!valid) return invalidResponse();
+  return { kind: item.kind, key: item.key, data: item.deleted ? null : item.data, updated_at: item.updated_at, revision: item.revision };
+}
+
+export async function pullItemsPage(connection: Connection, after: number, limit = 500): Promise<Page<RemoteItem>> {
+  const page = await requestPage(connection, 'items', after, limit);
+  // Tipos de uma versão mais nova do app não atrapalham os que esta conhece.
+  const known = page.rows.filter(row => {
+    const kind = (row as { kind?: unknown } | null)?.kind;
+    return typeof kind !== 'string' || (ITEM_KINDS as readonly string[]).includes(kind);
+  });
+  return { ...page, rows: known.map(checkRemoteItem) };
+}
+
+export type ItemChange = { op: 'upsert'; kind: ItemKind; key: string; data: ItemData } | { op: 'delete'; kind: ItemKind; key: string };
+
+/** Envia até 100 itens. As respostas vêm na mesma ordem. */
+export async function pushItems(connection: Connection, databaseId: string, changes: ItemChange[]): Promise<ItemPushResult[]> {
+  const { results } = await request(connection, '/api/items', { database_id: databaseId, changes });
+  if (!Array.isArray(results) || results.length !== changes.length) return invalidResponse();
+  return results.map((result: { kind: string; key: string; status: string; error?: string; item?: unknown } | null, index): ItemPushResult => {
+    const { op, kind, key } = changes[index];
+    if (result?.kind !== kind || result.key !== key) return invalidResponse();
+    if (result.status === 'invalid') return { kind, key, status: 'invalid', error: result.error };
+    if (result.status !== 'ok') return invalidResponse();
+    if (op === 'delete') return { kind, key, status: 'ok', item: null };
+    const item = checkRemoteItem(result.item);
+    if (item.kind !== kind || item.key !== key || !item.data) return invalidResponse();
+    return { kind, key, status: 'ok', item };
   });
 }
 

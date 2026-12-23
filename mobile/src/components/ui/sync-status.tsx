@@ -21,16 +21,16 @@ export function SyncStatus() {
   const colors = useAppColors();
   const type = useType();
 
-  // Sem conta, nada espera envio: o aparelho é o lugar das medições.
-  const waiting = account && pending > 0 ? (pending === 1 ? "1 medição espera envio." : `${pending} medições esperam envio.`) : "";
+  // Sem conta, nada espera envio: o aparelho é o lugar dos dados.
+  const waiting = account && pending > 0 ? (pending === 1 ? "1 alteração espera envio." : `${pending} alterações esperam envio.`) : "";
   const last = when(lastSync);
   const looks: Record<typeof status, { icon: IconName; color: string; title: string; detail: string; retry: boolean }> = {
     idle: { icon: "cloud-done", color: colors.secondaryLabel, title: "Dados guardados neste aparelho", detail: waiting, retry: false },
     syncing: { icon: "sync", color: colors.accent, title: "Sincronizando…", detail: "", retry: false },
     ok: { icon: "cloud-done", color: colors.success.text, title: last ? `Sincronizado ${last}` : "Sincronizado", detail: waiting, retry: false },
-    offline: { icon: "cloud-off", color: colors.warning.text, title: "Sem conexão com o servidor", detail: waiting || "Suas medições estão guardadas neste aparelho.", retry: true },
-    unauthorized: { icon: "lock", color: colors.warning.text, title: "Entre de novo na sua conta", detail: "Suas medições continuam neste aparelho. Para voltar a enviar, abra Ajustes e toque em Entrar de novo com Google.", retry: false },
-    error: { icon: "alert", color: colors.danger.text, title: "Não foi possível sincronizar", detail: waiting || "Suas medições estão guardadas neste aparelho.", retry: true },
+    offline: { icon: "cloud-off", color: colors.warning.text, title: "Sem conexão com o servidor", detail: waiting || "Seus dados estão guardados neste aparelho.", retry: true },
+    unauthorized: { icon: "lock", color: colors.warning.text, title: "Entre de novo na sua conta", detail: "Seus dados continuam neste aparelho. Para voltar a enviar, abra Ajustes e toque em Entrar de novo com Google.", retry: false },
+    error: { icon: "alert", color: colors.danger.text, title: "Não foi possível sincronizar", detail: waiting || "Seus dados estão guardados neste aparelho.", retry: true },
   };
   const look = looks[status] ?? looks.idle;
 

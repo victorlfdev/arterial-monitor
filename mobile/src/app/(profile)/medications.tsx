@@ -20,7 +20,7 @@ export default function MedicationsScreen() {
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
-  const { doses, loading, loadError, fetchReadings, saveReminder, toggleDose } = useAppStore();
+  const { account, doses, loading, loadError, fetchReadings, saveReminder, toggleDose } = useAppStore();
   const { state, refresh } = useReminderState();
   const [busy, setBusy] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
@@ -43,8 +43,9 @@ export default function MedicationsScreen() {
     }
   };
 
-  const setEnabled = ({ id, name, hour, minute }: MedicationReminder, enabled: boolean) =>
-    run(id, () => saveReminder({ id, name, hour, minute, enabled }), "Não foi possível alterar o aviso.", enabled);
+  // Só o que mudou: o nome ou a hora podem ter sido corrigidos em outro aparelho.
+  const setEnabled = ({ id }: MedicationReminder, enabled: boolean) =>
+    run(id, () => saveReminder({ id, enabled }), "Não foi possível alterar o aviso.", enabled);
 
   if (loadError) {
     return <Screen><ErrorState message={loadError} onRetry={() => { void fetchReadings(); }} /></Screen>;
@@ -81,7 +82,12 @@ export default function MedicationsScreen() {
 
       <Section title="Avisos">
         {blocked && (
-          <BlockedNotice message="Os remédios continuam na lista, mas nenhum aviso vai tocar. Permita as notificações do PressãoViva nos ajustes do aparelho e volte aqui." />
+          <BlockedNotice message="Os remédios continuam na lista, mas nenhum aviso vai tocar neste aparelho enquanto as notificações do PressãoViva não forem permitidas." onChange={refresh} />
+        )}
+        {account && (
+          <Text style={[type.callout, { color: colors.secondaryLabel }]}>
+            Ligar, desligar ou mudar um lembrete vale em todos os aparelhos em que você usa esta conta.
+          </Text>
         )}
         {!canNotify && (
           <Text style={[type.callout, { color: colors.secondaryLabel }]}>

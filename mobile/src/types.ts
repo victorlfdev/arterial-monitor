@@ -40,6 +40,11 @@ export interface MedicationReminder {
   enabled: boolean;
 }
 
+/** Um lembrete novo, ou só os campos que mudam em um que já existe. */
+export type ReminderInput =
+  | (Omit<MedicationReminder, 'id'> & { id?: undefined })
+  | (Partial<Omit<MedicationReminder, 'id'>> & { id: number });
+
 export interface DoseToday extends MedicationReminder {
   /** Quando a dose de hoje foi marcada, ou null */
   takenAt: string | null;
