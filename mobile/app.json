@@ -20,7 +20,8 @@
         "android.permission.health.READ_BLOOD_PRESSURE",
         "android.permission.health.WRITE_BLOOD_PRESSURE",
         "android.permission.health.READ_HEART_RATE",
-        "android.permission.health.WRITE_HEART_RATE"
+        "android.permission.health.WRITE_HEART_RATE",
+        "android.permission.health.READ_HEALTH_DATA_HISTORY"
       ]
     },
     "plugins": [
