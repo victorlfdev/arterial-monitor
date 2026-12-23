@@ -23,7 +23,10 @@ jobs:
       - run: docker build -t bp-api .
       - name: Validar docker-compose.yml
         working-directory: .
-        run: BP_BIND_ADDR=127.0.0.1 docker compose config --quiet
+        run: BP_BIND_ADDR=127.0.0.1 API_TOKEN=somente-para-validar-o-arquivo-compose docker compose config --quiet
+      - name: Validar o Compose do Cloudflare Tunnel
+        working-directory: deploy/cloudflared
+        run: API_TOKEN=somente-para-validar-o-arquivo-compose TUNNEL_TOKEN=x docker compose config --quiet
 
   mobile:
     runs-on: ubuntu-latest
