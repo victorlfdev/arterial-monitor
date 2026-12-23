@@ -1,53 +1,54 @@
-import { NativeTabs } from "expo-router/unstable-native-tabs";
-import { ThemeProvider, DarkTheme, DefaultTheme } from "expo-router/react-navigation";
-import { useColorScheme } from "react-native";
-import { useAppColors } from "@/theme/colors";
-import { initializeDB } from "@/services/localDB";
-import { useEffect } from "react";
-import { requestPermissions } from "@/services/notifications";
+import { useEffect, useMemo } from "react";
+import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router/react-navigation";
 import { NavigationBar } from "expo-navigation-bar";
+import { AppTabs } from "@/components/app-tabs";
 import { SnackbarProvider } from "@/components/ui/snackbar";
+import { configureNotifications } from "@/services/notifications";
+import useAppStore from "@/store/useAppStore";
+import { useAppColors } from "@/theme";
 
-initializeDB();
+// Sem isto, "/" abre a primeira aba em ordem alfabética (Conquistas).
+export const unstable_settings = { initialRouteName: "(home)" };
+
+/** Nada aqui pode impedir o app de abrir: falhas viram registro, e a tela segue. */
+async function start(name: string, task: () => unknown) {
+  try {
+    await task();
+  } catch (error) {
+    console.warn(`Falha ao iniciar ${name}:`, error);
+  }
+}
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
   const colors = useAppColors();
 
   useEffect(() => {
-    requestPermissions();
+    start("os dados", () => useAppStore.getState().init());
+    // Só prepara os canais. A permissão é pedida quando a pessoa ativa um lembrete.
+    start("as notificações", () => configureNotifications());
   }, []);
 
+  const theme = useMemo(() => {
+    const base = colors.isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.accent,
+        background: colors.secondarySystemBackground,
+        card: colors.systemBackground,
+        text: colors.label,
+        border: colors.separator,
+        notification: colors.coralStrong,
+      },
+    };
+  }, [colors]);
+
   return (
-    <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-      <NavigationBar style={colorScheme === "dark" ? "dark" : "light"} />
+    <ThemeProvider value={theme}>
+      <NavigationBar style={colors.isDark ? "dark" : "light"} />
+      <AppTabs />
       <SnackbarProvider />
-      <NativeTabs
-        backgroundColor={colors.systemBackground}
-        iconColor={{ default: colors.secondaryLabel, selected: colors.coral }}
-      >
-        <NativeTabs.Trigger name="(home)">
-          <NativeTabs.Trigger.Icon sf="house.fill" md="home" />
-          <NativeTabs.Trigger.Label>Início</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="(graficos)">
-          {/* @ts-expect-error - SF Symbols types are incomplete */}
-          <NativeTabs.Trigger.Icon sf="chart.line" md="trending_up" />
-          <NativeTabs.Trigger.Label>Histórico</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="(conquistas)">
-          <NativeTabs.Trigger.Icon sf="trophy" md="emoji_events" />
-          <NativeTabs.Trigger.Label>Conquistas</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="(amigos)">
-          <NativeTabs.Trigger.Icon sf="person.2" md="people" />
-          <NativeTabs.Trigger.Label>Amigos</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="(profile)">
-          <NativeTabs.Trigger.Icon sf="person" md="person" />
-          <NativeTabs.Trigger.Label>Perfil</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-      </NativeTabs>
     </ThemeProvider>
   );
 }

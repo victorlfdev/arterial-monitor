@@ -1,27 +1,11 @@
-import { Stack } from 'expo-router/stack';
-import { useAppColors } from '@/theme/colors';
+import { Stack } from "expo-router/stack";
+import { useStackOptions } from "@/components/use-stack-options";
 
-export default function ProfileLayout() {
-  const colors = useAppColors();
-
+export default function AjustesLayout() {
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: {
-          backgroundColor: colors.headerBackgroundColor,
-        },
-        headerTintColor: colors.headerTintColor,
-        headerTitleStyle: {
-          fontWeight: '600' as const,
-        },
-      }}
-    >
-      <Stack.Screen
-        name="index"
-        options={{
-          title: 'Perfil',
-        }}
-      />
+    <Stack screenOptions={useStackOptions()}>
+      <Stack.Screen name="index" options={{ title: "Ajustes" }} />
+      <Stack.Screen name="medications" options={{ title: "Remédios" }} />
     </Stack>
   );
 }
