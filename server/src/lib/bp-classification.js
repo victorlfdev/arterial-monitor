@@ -17,7 +17,7 @@ function classifyPressure(sys, dia) {
   if (sys < 130 && dia < 80) {
     return { label: 'Elevada', color: 'orange', key: 'elevated' };
   }
-  if (sys < 140 || dia < 90) {
+  if (sys < 140 && dia < 90) {
     return { label: 'Alta 1', color: 'red', key: 'high1' };
   }
   return { label: 'Alta 2', color: 'darkred', key: 'high2' };

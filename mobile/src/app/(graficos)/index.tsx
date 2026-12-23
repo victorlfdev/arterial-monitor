@@ -13,6 +13,7 @@ import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 
 import useAppStore from "@/store/useAppStore";
+import { isHighReading } from "@/lib/bpClassification";
 import { summarizeReadings } from "@/lib/readingStats";
 import { ReadingCard } from "@/components/ui/reading-card";
 import { StatsPanel } from "@/components/ui/stats-panel";
@@ -52,7 +53,7 @@ export default function HistoryScreen() {
   const filtered = (readings as { medication_used: number; systolic: number; diastolic: number; medication_name: string | null; arm: string | null; created_at: string; id: number }[])
     .filter((r) => {
       if (filter === "medicated") return r.medication_used === 1;
-      if (filter === "high") return r.systolic >= 140 || r.diastolic >= 90;
+      if (filter === "high") return isHighReading(r.systolic, r.diastolic);
       if (filter === "normal") return r.systolic < 120 && r.diastolic < 80;
       return true;
     })

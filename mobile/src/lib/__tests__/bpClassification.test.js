@@ -75,6 +75,25 @@ describe('classifyPressure', () => {
     const result = classifyPressure(220, 130);
     expect(result.key).toBe('high2');
   });
+
+  it.each([
+    [140, 70],
+    [140, 89],
+    [180, 85],
+    [110, 90],
+    [135, 110],
+    [139, 90],
+  ])('classifies %i/%i as high2 when only one value reaches the threshold', (sys, dia) => {
+    expect(classifyPressure(sys, dia).key).toBe('high2');
+  });
+
+  it.each([
+    [139, 79],
+    [119, 89],
+    [139, 89],
+  ])('keeps %i/%i as high1 just below the high2 thresholds', (sys, dia) => {
+    expect(classifyPressure(sys, dia).key).toBe('high1');
+  });
 });
 
 describe('isHighReading', () => {
