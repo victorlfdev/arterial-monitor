@@ -1,22 +1,30 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
+const { randomUUID } = require('node:crypto');
 const express = require('express');
 const cors = require('cors');
-const morgan = require('morgan');
-const { DatabaseError, AppError } = require('./utils/errors');
+const { version } = require('../package.json');
+const { loadConfig } = require('./config');
+const { getDb, closeDb } = require('./db/database');
+const { getSyncState } = require('./db/readings');
+const { startDailyBackups } = require('./daily-backup');
+const { requireToken } = require('./middleware/auth');
+const { createRateLimiter } = require('./middleware/rate-limit');
+const { requestLog } = require('./middleware/request-log');
+const { getSingle } = require('./utils/db-helpers');
+const { HttpError } = require('./utils/http');
 const readingsRoutes = require('./routes/readings');
 const medicationsRoutes = require('./routes/medications');
+const syncRoutes = require('./routes/sync');
 
+const config = loadConfig();
 const app = express();
-const PORT = process.env.PORT || 3001;
-const RATE_LIMIT_WINDOW_MS = parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 900000;
-const RATE_LIMIT_MAX_REQUESTS = parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 100;
-const { randomUUID } = require('node:crypto');
-const { createRateLimiter } = require('./middleware/rate-limit');
+app.disable('x-powered-by');
+app.set('trust proxy', config.trustProxy);
 
-app.use(createRateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: RATE_LIMIT_MAX_REQUESTS }));
-
-// Security headers middleware
 app.use((req, res, next) => {
+  const received = req.headers['x-request-id'];
+  req.id = /^[\w-]{1,64}$/.test(received || '') ? received : randomUUID();
+  res.setHeader('X-Request-ID', req.id);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-XSS-Protection', '0');
@@ -27,106 +35,126 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(cors());
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
-app.use(express.json({ limit: '1mb' }));
+app.use(requestLog());
+// Só navegadores usam CORS; o aplicativo no celular não depende disto.
+app.use(cors({
+  origin: config.corsOrigins.includes('*') ? '*' : config.corsOrigins.length > 0 && config.corsOrigins,
+  exposedHeaders: ['Retry-After', 'X-Request-ID'],
+}));
 
-// Handle malformed JSON from express.json() parser
-app.use((err, req, res, next) => {
-  if (err.type === 'entity.parse.failed') {
-    return res.status(400).json({ success: false, error: 'Invalid JSON in request body' });
-  }
-  next(err);
-});
-
-// Request correlation ID - adds a unique ID to each request for log tracing
 app.use((req, res, next) => {
-  req.id = req.headers['x-request-id'] || randomUUID();
-  res.setHeader('X-Request-ID', req.id);
-  next();
+  try {
+    decodeURIComponent(req.path);
+    next();
+  } catch {
+    res.status(400).json({ success: false, error: 'Endereço inválido.' });
+  }
 });
+
+// Antes do limitador e do token: é usada pelo Docker e pelo teste de conexão do aplicativo.
+app.get('/health', async (req, res) => {
+  const timestamp = new Date().toISOString();
+  try {
+    const db = await getDb();
+    await getSingle(db, 'SELECT 1');
+    const { database_id } = await getSyncState(db);
+    res.json({ status: 'ok', timestamp, database_id });
+  } catch (error) {
+    console.error('Banco de dados indisponível:', error);
+    res.status(503).json({ status: 'error', timestamp });
+  }
+});
+
+app.use(createRateLimiter({ windowMs: config.rateLimitWindowMs, maxRequests: config.rateLimitMaxRequests }));
+app.use('/api', requireToken(config.apiToken));
+// Um lote cheio (100 medições com textos no limite) passa de 1 MB.
+app.use('/api/sync', express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
+app.use('/api/sync', syncRoutes);
 
-app.get('/', (req, res) => {
-  res.json({
-    name: 'BP API',
-    version: '1.0.0',
-    endpoints: {
-      health: 'GET /health',
-      readings: 'GET/POST /api/readings',
-      medications: 'GET/POST /api/medications',
-    },
-  });
-});
-
-app.get('/docs', (req, res) => {
-  res.json({
-    name: 'BP API',
-    version: '1.0.0',
-    endpoints: [
-      { method: 'GET', path: '/', description: 'API info' },
-      { method: 'GET', path: '/health', description: 'Health check' },
-      { method: 'GET', path: '/api/readings', description: 'List all readings' },
-      { method: 'POST', path: '/api/readings', description: 'Create a reading' },
-      { method: 'GET', path: '/api/medications', description: 'List all medications' },
-      { method: 'POST', path: '/api/medications', description: 'Create a medication' },
-    ],
-  });
-});
-
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+const endpoints = {
+  health: 'GET /health',
+  readings: 'GET/POST /api/readings, GET/PUT/DELETE /api/readings/:id, GET /api/readings/stats',
+  medications: 'GET/POST /api/medications, GET/PUT/DELETE /api/medications/:id',
+  sync: 'GET/POST /api/sync',
+};
+app.get(['/', '/docs'], (req, res) => {
+  res.json({ name: 'BP API', version, endpoints });
 });
 
 app.get('/favicon.ico', (req, res) => {
   res.status(204).end();
 });
 
-// Structured error handling middleware
-app.use((err, req, res, next) => {
-  if (err instanceof DatabaseError) {
-    return res.status(500).json({ success: false, error: 'An internal database error occurred' });
-  }
-  if (err instanceof AppError) {
-    return res.status(err.statusCode).json({
-      success: false,
-      error: err.message,
-    });
-  }
-
-  // Unknown errors
-  console.error('Unhandled error:', err);
-  res.status(500).json({
-    success: false,
-    error: 'An unexpected error occurred',
-  });
+app.use((req, res) => {
+  res.status(404).json({ success: false, error: 'Endereço não encontrado.' });
 });
 
-if (require.main === module) {
-  const server = app.listen(PORT, () => {
-    console.log("BP API server running on port " + PORT);
-    console.log("Environment: " + (process.env.NODE_ENV || "development"));
-  });
+// O Express reconhece o tratador de erros pelos quatro parâmetros.
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode;
+  if (status >= 400 && status < 500) {
+    let error = 'Solicitação inválida.';
+    if (err.type === 'entity.parse.failed') error = 'O conteúdo enviado não é um JSON válido.';
+    else if (status === 413) error = 'O conteúdo enviado é grande demais.';
+    else if (err instanceof HttpError) error = err.message;
+    return res.status(status).json({ success: false, error });
+  }
+  console.error(`Erro inesperado (${req.id}):`, err);
+  res.status(500).json({ success: false, error: 'Ocorreu um erro inesperado no servidor.' });
+});
 
+async function start() {
+  let server = null;
+  let stopBackups = () => {};
   let shuttingDown = false;
-  function shutdown(exitCode) {
+
+  async function shutdown(exitCode) {
     if (shuttingDown) return;
     shuttingDown = true;
-    server.close(() => process.exit(exitCode));
-    setTimeout(() => {
-      server.closeAllConnections();
-      process.exit(exitCode);
-    }, 5000).unref();
+    // O Docker espera 10 segundos antes de matar o processo.
+    setTimeout(() => process.exit(1), 9000).unref();
+    stopBackups();
+    if (server) {
+      setTimeout(() => server.closeAllConnections(), 4000).unref();
+      await new Promise(resolve => server.close(resolve));
+    }
+    try {
+      await closeDb();
+    } catch (error) {
+      console.error('Não foi possível fechar o banco corretamente:', error);
+      exitCode = 1;
+    }
+    process.exit(exitCode);
   }
 
-  process.on("uncaughtException", error => {
-    console.error("Uncaught Exception:", error);
+  process.on('uncaughtException', error => {
+    console.error('Erro não tratado:', error);
     shutdown(1);
   });
-  process.on("SIGINT", () => shutdown(0));
-  process.on("SIGTERM", () => shutdown(0));
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+
+  try {
+    await getDb();
+  } catch (error) {
+    console.error(`O servidor não pôde iniciar: ${error.message}`);
+    if (!error.cause) console.error(error);
+    process.exit(1);
+  }
+  if (shuttingDown) return;
+
+  if (!config.apiToken) {
+    console.warn('AVISO: API_TOKEN não está definido. Qualquer pessoa com acesso a esta rede pode ler e alterar as medições.');
+  }
+  server = app.listen(config.port, () => console.log(`BP API ${version} ouvindo na porta ${config.port}`));
+  if (config.backupDaily) stopBackups = startDailyBackups(config.backupKeep);
 }
+
+if (require.main === module) start();
 
 module.exports = app;
