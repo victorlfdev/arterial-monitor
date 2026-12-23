@@ -16,14 +16,64 @@
         "backgroundColor": "#2EC4B6"
       },
       "package": "com.pressaoarterial.app",
-      "scheme": "pressaoarterial"
+      "permissions": [
+        "android.permission.health.READ_BLOOD_PRESSURE",
+        "android.permission.health.WRITE_BLOOD_PRESSURE",
+        "android.permission.health.READ_HEART_RATE",
+        "android.permission.health.WRITE_HEART_RATE"
+      ]
     },
     "plugins": [
       "expo-router",
       "expo-sqlite",
       "expo-notifications",
       "expo-system-ui",
-      "expo-splash-screen"
-    ]
+      "expo-splash-screen",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "O PressãoViva usa a câmera para ler os números no visor do seu aparelho de pressão.",
+          "photosPermission": "O PressãoViva usa a foto escolhida para ler os números do visor do aparelho de pressão.",
+          "microphonePermission": false
+        }
+      ],
+      "react-native-health-connect",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "O PressãoViva lê suas medições de pressão do app Saúde para reunir seu histórico.",
+          "NSHealthUpdateUsageDescription": "O PressãoViva grava suas medições de pressão no app Saúde, se você autorizar.",
+          "background": false
+        }
+      ]
+    ],
+    "scheme": "pressaoarterial",
+    "ios": {
+      "bundleIdentifier": "com.pressaoarterial.app",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "100.64.0.0/10": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "ts.net": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            }
+          }
+        }
+      }
+    }
   }
 }
