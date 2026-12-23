@@ -79,6 +79,7 @@ export function PressureTrendChart({ readings, days }: PressureTrendChartProps) 
     for (const line of references) for (let at = left; at <= end; at += 8) obstacles.push({ x: at, y: line.y });
 
     // Sistólica fica acima da sua linha e diastólica abaixo da dela, de preferência no fim.
+    // Sem espaço embaixo, a diastólica pode ficar logo acima da sua linha.
     const names = series.map((item, index) => {
       const line = lines[index];
       const box = textWidth(item.name);
@@ -87,9 +88,10 @@ export function PressureTrendChart({ readings, days }: PressureTrendChartProps) 
         const spot = Math.max(left, Math.min(end - box, at));
         const near = traces[index].filter(p => p.x >= spot - 8 && p.x <= spot + box + 8).map(p => p.y);
         const ys = near.length ? near : [line[line.length - 1].y];
-        return [8, 26].map(gap => ({
-          left: spot, top: clampTop(index === 0 ? Math.min(...ys) - height - gap : Math.max(...ys) + gap), width: box, height,
-        }));
+        const above = (gap: number) => Math.min(...ys) - height - gap;
+        const below = (gap: number) => Math.max(...ys) + gap;
+        const tops = index === 0 ? [above(8), above(26)] : [below(8), below(26), above(8)];
+        return tops.map(top => ({ left: spot, top: clampTop(top), width: box, height }));
       });
       const placed = placeLabel(candidates, obstacles, taken);
       taken.push(placed);

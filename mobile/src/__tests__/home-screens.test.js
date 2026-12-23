@@ -117,7 +117,11 @@ describe('Nova medição', () => {
     expect(store.getState().addReading).toHaveBeenCalledTimes(1);
     expect(store.getState().addReading).toHaveBeenCalledWith(expect.objectContaining({ systolic: 128, diastolic: 82, arm: 'right', medication_used: null }));
     expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: '/result', params: { id: '50', mode: 'new' } });
-    expect(mockGuard.active).toBe(false);
+    // Desligar a proteção ao sair fecha o app no Android: ela continua, mas deixa passar.
+    expect(mockGuard.active).toBe(true);
+    const action = { type: 'POP_TO' };
+    mockGuard.callback({ data: { action } });
+    expect(mockNavigation.dispatch).toHaveBeenCalledWith(action);
     expect(confirm).not.toHaveBeenCalled();
   });
 

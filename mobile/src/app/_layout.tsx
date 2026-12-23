@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { StatusBar } from "react-native";
 import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router/react-navigation";
 import { NavigationBar } from "expo-navigation-bar";
 import { AppTabs } from "@/components/app-tabs";
@@ -46,6 +47,7 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={theme}>
+      <StatusBar barStyle={colors.isDark ? "light-content" : "dark-content"} />
       <NavigationBar style="auto" />
       <AppTabs />
       <SnackbarProvider />

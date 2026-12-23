@@ -94,6 +94,11 @@ async function requirePermission(): Promise<void> {
   }
 }
 
+function scheduleMeasurement(notifications: Notifications, period: MeasurementPeriod): Promise<void> {
+  return scheduleDaily(notifications, measurementId(period), MEASUREMENT_HOURS[period], 0,
+    'Hora de medir a pressão', 'Sente-se, descanse 5 minutos e registre sua medição.');
+}
+
 /** Lembrete diário de medição: 8h ou 20h. Na web não faz nada. */
 export async function setMeasurementReminder(period: MeasurementPeriod, enabled: boolean): Promise<void> {
   const notifications = await load();
@@ -106,8 +111,7 @@ export async function setMeasurementReminder(period: MeasurementPeriod, enabled:
   }
   await requirePermission();
   try {
-    await scheduleDaily(notifications, measurementId(period), MEASUREMENT_HOURS[period], 0,
-      'Hora de medir a pressão', 'Sente-se, descanse 5 minutos e registre sua medição.');
+    await scheduleMeasurement(notifications, period);
   } catch (error) {
     throw toUserError(error, 'Não foi possível agendar o lembrete.');
   }
@@ -141,8 +145,17 @@ export async function cancelMedicationReminder(id: number): Promise<void> {
   }
 }
 
-/** Refaz os avisos que o sistema perdeu e remove os de remédios apagados. Nunca pede permissão. */
-export async function restoreMedicationReminders(reminders: MedicationReminder[]): Promise<void> {
+/** O Android pode entregar um aviso até uma hora depois: refazê-lo nesse intervalo faria perder o de hoje. */
+function mayBeLate(hour: number, minute: number, now: Date): boolean {
+  const late = (now.getHours() * 60 + now.getMinutes() - hour * 60 - minute + 1440) % 1440;
+  return late <= 60;
+}
+
+/**
+ * Refaz os avisos e remove os de remédios apagados. Refazer também torna pontual o
+ * que foi agendado antes de a pessoa permitir alarmes. Nunca pede permissão.
+ */
+export async function restoreMedicationReminders(reminders: MedicationReminder[], now = new Date()): Promise<void> {
   const notifications = await load();
   if (!notifications) return;
   try {
@@ -154,7 +167,13 @@ export async function restoreMedicationReminders(reminders: MedicationReminder[]
     }
     if (!await hasPermission(notifications)) return;
     for (const reminder of wanted) {
-      if (!scheduled.has(`${MEDICATION_PREFIX}${reminder.id}`)) await scheduleMedication(notifications, reminder);
+      if (scheduled.has(`${MEDICATION_PREFIX}${reminder.id}`) && mayBeLate(reminder.hour, reminder.minute, now)) continue;
+      await scheduleMedication(notifications, reminder);
+    }
+    for (const period of ['morning', 'evening'] as const) {
+      if (scheduled.has(measurementId(period)) && !mayBeLate(MEASUREMENT_HOURS[period], 0, now)) {
+        await scheduleMeasurement(notifications, period);
+      }
     }
   } catch {
     // Os lembretes continuam salvos; tenta de novo na próxima abertura.

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams, useNavigation, useRouter, type Href } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, usePreventRemove } from "expo-router/react-navigation";
 import { SevereSymptomNotice } from "@/components/home/emergency";
 import { MedicationFields, rememberMedication } from "@/components/home/medication-fields";
@@ -67,7 +67,6 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(() => !!original && (original.medication_used !== null || !!original.symptoms || !!original.notes));
   const [focusField, setFocusField] = useState<{ name: FieldName } | null>(null);
-  const [destination, setDestination] = useState<Href | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const busy = useRef(false);
   const inputs = useRef<Partial<Record<FieldName, TextInput | null>>>({});
@@ -79,7 +78,14 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   };
 
   const asking = useRef(false);
-  usePreventRemove(dirty && !destination, ({ data }) => {
+  const saved = useRef(false);
+  // Continua ligada depois de salvar: desligá-la muda o cabeçalho no mesmo quadro em que a
+  // tela sai da pilha, e isso fecha o app no Android (react-native-screens 4.26).
+  usePreventRemove(dirty, ({ data }) => {
+    if (saved.current) {
+      navigation.dispatch(data.action);
+      return;
+    }
     if (asking.current || busy.current) return;
     asking.current = true;
     Keyboard.dismiss();
@@ -95,15 +101,11 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   });
   // Fechar ou recarregar a página também perderia o que foi digitado.
   useEffect(() => {
-    if (Platform.OS !== "web" || !dirty || destination) return;
+    if (Platform.OS !== "web" || !dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, destination]);
-  // Só navega depois que a proteção acima foi desligada. Volta ao resultado já aberto, se houver.
-  useEffect(() => {
-    if (destination) router.dismissTo(destination);
-  }, [destination, router]);
+  }, [dirty]);
 
   // O campo com erro pode estar em "Mais detalhes", que acabou de abrir.
   useEffect(() => {
@@ -149,7 +151,6 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
       if (first) setFocusField({ name: first });
       return;
     }
-    let saved = false;
     try {
       if (isUnusual(input)) {
         const pulse = input.heart_rate ? `, com pulso ${input.heart_rate}` : "";
@@ -168,13 +169,14 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
         const changes = changedFields(input, original);
         if (Object.keys(changes).length) await store.updateReading(original.id, changes);
       }
-      saved = true;
+      saved.current = true;
       Keyboard.dismiss();
-      setDestination({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new", ...(from ? { from } : {}) } });
+      // Volta ao resultado já aberto, se houver.
+      router.dismissTo({ pathname: "/result", params: { id: String(id), mode: original ? "edited" : "new", ...(from ? { from } : {}) } });
     } catch (error) {
       setSaveError((error as Error).message);
     } finally {
-      if (!saved) {
+      if (!saved.current) {
         busy.current = false;
         setSaving(false);
       }

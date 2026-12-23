@@ -71,6 +71,18 @@ test('lembretes de remédio: identificador fixo, desligar cancela e restaurar co
   expect([...scheduled.keys()].sort()).toEqual(['medication-3', 'reading-morning']);
 });
 
+test('reabrir o app refaz os avisos, menos o que ainda pode estar atrasado', async () => {
+  const reminder = { id: 3, name: 'Losartana', hour: 23, minute: 30, enabled: true };
+  await service.scheduleMedicationReminder(reminder);
+  await service.setMeasurementReminder('morning', true);
+  mockNative.scheduleNotificationAsync.mockClear();
+  await service.restoreMedicationReminders([reminder], new Date(2026, 0, 2, 0, 10));
+  expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['reading-morning']);
+  mockNative.scheduleNotificationAsync.mockClear();
+  await service.restoreMedicationReminders([reminder], new Date(2026, 0, 2, 8, 20));
+  expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['medication-3']);
+});
+
 test('na web nada lança e nada é prometido', async () => {
   Platform.OS = 'web';
   await service.configureNotifications();
