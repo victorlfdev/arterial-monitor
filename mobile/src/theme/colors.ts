@@ -1,4 +1,5 @@
-import { useColorScheme } from "react-native";
+import { useSyncExternalStore } from "react";
+import { Platform, useColorScheme } from "react-native";
 
 /**
  * Paleta do app. Tudo é string hexadecimal nas três plataformas, para que o
@@ -139,6 +140,23 @@ export const darkColors: AppColors = {
   headerTintColor: "#F4F6F6",
 };
 
+/**
+ * O useColorScheme do react-native-web refaz a inscrição a cada desenho: quando
+ * o pai se redesenha primeiro, os filhos perdem o aviso e ficam no tema antigo.
+ */
+function useWebColorScheme(): "dark" | "light" {
+  return useSyncExternalStore(subscribeToScheme, readScheme, () => "light");
+}
+const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
+const readScheme = () => (darkQuery().matches ? "dark" : "light");
+function subscribeToScheme(notify: () => void) {
+  const query = darkQuery();
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
+
+const useScheme = Platform.OS === "web" ? useWebColorScheme : useColorScheme;
+
 export function useAppColors(): AppColors {
-  return useColorScheme() === "dark" ? darkColors : lightColors;
+  return useScheme() === "dark" ? darkColors : lightColors;
 }
