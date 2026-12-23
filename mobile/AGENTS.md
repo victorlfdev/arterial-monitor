@@ -21,8 +21,8 @@ Monitoramento domiciliar de hipertensão com gamificação para aumentar a consi
 
 | Package | Versão | Notas |
 |---------|--------|-------|
-| expo | ~57.0.22 | SDK 57 |
-| expo-router | ~57.0.21 | File-based routing + NativeTabs |
+| expo | ~57.0.34 | SDK 57 |
+| expo-router | ~57.0.32 | File-based routing + NativeTabs |
 | react | 19.2.3 | |
 | react-native | 0.86.3 | |
 | typescript | ~6.0.3 | strict: true |
@@ -31,7 +31,7 @@ Monitoramento domiciliar de hipertensão com gamificação para aumentar a consi
 
 | Package | Versão | Uso |
 |---------|--------|-----|
-| expo-sqlite | ^57.0.3 | Banco local (bp-monitor.db) |
+| expo-sqlite | ~57.0.7 | Banco local (bp-monitor.db) |
 | zustand | ^5.0.15 | State management global |
 | @react-native-async-storage/async-storage | 2.2.0 | Configurações locais (server URL) |
 
@@ -53,15 +53,15 @@ Monitoramento domiciliar de hipertensão com gamificação para aumentar a consi
 | Package | Versão | Uso |
 |---------|--------|-----|
 | date-fns | ^4.4.0 | Formatação de datas (pt-BR locale) |
-| expo-notifications | ^57.0.18 | Push notifications / reminders |
-| expo-linking | ~57.0.10 | Deep linking |
+| expo-notifications | ~57.0.26 | Push notifications / reminders |
+| expo-linking | ~57.0.14 | Deep linking |
 | expo-system-ui | ~57.0.4 | System UI control (dark mode + safe areas) |
 | expo-navigation-bar | ~57.0.2 | Android navigation bar |
 | expo-constants | ~57.0.18 | Env variables |
 | expo-device | ~57.0.2 | Device info |
 | expo-font | ~57.0.4 | Font loading |
 | expo-image | ~57.0.5 | Image handling |
-| expo-splash-screen | ~57.0.9 | Splash screen |
+| expo-splash-screen | ~57.0.12 | Splash screen |
 | expo-web-browser | ~57.0.3 | Web browsing |
 
 ### Dev Dependencies
@@ -373,8 +373,8 @@ Baseada em AHA/ACC 2017. Tipos: `PressureCategory = "normal" | "elevated" | "hig
 
 ### Dependências sensíveis
 
-- **`expo` (~57.0.22)** — não fazer upgrade sem verificar compatibilidade
-- **`expo-router` (~57.0.21)** — file-based routing breaking changes
+- **`expo` (~57.0.34)** — não fazer upgrade sem verificar compatibilidade
+- **`expo-router` (~57.0.32)** — file-based routing breaking changes
 - **`victory-native`** — biblioteca de gráficos com native code
 
 ### Variáveis de ambiente

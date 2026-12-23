@@ -36,5 +36,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --runInBand
-      - run: npx expo install --check
+      # Consulta as versões mais recentes do Expo, então pode falhar sem mudança no código.
+      - name: Verificar versões do Expo (apenas aviso)
+        run: npx expo install --check || echo "::warning::A verificação de versões do Expo falhou. Veja o log; se houver pacotes desatualizados, rode 'npx expo install --fix' em mobile/."
       - run: npx expo export --platform android --output-dir dist
