@@ -1,4 +1,4 @@
-const mockRouter = { push: jest.fn(), dismissTo: jest.fn() };
+const mockRouter = { push: jest.fn(), dismissTo: jest.fn(), navigate: jest.fn() };
 const mockNavigation = { dispatch: jest.fn() };
 let mockParams = {};
 let mockGuard;
@@ -14,7 +14,8 @@ jest.mock('expo-router/react-navigation', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true) }));
-jest.mock('@/services/notifications', () => ({ getReminderState: jest.fn(), askPermission: jest.fn() }));
+jest.mock('@/services/notifications', () => ({ getReminderState: jest.fn(), askPermission: jest.fn(), isAlarmSupported: () => true, remindAgain: jest.fn(),
+  getAlertSettings: jest.fn(async () => ({ snoozeMinutes: 10 })) }));
 jest.mock('@/services/ocr', () => ({ isOcrAvailable: jest.fn(() => false), readMonitor: jest.fn() }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
 
@@ -66,60 +67,81 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-describe('Início', () => {
+describe('Hoje', () => {
+  const dose = (id, name, hour, extra) => ({
+    id, key: `k${id}`, name, hour, minute: 0, enabled: true, takenAt: null, skippedAt: null, skipReason: null, left: null,
+    plan: { dose: null, weekdays: 127, since: null, endsOn: null }, ...extra,
+  });
+  /** Os rótulos dos botões, na ordem da tela. */
+  const order = () => rntl.screen.getAllByRole('button').map(node => node.props.accessibilityLabel);
+
   test('primeira vez: um único convite para medir', async () => {
     await render(h(Home));
     expect(rntl.screen.getByText('Bom dia')).toBeTruthy();
-    expect(rntl.screen.getAllByRole('button')).toHaveLength(1);
-    await press(button('Nova medição'));
+    expect(order()).toEqual(['Medir a pressão']);
+    await press(button('Medir a pressão'));
     expect(mockRouter.push).toHaveBeenCalledWith('/new-reading');
   });
 
-  test('lembretes ligados sem permissão neste aparelho: o Início avisa', async () => {
+  test('avisos ligados sem permissão neste aparelho: a tela diz', async () => {
     getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
-    store.setState({ doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null, skippedAt: null, plan: { dose: null } }] });
+    store.setState({ doses: [dose(3, 'Losartana', 8)] });
     await render(h(Home));
     await act(async () => {});
     expect(rntl.screen.getByText('Os avisos estão bloqueados')).toBeTruthy();
-    await act(async () => store.setState({ doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: false, takenAt: null, skippedAt: null, plan: { dose: null } }] }));
+    await act(async () => store.setState({ doses: [dose(3, 'Losartana', 8, { enabled: false })] }));
     expect(rntl.screen.queryByText('Os avisos estão bloqueados')).toBeNull();
   });
 
-  test('mostra hoje, a última medição, os remédios e a semana', async () => {
+  test('na hora do remédio: ele primeiro, com a última medição e medir logo abaixo', async () => {
     store.setState({
       readings: [reading()], profile: { name: 'Ana' },
-      doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null, skippedAt: null, plan: { dose: null } }],
+      doses: [dose(3, 'Losartana', 8), dose(4, 'Anlodipino', 20), dose(5, 'Hidroclorotiazida', 7, { takenAt: NOW.toISOString() })],
     });
     await render(h(Home));
-    expect(rntl.screen.getByText('Bom dia, Ana')).toBeTruthy();
-    expect(rntl.screen.getByLabelText('Hoje: manhã feita, noite pendente')).toBeTruthy();
-    expect(rntl.screen.getByText('1 de 5 dias nesta semana.')).toBeTruthy();
-    expect(rntl.screen.queryByText('Pausar hoje')).toBeNull();
+    await act(async () => {});
+    expect(rntl.screen.getByText('Bom dia, Ana') && rntl.screen.getByText('Agora, às 08:00')).toBeTruthy();
+    expect(order()).toEqual([
+      'Tomei: Losartana das 08:00', 'Lembrar em 10 min', 'Não tomei: Losartana das 08:00',
+      'Última medição: pressão 118 por 76. Normal. Hoje, às 08:00', 'Medir a pressão', 'Ver todos: Outros remédios de hoje',
+      'Tomei: Anlodipino das 20:00', 'Desfazer: Hidroclorotiazida das 07:00',
+    ]);
     await press(button('Tomei: Losartana das 08:00'));
     expect(store.getState().markDose).toHaveBeenCalledWith(3, 'taken', null);
-    await press(button(/^Pressão 118 por 76/));
+    await press(button(/^Última medição/));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/result', params: { id: '1' } });
   });
 
-  test.each([
-    ['pressure', ['Última medição', 'Remédios de hoje', 'Esta semana', 'Semana de medição']],
-    ['medication', ['Remédios de hoje', 'Última medição', 'Esta semana', 'Semana de medição']],
-    ['appointment', ['Semana de medição', 'Última medição', 'Remédios de hoje', 'Esta semana']],
-  ])('o objetivo %s muda a ordem', async (purpose, order) => {
-    store.setState({
-      readings: [reading()], about: { birthDate: null, pregnant: null, purpose },
-      doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: { dose: null, weekdays: 127 }, takenAt: null, skippedAt: null, skipReason: null, left: null }],
-    });
+  test('nada para agora: medir, a última medição e os remédios do dia', async () => {
+    store.setState({ readings: [reading()], doses: [dose(4, 'Anlodipino', 20)] });
     await render(h(Home));
-    const titles = rntl.screen.getAllByRole('header').map(node => [node.props.children].flat().join(''));
-    expect(titles.filter(title => order.includes(title))).toEqual(order);
+    expect(order()).toEqual(['Medir a pressão', expect.stringMatching(/^Última medição/), 'Ver todos: Remédios de hoje', 'Tomei: Anlodipino das 20:00']);
+    expect(rntl.screen.getByText('Dias medidos nesta semana')).toBeTruthy();
   });
 
-  test('oferece pausa quando há sequência e hoje ainda não teve medição', async () => {
-    store.setState({ readings: [reading({ created_at: new Date(2026, 11, 21, 8).toISOString() })] });
+  test('chega a hora com a tela aberta: o cartão aparece', async () => {
+    store.setState({ doses: [dose(4, 'Anlodipino', 9)] });
     await render(h(Home));
-    await press(button('Pausar hoje'));
-    expect(store.getState().togglePauseToday).toHaveBeenCalledTimes(1);
+    expect(rntl.screen.queryByText('Agora, às 09:00')).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(61 * 60_000); });
+    expect(rntl.screen.getByText('Agora, às 09:00')).toBeTruthy();
+  });
+
+  test('quem usa para a consulta vê a semana de medição', async () => {
+    await render(h(Home));
+    expect(rntl.screen.queryByText('Semana de medição')).toBeNull();
+    await act(async () => store.setState({ about: { birthDate: null, pregnant: null, purpose: 'appointment' } }));
+    await press(button('Ver como funciona'));
+    expect(mockRouter.push).toHaveBeenCalledWith('/week');
+  });
+
+  test('no tablet deitado cabe tudo em duas colunas, com as mesmas coisas', async () => {
+    const size = jest.spyOn(require('react-native'), 'useWindowDimensions').mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1.15 });
+    store.setState({ readings: [reading()], doses: [dose(3, 'Losartana', 8), dose(4, 'Anlodipino', 20)] });
+    await render(h(Home));
+    await act(async () => {});
+    expect(order().map(name => name.split(':')[0])).toEqual(['Tomei', 'Lembrar em 10 min', 'Não tomei', 'Ver todos', 'Tomei', 'Medir a pressão', 'Última medição']);
+    size.mockRestore();
   });
 
   test('falha ao abrir o banco oferece tentar de novo', async () => {

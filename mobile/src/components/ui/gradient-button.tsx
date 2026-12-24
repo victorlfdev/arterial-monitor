@@ -2,10 +2,12 @@ import React from "react";
 import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { radius, spacing, useAppColors, useType } from "@/theme";
+import { Icon, type IconName } from "./Icon";
 
 interface GradientButtonProps {
   title: string;
   onPress: () => void;
+  icon?: IconName;
   loading?: boolean;
   disabled?: boolean;
   accessibilityHint?: string;
@@ -13,7 +15,7 @@ interface GradientButtonProps {
 }
 
 /** A ação principal da tela. Uma por tela, no máximo. */
-export function GradientButton({ title, onPress, loading = false, disabled = false, accessibilityHint, style }: GradientButtonProps) {
+export function GradientButton({ title, onPress, icon, loading = false, disabled = false, accessibilityHint, style }: GradientButtonProps) {
   const colors = useAppColors();
   const type = useType();
   const blocked = disabled || loading;
@@ -45,7 +47,7 @@ export function GradientButton({ title, onPress, loading = false, disabled = fal
           />
         </View>
       )}
-      {loading && <ActivityIndicator color={color} />}
+      {loading ? <ActivityIndicator color={color} /> : icon ? <Icon name={icon} size={26} color={color} /> : null}
       <Text style={[type.headline, styles.title, { color }]}>{title}</Text>
     </Pressable>
   );

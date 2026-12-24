@@ -11,6 +11,7 @@ import {
   SYMPTOMS, canAssess, changedFields, formatWhen, initialValues, isUnusual, joinSymptoms, maskDate, maskTime, needsEmergencyNotice, readForm, readNumberInput,
   type FormErrors, type FormValues,
 } from "@/components/home/reading-form-model";
+import { useRail } from "@/components/use-layout";
 import { useClock } from "@/components/home/use-clock";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -58,6 +59,8 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  // Com o menu ao lado, nada separa o rodapé da barra do sistema.
+  const rail = useRail();
   const headerHeight = useHeaderHeight();
   const stacked = useFontScale() > 1.3;
   const now = useClock();
@@ -206,7 +209,7 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   const [systolic, diastolic] = canAssess(values) ? [Number(values.systolic), Number(values.diastolic)] : [NaN, NaN];
   const showEmergency = needsEmergencyNotice(systolic, diastolic, symptoms, { pregnant: about.pregnant, age: ageOn(about.birthDate, now) });
   // No iOS a barra de abas flutua sobre a tela; no Android e na web ela já ocupa o próprio espaço.
-  const footerInset = Platform.OS === "ios" && !keyboardOpen ? insets.bottom : 0;
+  const footerInset = (rail || Platform.OS === "ios") && !keyboardOpen ? insets.bottom : 0;
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior="padding" enabled={Platform.OS !== "web"} keyboardVerticalOffset={headerHeight}>

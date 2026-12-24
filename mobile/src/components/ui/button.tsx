@@ -13,11 +13,14 @@ export interface ButtonProps {
   accessibilityHint?: string;
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
+  /** Quando o botão grande é uma opção que fica marcada, e não uma ação. */
+  role?: "button" | "checkbox";
+  checked?: boolean;
 }
 
 export function Button({
   title, onPress, variant = "primary", icon, loading = false, disabled = false,
-  accessibilityHint, accessibilityLabel, style,
+  accessibilityHint, accessibilityLabel, style, role = "button", checked,
 }: ButtonProps) {
   const colors = useAppColors();
   const type = useType();
@@ -36,9 +39,10 @@ export function Button({
     <Pressable
       onPress={onPress}
       disabled={blocked}
-      accessibilityRole="button"
+      accessibilityRole={role}
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}
+      aria-checked={checked}
       aria-disabled={blocked}
       aria-busy={loading}
       style={({ pressed }) => [

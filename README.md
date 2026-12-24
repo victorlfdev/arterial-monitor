@@ -88,11 +88,11 @@ Edite `ALLOWED_EMAILS` no `.env` e rode `docker compose up -d`. Quem estiver em 
 
 Quem sai da lista perde o acesso na hora em que o servidor reinicia, em todos os aparelhos. Os dados dela continuam no servidor e voltam se ela for autorizada de novo e entrar com a mesma conta Google. Enquanto ela estiver fora da lista, ninguém vê o resumo que ela compartilhava.
 
-Se um celular for perdido, encerre a sessão dele em outro aparelho da mesma conta: Ajustes, Aparelhos conectados. Para encerrar todas de uma vez, retire o e-mail, rode `docker compose up -d`, coloque de volta e rode outra vez. A pessoa entra de novo nos aparelhos que ainda usa.
+Se um celular for perdido, encerre a sessão dele em outro aparelho da mesma conta: Ajustes, Mais opções, Conta, Aparelhos conectados. Para encerrar todas de uma vez, retire o e-mail, rode `docker compose up -d`, coloque de volta e rode outra vez. A pessoa entra de novo nos aparelhos que ainda usa.
 
 ### Excluir uma conta
 
-A própria pessoa exclui, em Ajustes, no fim de "Conta e sincronização". O servidor apaga na hora `data/pessoas/ID`, `data/backups/ID`, a conta, as sessões e os compartilhamentos, e não há como desfazer. Se ela entrar de novo, ganha uma conta nova e vazia.
+A própria pessoa exclui, em Ajustes, Mais opções, no fim de "Conta e sincronização". O servidor apaga na hora `data/pessoas/ID`, `data/backups/ID`, a conta, as sessões e os compartilhamentos, e não há como desfazer. Se ela entrar de novo, ganha uma conta nova e vazia.
 
 O e-mail e o nome dela continuam nas cópias antigas de `contas.db`, em `data/backups/contas/`, até o rodízio de cada tipo (`BACKUP_KEEP`). As cópias `antes-da-migracao` não entram no rodízio: apague à mão as que não quiser guardar. O servidor também não alcança cópias que você levou para outro lugar.
 
@@ -173,11 +173,11 @@ O login com Google funciona só no Android. Sem entrar, o app funciona normalmen
 
 O app usa, nesta ordem:
 
-1. o endereço salvo em Ajustes, Sincronização, Servidor (avançado);
+1. o endereço salvo em Ajustes, Mais opções, Conta, Servidor (avançado);
 2. `EXPO_PUBLIC_SERVER_URL`, lida quando o app é compilado;
 3. um endereço fixo em `mobile/src/constants/server.ts`, que é particular e não serve para outras instalações.
 
-Defina `EXPO_PUBLIC_SERVER_URL` antes de compilar. No celular, `localhost` é o próprio celular: use o IP ou o nome do computador com a API. Para trocar de servidor em Ajustes, saia da conta antes.
+Defina `EXPO_PUBLIC_SERVER_URL` antes de compilar. No celular, `localhost` é o próprio celular: use o IP ou o nome do computador com a API. Para trocar de servidor, saia da conta antes.
 
 ## API de sincronização
 
@@ -219,7 +219,7 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 - Para entrar, o servidor precisa alcançar o Google. Quem já entrou continua sincronizando sem isso.
 - Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Planos dos lembretes, doses puladas e dados pessoais, só a partir da 2.2.0. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
 - Ligar ou desligar um lembrete de remédio vale para todos os aparelhos da pessoa. Os lembretes de medir são de cada aparelho.
-- No Android 12, se os lembretes atrasarem, abra Ajustes, "Alarmes e avisos", e permita os alarmes na hora exata. Do Android 13 em diante, a permissão já vem concedida (`USE_EXACT_ALARM`). A Play Store restringe essa permissão: reveja isso antes de publicar o app lá. O mesmo vale para a tela cheia (`USE_FULL_SCREEN_INTENT`), que exige declarar o app como despertador, e para o pedido de bateria sem restrição (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
+- No Android 12, se os lembretes atrasarem, abra Ajustes, Mais opções, "Alarmes e avisos", e permita os alarmes na hora exata. Do Android 13 em diante, a permissão já vem concedida (`USE_EXACT_ALARM`). A Play Store restringe essa permissão: reveja isso antes de publicar o app lá. O mesmo vale para a tela cheia (`USE_FULL_SCREEN_INTENT`), que exige declarar o app como despertador, e para o pedido de bateria sem restrição (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
 - Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.
 - O banco não é criptografado pelo app nem pelo servidor. A proteção é a do aparelho, do disco e da rede.
 - No navegador não há lembretes, leitura por foto nem app de saúde.

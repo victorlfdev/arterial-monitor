@@ -1,26 +1,23 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { SkipReason } from "@/components/medications/skip-reason";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
 import { Icon } from "@/components/ui/Icon";
-import { Field } from "@/components/ui/input";
 import { showToast } from "@/components/ui/snackbar";
 import useAppStore from "@/store/useAppStore";
-import { spacing, useAppColors, useType } from "@/theme";
+import { radius, spacing, useAppColors, useType } from "@/theme";
 import type { DoseMark, DoseToday } from "@/types";
 import { errorMessage, formatTime, formatWhen } from "./format";
 
-const OTHER = "Outro";
-const REASONS = ["Esqueci", "Acabou o remédio", "Passei mal", "O médico pediu", OTHER];
-
-/** Uma dose de hoje: marcar que tomou, que não tomou (com motivo opcional) ou desfazer. */
-export function DoseRow({ dose, first }: { dose: DoseToday; first: boolean }) {
+/**
+ * Uma dose de hoje: marcar que tomou, que não tomou (com motivo opcional) ou desfazer.
+ * `later`: ainda não chegou a hora, e só dá para adiantar o "Tomei".
+ */
+export function DoseRow({ dose, later = false }: { dose: DoseToday; later?: boolean }) {
   const colors = useAppColors();
   const type = useType();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [reason, setReason] = useState<string | null>(null);
-  const [other, setOther] = useState("");
   const time = formatTime(dose);
   const which = `${dose.name} das ${time}`;
   const marked = !!dose.takenAt || !!dose.skippedAt;
@@ -30,82 +27,55 @@ export function DoseRow({ dose, first }: { dose: DoseToday; first: boolean }) {
     setBusy(true);
     try {
       await useAppStore.getState().markDose(dose.id, status, why);
-      close();
+      setAsking(false);
     } catch (error) {
       showToast({ type: "error", message: errorMessage(error, "Não foi possível marcar a dose.") });
     } finally {
       setBusy(false);
     }
   };
-  const close = () => {
-    setAsking(false);
-    setReason(null);
-    setOther("");
-  };
+
+  const status = dose.takenAt ? `Tomado ${formatWhen(dose.takenAt)}`
+    : dose.skippedAt ? `Marcado como não tomado${dose.skipReason ? `. Motivo: ${dose.skipReason}` : ""}`
+    : later ? `Hoje, às ${time}` : `Era às ${time}. Sem marcação.`;
 
   return (
-    <View style={[styles.item, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator }]}>
+    <View style={styles.item}>
       <View style={styles.row}>
-        <View style={styles.text} accessible accessibilityLiveRegion="polite">
-          <Text style={[type.headline, { color: colors.label }]}>{dose.name}</Text>
-          <Text style={[type.callout, { color: colors.secondaryLabel }]}>
-            {dose.plan.dose ? `${time}, ${dose.plan.dose}` : `Horário: ${time}`}
-          </Text>
-          {dose.takenAt ? (
-            <View style={styles.status}>
-              <Icon name="check-circle" size={20} color={colors.success.text} />
-              <Text style={[type.footnote, styles.statusText, { color: colors.success.text }]}>Tomado {formatWhen(dose.takenAt)}</Text>
-            </View>
-          ) : dose.skippedAt ? (
-            <View style={styles.status}>
-              <Icon name="close" size={20} color={colors.secondaryLabel} />
-              <Text style={[type.footnote, styles.statusText, { color: colors.secondaryLabel }]}>
-                Marcado como não tomado{dose.skipReason ? `. Motivo: ${dose.skipReason}` : ""}
-              </Text>
-            </View>
-          ) : null}
+        <View style={styles.main} accessible accessibilityLiveRegion="polite">
+          <View style={[styles.disc, { backgroundColor: dose.takenAt ? colors.success.soft : colors.tertiarySystemBackground }]}>
+            <Icon
+              name={dose.takenAt ? "check" : dose.skippedAt ? "close" : "clock"} size={24}
+              color={dose.takenAt ? colors.success.text : colors.secondaryLabel}
+            />
+          </View>
+          <View style={styles.text}>
+            <Text style={[type.headline, { color: colors.label }]}>{dose.name}</Text>
+            {dose.plan.dose && <Text style={[type.callout, { color: colors.secondaryLabel }]}>{dose.plan.dose}</Text>}
+            <Text style={[type.callout, { color: dose.takenAt ? colors.success.text : colors.secondaryLabel }]}>{status}</Text>
+          </View>
         </View>
         {!(asking && !marked) && (
           <View style={styles.actions}>
             {!dose.takenAt && (
-              <Button title="Tomei" icon="check" variant="secondary" disabled={busy} accessibilityLabel={`Tomei: ${which}`} onPress={() => mark("taken")} />
+              <Button title="Tomei" variant="secondary" style={styles.action} disabled={busy} accessibilityLabel={`Tomei: ${which}`} onPress={() => mark("taken")} />
             )}
-            {marked
-              ? <Button title="Desfazer" variant="ghost" disabled={busy} accessibilityLabel={`Desfazer: ${which}`} onPress={() => mark(null)} />
-              : <Button title="Não tomei agora" variant="ghost" disabled={busy} accessibilityLabel={`Não tomei agora: ${which}`} onPress={() => setAsking(true)} />}
+            {marked && <Button title="Desfazer" variant={dose.takenAt ? "secondary" : "ghost"} style={styles.action} disabled={busy} accessibilityLabel={`Desfazer: ${which}`} onPress={() => mark(null)} />}
+            {!marked && !later && <Button title="Não tomei" variant="ghost" style={styles.action} disabled={busy} accessibilityLabel={`Não tomei: ${which}`} onPress={() => setAsking(true)} />}
           </View>
         )}
       </View>
-      {asking && !marked && (
-        <View style={styles.panel}>
-          <Text style={[type.subhead, { color: colors.label }]}>Quer anotar o motivo? (opcional)</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel={`Motivo: ${which}`} style={styles.chips}>
-            {REASONS.map(value => (
-              // Tocar de novo tira a escolha: o motivo é opcional.
-              <Chip key={value} label={value} selected={reason === value} onPress={() => setReason(reason === value ? null : value)} />
-            ))}
-          </View>
-          {reason === OTHER && <Field label="Qual motivo? (opcional)" value={other} onChangeText={setOther} maxLength={200} autoCapitalize="sentences" />}
-          <View style={styles.actions}>
-            <Button
-              title="Marcar como não tomado" variant="secondary" loading={busy}
-              onPress={() => mark("skipped", reason === OTHER ? other.trim() || OTHER : reason)}
-            />
-            <Button title="Cancelar" variant="ghost" disabled={busy} onPress={close} />
-          </View>
-        </View>
-      )}
+      {asking && !marked && <SkipReason which={which} busy={busy} onSkip={reason => { void mark("skipped", reason); }} onCancel={() => setAsking(false)} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  item: { paddingVertical: spacing.sm, gap: spacing.md },
-  row: { minHeight: 56, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.md, rowGap: spacing.sm },
-  text: { flexGrow: 1, flexShrink: 1, flexBasis: 160, gap: 2 },
-  status: { flexDirection: "row", alignItems: "flex-start", gap: spacing.xs },
-  statusText: { flex: 1 },
+  item: { gap: spacing.md },
+  row: { minHeight: 48, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.sm, rowGap: spacing.sm },
+  main: { flexGrow: 1, flexShrink: 1, flexBasis: 190, flexDirection: "row", alignItems: "center", gap: spacing.md },
+  disc: { width: 40, height: 40, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
+  text: { flex: 1, gap: 2 },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, flexShrink: 1 },
-  panel: { gap: spacing.md },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  action: { minHeight: 48, paddingHorizontal: spacing.lg },
 });

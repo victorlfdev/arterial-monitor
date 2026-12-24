@@ -147,7 +147,7 @@ export function PurposeStep({ position, onBack, onNext }: StepProps) {
   });
   return (
     <StepFrame
-      title="Para que você mais vai usar o app?" intro="Isso só muda a ordem do que aparece no Início. Você pode trocar depois, em Ajustes."
+      title="Para que você mais vai usar o app?" intro="Isso muda só o que o app destaca para você. Dá para trocar depois, em Ajustes, Meus dados."
       position={position} onBack={onBack}
       actions={(
         <>
@@ -293,7 +293,7 @@ function SavedMedications({ position, onBack, onNext }: StepProps) {
   const reminders = useAppStore(state => state.reminders);
   return (
     <StepFrame
-      title="Seus remédios" intro="Para incluir outros ou mudar um horário, use Ajustes, Remédios."
+      title="Seus remédios" intro="Para incluir outros ou mudar um horário, use a aba Remédios."
       position={position} onBack={onBack}
       actions={<GradientButton title="Continuar" onPress={onNext} />}
     >
@@ -343,7 +343,7 @@ function NewMedication({ position, onBack, onNext }: StepProps) {
 
   return (
     <StepFrame
-      title="Toma algum remédio todos os dias?" intro="Cadastre um agora, e o app avisa na hora. Os outros você inclui depois, em Ajustes."
+      title="Toma algum remédio todos os dias?" intro="Cadastre um agora, e o app avisa na hora. Os outros você inclui depois, na aba Remédios."
       position={position} onBack={onBack}
       actions={(
         <>
@@ -391,7 +391,7 @@ export function AlertsStep({ position, onBack, onNext }: StepProps) {
 
 const LAST: Record<Purpose, { title: string; href: Href | null }> = {
   pressure: { title: "Medir agora", href: "/new-reading" },
-  medication: { title: "Ir ao Início", href: null },
+  medication: { title: "Ver o dia de hoje", href: null },
   // A própria tela da semana pergunta: começar hoje ou amanhã de manhã.
   appointment: { title: "Começar a semana guiada", href: "/week" },
 };
@@ -406,7 +406,7 @@ export function HowToStep({ position, onBack, onFinish }: Omit<StepProps, "onNex
       actions={(
         <>
           <GradientButton title={title} onPress={() => onFinish(href)} />
-          {href && <Button title="Ir ao Início" variant="ghost" onPress={() => onFinish(null)} />}
+          {href && <Button title="Ver o dia de hoje" variant="ghost" onPress={() => onFinish(null)} />}
         </>
       )}
     >

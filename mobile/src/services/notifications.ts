@@ -2,9 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Linking, Platform } from 'react-native';
 import { doneSince, planAlerts, type AlertSettings, type MeasurementAlert, type PlannedAlert, type PlannedAlerts } from '../lib/alarm-plan';
-import { addDays, dayKey, dayToDate } from '../lib/dates';
+import { addDays, dayKey, dayToDate, doseDay } from '../lib/dates';
 import { UserError, toUserError } from '../lib/errors';
 import { ALL_WEEKDAYS, hasWeekday } from '../lib/schedule';
+import type { DoseToday } from '../types';
 import { alarm } from './alarm-module';
 import { usingData } from './data-gate';
 import { applyDoseActions, getDoseMarks, getFileAccount, getReadingTimes, getReminders, GUEST_OWNER } from './localDB';
@@ -286,6 +287,24 @@ async function takeDoses(): Promise<void> {
   const { changed, settledUpTo } = await applyDoseActions(actions);
   if (changed) onDoses();
   if (settledUpTo) await alarm!.ackActions(settledUpTo);
+}
+
+/**
+ * "Lembrar em 10 min" de dentro do app: avisa de novo destas doses. Devolve quando. Só onde há alarme
+ * (`isAlarmSupported`) e para remédios com o aviso ligado.
+ */
+export async function remindAgain(doses: readonly Pick<DoseToday, 'key' | 'hour'>[]): Promise<Date> {
+  try {
+    return await usingData(() => enqueue(async () => {
+      if (!alarm) throw new UserError('Este aparelho não tem o alarme do PressãoViva.');
+      const now = new Date();
+      const days = new Set(doses.map(dose => doseDay(dose.hour, now)));
+      for (const day of days) await alarm.remindAgain(doses.filter(dose => doseDay(dose.hour, now) === day).map(dose => dose.key), day);
+      return new Date(now.getTime() + (await getAlertSettings()).snoozeMinutes * 60_000);
+    }));
+  } catch (error) {
+    throw toUserError(error, 'Não foi possível lembrar de novo. Tente outra vez.');
+  }
 }
 
 /** `listener` é chamado quando doses marcadas no alarme entram no banco. */

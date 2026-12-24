@@ -64,7 +64,7 @@ Em `src/components/ui`, salvo o gráfico. Todo alvo de toque tem 48 ou mais.
 | `Chip` | `radio` para uma opção, `checkbox` para várias |
 | `SwitchRow` | A linha inteira alterna |
 | `Badge` | Classificação. Texto em `.text`, cor viva só no disco |
-| `ReadingCard` | Pressão neutra em 32; a cor fica no selo |
+| `ReadingCard` | Pressão neutra em 32; a cor fica no selo. Toca e abre; não tem botões |
 | `WeekStrip`, `ProgressBar` | Meta da semana |
 | `Banner` | `info`, `attention`, `urgent`. Texto lido de uma vez; botões em `children` |
 | `EmptyState`, `ErrorState`, `SyncStatus` | Nada ainda, falhou, onde estão os dados |
@@ -92,4 +92,18 @@ Curto e funcional (`motion`). `useReduceMotion()` desliga a entrada do aviso e t
 
 ## Navegação
 
-Quatro abas, em `src/components/tabs.ts`: Início, Histórico, Conquistas, Ajustes. `NativeTabs` no celular; na web, abas em JavaScript no rodapé, porque a versão web de `NativeTabs` cobre o cabeçalho. As pilhas usam `useStackOptions()`. Início é a rota `/` por causa de `unstable_settings` no layout raiz e no de `(home)`; tire um dos dois e a web volta a abrir em ordem alfabética.
+Quatro abas, em `src/components/tabs.ts`: Hoje, Remédios, Histórico, Ajustes. No celular, `NativeTabs`. No tablet, na web e com letra acima de 130% (a nativa cortaria os nomes), `adaptive-tabs.tsx`: embaixo, ou ao lado a partir de 840 de largura, porque `NativeTabs` não vai para o lado no Android e, na web, cobre o cabeçalho. A escolha é feita uma vez, ao abrir: trocar de barra ao girar perderia o que foi digitado.
+
+As pilhas usam `useStackOptions()`. A tela inicial de cada aba não tem cabeçalho: o título é o primeiro item do conteúdo e se alinha a ele. Hoje é a rota `/` por causa de `unstable_settings` no layout raiz e no de `(home)`; tire um dos dois e a web volta a abrir em ordem alfabética.
+
+### Tela larga
+
+`useTwoColumns()` diz quando cabem duas colunas, já contando a letra ampliada: Hoje põe o de agora de um lado e o resto do outro; Remédios abre o escolhido ao lado da lista; Histórico põe o gráfico ao lado das medições. As outras telas seguem em uma coluna de até 640. Virar o tablet nunca descarta o que foi digitado.
+
+## Simplicidade
+
+- **Uma palavra para cada coisa.** Na tela é "remédio" e "horário"; "lembrete" é nome interno.
+- **Uma pergunta por passo** no que é novo. O opcional fica recolhido em "Mais opções".
+- **Lista só mostra e abre.** Editar e excluir ficam na tela do item, com nome e hora na confirmação.
+- **"Tomei" é o botão mais forte** do cartão "Agora", que só reúne doses do mesmo horário (`src/lib/due-doses.ts`).
+- O que é técnico fica em Ajustes, "Mais opções". Um problema lá dentro aparece escrito no caminho até ele.

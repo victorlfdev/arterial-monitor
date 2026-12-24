@@ -13,6 +13,7 @@ import com.pressaoarterial.alarme.core.Engine
 import com.pressaoarterial.alarme.core.Occurrence
 import com.pressaoarterial.alarme.core.Plan
 import com.pressaoarterial.alarme.core.State
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -54,6 +55,7 @@ internal class Central private constructor(private val context: Context) {
   }
 
   fun ringTest(seconds: Int) = change { state, now, zone -> Engine.ringTest(state, seconds, now, zone) }
+  fun remind(ids: Set<String>, day: LocalDate) = change(durable = true) { state, now, _ -> Engine.remind(state, ids, day, now) }
   fun ack(upToSeq: Long) = change(durable = true) { state, _, _ -> Engine.ack(state, upToSeq) }
 
   // Respostas

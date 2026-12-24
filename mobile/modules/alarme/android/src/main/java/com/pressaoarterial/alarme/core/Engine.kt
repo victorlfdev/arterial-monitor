@@ -203,6 +203,19 @@ object Engine {
     it.copy(phase = Phase.WAITING, at = now + snoozeMillis(state), round = 0, late = false)
   }
 
+  /**
+   * "Lembrar em 10 min" tocado dentro do app, onde o aviso pode já ter saído da barra ou nem ter tocado.
+   * Só para remédios do plano que valem no dia e ainda não foram marcados.
+   */
+  fun remind(state: State, ids: Set<String>, day: LocalDate, now: Long): State {
+    val plan = state.plan ?: return state
+    val again = plan.entries.filter {
+      it.id in ids && it.kind == Kind.MEDICATION && Schedule.isScheduled(it, day) && !isDone(it, day, plan.owner, state.actions)
+    }.map { Occurrence(it.id, day, it.minuteOfDay, it.kind, it.alarm, Phase.WAITING, now + snoozeMillis(state), seen = true) }
+    val replaced = again.mapTo(mutableSetOf()) { it.id }
+    return state.copy(live = state.live.filterNot { it.id in replaced } + again, handled = state.handled + again.map(::handledOf))
+  }
+
   /** "Parar o som": não toca mais nesta ocorrência, mas deixa o aviso silencioso. */
   fun silence(state: State, keys: Set<String>, now: Long): State = answer(state, keys) {
     if (it.phase == Phase.RINGING || it.phase == Phase.WAITING) it.copy(phase = Phase.UNMARKED, at = now) else it

@@ -111,18 +111,15 @@ const reading = {
 };
 
 test('ReadingCard mostra a pressão em 32px neutros, data absoluta e o erro de envio', async () => {
-  const onEdit = jest.fn();
-  const onDelete = jest.fn();
-  await render(h(ReadingCard, { reading, onEdit, onDelete }));
+  const onPress = jest.fn();
+  await render(h(ReadingCard, { reading, onPress }));
   expect(style(rntl.screen.getByText('142/88'))).toMatchObject({ fontSize: 32, color: lightColors.label });
   expect(rntl.screen.getByText('12/08/2026 às 07:30')).toBeTruthy();
   expect(rntl.screen.getByText('Não sincronizada: valor recusado')).toBeTruthy();
   expect(rntl.screen.queryByText('Sem remédio')).toBeNull();
   expect(rntl.screen.getByLabelText(/^Pressão 142 por 88 milímetros de mercúrio\. Estágio 1\. 12 de agosto de 2026 às 07:30\. .*Tontura/)).toBeTruthy();
-  await fireEvent.press(rntl.screen.getByRole('button', { name: /^Editar medição de 12 de agosto/ }));
-  await fireEvent.press(rntl.screen.getByRole('button', { name: /^Excluir medição de 12 de agosto/ }));
-  expect(onEdit).toHaveBeenCalledTimes(1);
-  expect(onDelete).toHaveBeenCalledTimes(1);
+  await fireEvent.press(rntl.screen.getByRole('button', { name: /^Pressão 142 por 88/ }));
+  expect(onPress).toHaveBeenCalledTimes(1);
 });
 
 test('WeekStrip descreve cada dia em palavras', async () => {

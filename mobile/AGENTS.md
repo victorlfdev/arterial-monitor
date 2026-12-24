@@ -11,7 +11,7 @@ App para registrar a pressão medida em casa e gerar um relatório para o médic
 
 ## Estrutura
 
-- `src/app`: rotas do Expo Router. 4 abas, definidas em `src/components/tabs.ts`: Início `(home)`, Histórico `(graficos)`, Conquistas `(conquistas)`, Ajustes `(profile)`. Só `(home)` tem `index`: as outras telas iniciais têm nome próprio (`/historico`, `/conquistas`, `/ajustes`), senão duas abas disputam a rota `/`.
+- `src/app`: rotas do Expo Router. 4 abas, definidas em `src/components/tabs.ts`: Hoje `(home)`, Remédios `(remedios)`, Histórico `(graficos)`, Ajustes `(profile)`. Só `(home)` tem `index`: as outras telas iniciais têm nome próprio (`/remedios`, `/historico`, `/ajustes`), senão duas abas disputam a rota `/`.
 - `src/components/ui`: componentes compartilhados. Os de uma só área ficam em `src/components/<área>`.
 - `src/store/useAppStore.ts`: estado e ações (Zustand). As ações rejeitam com mensagem em português pronta para mostrar.
 - `src/services`: contas, banco local, sync, API, notificações, app de saúde, foto e relatório.
@@ -46,7 +46,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - **Ajustes dos avisos** (horários de medir, adiar, esconder nomes) e o bloqueio do app são do aparelho, no AsyncStorage, não da conta.
 - Marcar dose ou pausa grava o estado que a pessoa escolheu na tela, nunca o inverso do que estiver no banco.
 - `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar dados, e o app reenvia o que há no arquivo da conta.
-- `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes.
+- `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes, Mais opções, Conta.
 - `medication_used` nulo significa "não informado", não "não tomou".
 - Datas gravadas em UTC ISO. Contas por dia usam o horário local (`src/lib/dates.ts`); a madrugada, até 4h, conta como noite do dia anterior.
 - Endereço do servidor: `src/constants/server.ts`. Só muda com a pessoa fora da conta.
@@ -62,8 +62,9 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - Gráfico próprio em `react-native-svg` (`pressure-trend-chart.tsx`). Não há `victory-native`.
 - `Alert.alert` não funciona na web: use `confirm()` de `@/lib/confirm`.
 - Alvo de toque de 48 ou mais, rótulo acessível e nenhum estado só por cor. Use `aria-*`.
-- Conteúdo com até 640 de largura; confira em 320px, em tablet e com fonte a 200%.
-- `NativeTabs` vem de `expo-router/unstable-native-tabs`; a web usa `app-tabs.web.tsx`.
+- Conteúdo com até 640 de largura por coluna; confira em 320px, em tablet em pé e deitado e com fonte a 200%.
+- `NativeTabs` vem de `expo-router/unstable-native-tabs` e só vale no celular; tablet e web usam `adaptive-tabs.tsx`. Duas colunas: `useTwoColumns()` de `@/components/use-layout`.
+- O que é para agora sai de `dueDoses()` (`src/lib/due-doses.ts`): não decida isso na tela.
 
 ## Nativo
 

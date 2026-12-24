@@ -6,7 +6,7 @@ import { spacing, useAppColors, useType } from "@/theme";
 import { useDataReady } from "./use-clock";
 
 /** Rolagem com o conteúdo numa coluna confortável, inclusive no tablet. */
-export function Page({ children, contentContainerStyle, ...rest }: ScrollViewProps) {
+export function Page({ children, contentContainerStyle, wide = false, ...rest }: ScrollViewProps & { /** Para duas colunas */ wide?: boolean }) {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -14,7 +14,7 @@ export function Page({ children, contentContainerStyle, ...rest }: ScrollViewPro
       contentContainerStyle={[styles.scroll, contentContainerStyle]}
       {...rest}
     >
-      <View style={styles.column}>{children}</View>
+      <View style={[styles.column, wide && styles.wide]}>{children}</View>
     </ScrollView>
   );
 }
@@ -44,5 +44,6 @@ export function LoadError({ message }: { message: string }) {
 const styles = StyleSheet.create({
   scroll: { flexGrow: 1, alignItems: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxxl },
   column: { width: "100%", maxWidth: 640, gap: spacing.xxl },
+  wide: { maxWidth: 1200 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, padding: spacing.lg },
 });

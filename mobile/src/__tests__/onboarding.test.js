@@ -165,12 +165,12 @@ test('tudo "Agora não": sem avisos, não há o que conferir, e nada é gravado 
   expect(seen('Como medir direito')).toBe(true);
   expect(notifications.saveAlertSettings).not.toHaveBeenCalled();
   expect(store.getState().setAbout).not.toHaveBeenCalled();
-  await press('Ir ao Início');
+  await press('Ver o dia de hoje');
   expect(router.dismissTo).toHaveBeenCalledWith('/');
   expect(router.navigate).not.toHaveBeenCalled();
 });
 
-test.each([['medication', 'Ir ao Início', null], ['pressure', 'Medir agora', '/new-reading']])('objetivo %s termina em "%s"', async (purpose, title, href) => {
+test.each([['medication', 'Ver o dia de hoje', null], ['pressure', 'Medir agora', '/new-reading']])('objetivo %s termina em "%s"', async (purpose, title, href) => {
   storage.set(STEP_KEY, JSON.stringify({ step: 'howto', skip: [] }));
   store.setState({ about: { ...NOTHING, purpose } });
   await open();

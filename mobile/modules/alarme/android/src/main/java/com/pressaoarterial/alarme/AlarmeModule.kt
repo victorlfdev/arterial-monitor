@@ -72,6 +72,7 @@ class AlarmeModule : Module() {
       }
     }
     AsyncFunction("ackActions") { upToSeq: Double -> central.ack(upToSeq.toLong()) }
+    AsyncFunction("remindAgain") { ids: List<String>, day: String -> central.remind(ids.toSet(), day(day, "day")) }
     AsyncFunction("getStatus") { central.status() }
     AsyncFunction("ringTest") { seconds: Double -> central.ringTest(seconds.toInt()) }
 

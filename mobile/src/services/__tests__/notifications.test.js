@@ -16,7 +16,7 @@ function createAlarm() {
     getActions: jest.fn(async () => [...alarm.actions]),
     ackActions: jest.fn(async upTo => { alarm.actions = alarm.actions.filter(({ seq }) => seq > upTo); }),
     getStatus: jest.fn(async () => ({ exact: true, fullScreen: false, notifications: true, batteryFree: false })),
-    ringTest: jest.fn(async () => {}),
+    ringTest: jest.fn(async () => {}), remindAgain: jest.fn(async () => {}),
     openFullScreenSettings: jest.fn(async () => {}),
     addListener: jest.fn((_, listener) => { alarm.listener = listener; }),
   };
@@ -66,6 +66,18 @@ describe('com o módulo de alarme', () => {
     expect(alarm.plans[1].entries[0].doneDays).toEqual(['2026-12-24']);
     await device.alerts.updateAlerts({ force: true });
     expect(alarm.plans).toHaveLength(3);
+  });
+
+  test('lembrar de novo: cada dose no seu dia, com o tempo escolhido', async () => {
+    jest.setSystemTime(at(25, 0, 30));
+    const alarm = createAlarm();
+    const { alerts } = open({ alarm });
+    await alerts.saveAlertSettings({ snoozeMinutes: 15 });
+    // À 0h30, a das 23h é de ontem e a de 0h é de hoje.
+    expect(await alerts.remindAgain([{ key: 'a', hour: 23 }, { key: 'b', hour: 0 }])).toEqual(at(25, 0, 45));
+    expect(alarm.remindAgain.mock.calls).toEqual([[['a'], '2026-12-24'], [['b'], '2026-12-25']]);
+    alarm.remindAgain.mockRejectedValueOnce(new Error('nativo'));
+    await expect(alerts.remindAgain([{ key: 'a', hour: 23 }])).rejects.toThrow('Não foi possível lembrar de novo. Tente outra vez.');
   });
 
   test('migração: herda o que estava ligado e só cancela os antigos depois que o módulo aceita', async () => {
