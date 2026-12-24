@@ -29,7 +29,7 @@ function loadApp(env = {}) {
 async function signIn({ app, database }, email = 'ana@example.com') {
   // Já aponta para os módulos do último loadApp.
   const { token, account } = await require('../src/db/accounts').signIn({ sub: `teste:${email}`, email });
-  const api = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method =>
+  const api = Object.fromEntries(['get', 'post', 'put', 'patch', 'delete'].map(method =>
     [method, url => request(app)[method](url).set('Authorization', `Bearer ${token}`)]));
   return { api, token, account, db: database.personDb(account.id) };
 }

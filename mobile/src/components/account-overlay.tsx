@@ -13,7 +13,7 @@ export function AccountOverlay() {
     <Modal visible animationType="fade" onRequestClose={() => {}}>
       <View accessibilityLiveRegion="polite" style={[styles.screen, { backgroundColor: colors.secondarySystemBackground }]}>
         <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={[type.body, styles.text, { color: colors.label }]}>{work === "entering" ? "Entrando na sua conta…" : "Saindo da conta…"}</Text>
+        <Text style={[type.body, styles.text, { color: colors.label }]}>{{ entering: "Entrando na sua conta…", leaving: "Saindo da conta…", deleting: "Excluindo a conta…" }[work]}</Text>
       </View>
     </Modal>
   );

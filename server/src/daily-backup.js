@@ -28,6 +28,7 @@ async function backupAllIfDue(keep, { isStopped = () => false } = {}) {
       const file = await backupIfDue(database, keep);
       if (file) files.push(file);
     } catch (error) {
+      if (database.isRemoved()) continue;
       console.error(`O backup diário de ${database.file} falhou:`, error);
     }
   }

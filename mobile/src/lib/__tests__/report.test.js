@@ -1,16 +1,19 @@
-const { buildReportHtml, groupReminders, reportRange, summarizeReport } = require('../report');
+const { buildReportHtml, groupReminders, limitsNote, reportRange, skipReasons, summarizeReport } = require('../report');
+const { DEFAULT_PLAN } = require('../schedule');
 
 const reading = (day, hour, systolic, diastolic, extra = {}) => ({
   id: day, client_id: `c${day}-${hour}`, server_id: null, systolic, diastolic, heart_rate: 70, medication_used: null, medication_name: null,
   symptoms: null, notes: null, arm: null, created_at: new Date(2026, 9, day, hour).toISOString(), updated_at: '', synced_at: null, sync_error: null, ...extra,
 });
+const reminder = (fields, plan) => ({ id: 1, key: 'k', name: 'Losartana', hour: 8, minute: 0, enabled: true, ...fields, plan: { ...DEFAULT_PLAN, ...plan } });
+const mark = (day, extra) => ({ reminderKey: 'k', day, name: 'Losartana', status: 'taken', at: `${day}T11:00:00Z`, reason: null, ...extra });
 const range = { from: new Date(2026, 9, 1), to: new Date(2026, 9, 31, 23), now: new Date(2026, 9, 31, 22, 5) };
 
 test('traz período, médias, comparação, tabela, remédios e avisos', () => {
   const html = buildReportHtml({
     ...range, name: 'Maria',
     readings: [reading(2, 8, 135, 85, { arm: 'left', medication_used: 1, medication_name: 'Losartana' }), reading(1, 20, 120, 70, { medication_used: 0 }), reading(40, 8, 199, 99)],
-    reminders: [{ id: 1, name: 'Losartana', hour: 8, minute: 5, enabled: true }],
+    reminders: [reminder({ hour: 8, minute: 5 })],
   });
   expect(html).toContain('01/10/2026 a 31/10/2026');
   expect(html).toContain('31/10/2026 às 22:05');
@@ -29,10 +32,11 @@ test('escapa todo texto digitado', () => {
   const evil = '<script>alert("x")</script>';
   const html = buildReportHtml({
     ...range, name: evil, readings: [reading(2, 8, 120, 80, { notes: evil, symptoms: evil, medication_used: 1, medication_name: evil })],
-    reminders: [{ id: 1, name: evil, hour: 8, minute: 0, enabled: true }],
+    reminders: [reminder({ name: evil }, { dose: evil, since: '2026-10-01' })],
+    marks: [mark('2026-10-02', { status: 'skipped', reason: evil, name: evil }), mark('2026-10-03', { reminderKey: 'sumiu', name: evil })],
   });
   expect(html).not.toContain('<script');
-  expect(html.match(/&#60;script&#62;/g)).toHaveLength(5);
+  expect(html.match(/&#60;script&#62;/g)).toHaveLength(9);
 });
 
 test('sem medições continua um documento válido', () => {
@@ -76,8 +80,14 @@ test('duas medições no mesmo instante não quebram o gráfico', () => {
 });
 
 test('junta os horários do mesmo remédio', () => {
-  const at = (id, name, hour) => ({ id, name, hour, minute: 0, enabled: true });
-  expect(groupReminders([at(1, 'B', 20), at(2, 'A', 9), at(3, 'B', 8)])).toEqual([{ name: 'B', times: ['08:00', '20:00'] }, { name: 'A', times: ['09:00'] }]);
+  const at = (name, hour, plan, enabled = true) => reminder({ name, hour, enabled }, plan);
+  const every = { dose: null, days: 'Todos os dias' };
+  expect(groupReminders([at('B', 20), at('A', 9), at('B', 8)])).toEqual([{ name: 'B', ...every, times: ['08:00', '20:00'] }, { name: 'A', ...every, times: ['09:00'] }]);
+  // Doses ou dias diferentes não podem parecer o mesmo esquema.
+  expect(groupReminders([at('B', 8, { dose: '1 comprimido', weekdays: 0b0001010, endsOn: '2027-01-10' }), at('B', 20, { dose: 'meio comprimido' }, false)])).toEqual([
+    { name: 'B', dose: '1 comprimido', days: 'Seg. e qua., até 10/01/2027', times: ['08:00'] },
+    { name: 'B', dose: 'meio comprimido', days: 'Todos os dias (lembrete desligado)', times: ['20:00'] },
+  ]);
 });
 
 test('o "Não" que a versão antiga gravava sozinha vem com ressalva', () => {
@@ -88,4 +98,46 @@ test('o "Não" que a versão antiga gravava sozinha vem com ressalva', () => {
   const html = buildReportHtml({ from: new Date(2027, 0, 1), to: new Date(2027, 0, 9), now: new Date(2027, 0, 9), readings: [current] });
   expect(html).toContain('<td>Não</td>');
   expect(html).not.toContain('versão antiga');
+});
+
+describe('doses marcadas', () => {
+  const day = number => `2026-10-${String(number).padStart(2, '0')}`;
+  const skipped = (number, reason) => mark(day(number), { status: 'skipped', reason });
+  const marks = [
+    ...Array.from({ length: 26 }, (_, index) => mark(day(index + 1))), skipped(27, 'Acabou o remédio'), skipped(28, 'acabou o remédio.'), skipped(29, null),
+    mark(day(4), { reminderKey: 'x', name: 'Antigo' }), mark('2026-09-30'),
+  ];
+  const input = { ...range, readings: [reading(2, 8, 135, 85)], reminders: [reminder({}, { since: '2026-09-01' })], marks };
+
+  test('conta tomadas, puladas com motivo e sem marcação, depois do resumo da pressão', () => {
+    const html = buildReportHtml(input);
+    expect(html).toContain('<td>08:00</td><td><b>26 de 31 doses</b></td><td>3 (2 por acabou o remédio, 1 sem motivo informado)</td><td>2</td>');
+    expect(html).toContain('marcou <b>26 de 31 doses</b> como tomadas: 3 puladas, 2 sem marcação');
+    expect(html).toContain('<td>Lembrete excluído</td><td><b>1 dose</b></td><td>0</td><td>Não se sabe</td>');
+    expect(html).toContain('não quer dizer que ela não tomou');
+    expect(html.indexOf('<h2>Resumo')).toBeLessThan(html.indexOf('<h2>Doses marcadas'));
+    expect(html).not.toMatch(/NaN|undefined|null/);
+  });
+
+  test('sem as marcações, a seção não aparece', () => {
+    expect(buildReportHtml({ ...input, marks: undefined })).not.toContain('Doses marcadas');
+    expect(buildReportHtml({ ...input, reminders: [], marks: [] })).not.toContain('Doses marcadas');
+  });
+
+  test('motivos juntos, sem mexer em siglas', () => {
+    expect(skipReasons([])).toBe('');
+    expect(skipReasons([{ day: day(1), reason: ' ' }, { day: day(2), reason: 'AAS acabou' }])).toBe('1 por AAS acabou, 1 sem motivo informado');
+  });
+});
+
+test('idade e ressalva para gravidez e menores de 18', () => {
+  const now = range.now;
+  const about = change => ({ birthDate: null, purpose: null, pregnant: null, ...change });
+  const html = about => buildReportHtml({ ...range, readings: [reading(2, 8, 120, 80)], about });
+  expect(html(about({ birthDate: '1960-11-01' }))).toContain('<b>Idade:</b> 65 anos');
+  expect(html(about({ birthDate: '1960-11-01' }))).not.toContain('Atenção');
+  expect(html(about({ pregnant: true }))).toMatch(/informou que está grávida\..*adultos não grávidas/);
+  expect(html(about({}))).not.toMatch(/Idade|Atenção/);
+  expect(limitsNote(about({ birthDate: '2010-01-01', pregnant: true }), now)).toContain('está grávida e tem menos de 18 anos');
+  expect(limitsNote(about({ pregnant: false }), now)).toBeNull();
 });

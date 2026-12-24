@@ -25,7 +25,14 @@ import { weekProgress } from "@/lib/measurementWeek";
 import { periodOf, readingStreaks, todayStatus, weeklyGoal } from "@/lib/readingStats";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
-import type { Reading } from "@/types";
+import type { Purpose, Reading } from "@/types";
+
+/** O que a pessoa veio fazer aparece logo depois de "Nova medição". */
+const ORDER = {
+  pressure: ["last", "doses", "week", "guided"],
+  medication: ["doses", "last", "week", "guided"],
+  appointment: ["guided", "last", "doses", "week"],
+} as const satisfies Record<Purpose, readonly string[]>;
 
 export default function HomeScreen() {
   const colors = useAppColors();
@@ -44,6 +51,8 @@ function Home() {
   const readings = useAppStore(state => state.readings);
   const loadError = useAppStore(state => state.loadError);
   const name = useAppStore(state => state.profile.name);
+  const purpose = useAppStore(state => state.about.purpose);
+  const week = useAppStore(state => state.week);
   const [refreshing, setRefreshing] = useState(false);
 
   const refresh = async () => {
@@ -56,6 +65,14 @@ function Home() {
   };
   const measure = () => router.push("/new-reading");
   const today = format(now, "EEEE, d 'de' MMMM", { locale: ptBR });
+
+  const order = ORDER[purpose ?? "pressure"];
+  const sections = {
+    last: readings.length > 0 && <LastReading reading={readings[0]} now={now} />,
+    doses: <TodayDoses />,
+    week: <ThisWeek readings={readings} now={now} />,
+    guided: <GuidedWeek readings={readings} now={now} />,
+  };
 
   return (
     <Page
@@ -74,19 +91,18 @@ function Home() {
             <Today readings={readings} now={now} />
             <GradientButton title="Nova medição" onPress={measure} />
           </View>
-          <LastReading reading={readings[0]} now={now} />
-          <TodayDoses />
-          <ThisWeek readings={readings} now={now} />
-          <GuidedWeek readings={readings} now={now} />
+          {order.map(name => <React.Fragment key={name}>{sections[name]}</React.Fragment>)}
         </>
       ) : !loadError && (
         <>
+          {purpose === "medication" && sections.doses}
           <EmptyState
             icon="heart" title="Faça sua primeira medição"
             message="Tenha o aparelho de pressão por perto. Você digita os números do visor e o app guarda tudo para você."
             action={{ label: "Nova medição", onPress: measure }}
           />
-          <TodayDoses />
+          {(purpose === "appointment" || week) && sections.guided}
+          {purpose !== "medication" && sections.doses}
         </>
       )}
       <SyncStatus />

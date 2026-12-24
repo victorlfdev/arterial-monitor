@@ -45,7 +45,7 @@ describe('relatório', () => {
     const { shareReport } = require('../report');
     await expect(shareReport({ days: 7 })).rejects.toThrow('Não há medições neste período');
     await device.local.saveReading({ systolic: 131, diastolic: 81 });
-    await device.local.saveReading({ systolic: 177, diastolic: 81, created_at: '2020-01-01T10:00:00Z' });
+    await device.local.saveReading({ systolic: 177, diastolic: 81, created_at: '2020-01-01T16:00:00Z' });
     await shareReport({ days: 7, name: 'Maria' });
     const [{ html }] = print.printToFileAsync.mock.calls[0];
     expect(html).toContain('131/81');
@@ -55,6 +55,12 @@ describe('relatório', () => {
     expect(print.printToFileAsync.mock.calls[0][0].margins.left).toBeGreaterThan(30);
     await shareReport({ week: { started_on: '2020-01-01', ended_on: null } });
     expect(print.printToFileAsync.mock.calls[1][0].html).toContain('177/81');
+    const { id } = await device.local.saveReminder({ name: 'Losartana', hour: 12, minute: 0, enabled: true });
+    await device.local.markDose(id, 'taken', new Date());
+    await shareReport({ days: 7 });
+    expect(print.printToFileAsync.mock.lastCall[0].html).not.toContain('Doses marcadas');
+    await shareReport({ days: 7, includeDoses: true });
+    expect(print.printToFileAsync.mock.lastCall[0].html).toContain('Doses marcadas');
     sharing.isAvailableAsync.mockResolvedValue(false);
     await shareReport({ days: 7 });
     expect(print.printAsync).toHaveBeenCalledWith({ uri: 'file:///r.pdf' });

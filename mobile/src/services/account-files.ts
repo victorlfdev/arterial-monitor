@@ -65,3 +65,9 @@ export function withAccount(registry: Registry, { id, email, name }: Account, cl
 export function withGuest(registry: Registry): Registry {
   return { ...registry, active: registry.guest };
 }
+
+/** Registro sem a conta. Se ela estava em uso, o visitante assume. */
+export function withoutAccount(registry: Registry, id: string): Registry {
+  const { [id]: removed, ...accounts } = registry.accounts;
+  return { ...registry, accounts, active: removed?.file === registry.active ? registry.guest : registry.active };
+}

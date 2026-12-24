@@ -1,0 +1,81 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+  <!-- No Android 13+ basta USE_EXACT_ALARM; no 12, só esta existe. -->
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+  <application>
+    <receiver
+      android:name=".AlarmReceiver"
+      android:directBootAware="true"
+      android:exported="false" />
+
+    <!-- O sistema alcança um receptor não exportado; outros apps, não. -->
+    <receiver
+      android:name=".SystemReceiver"
+      android:directBootAware="true"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+      </intent-filter>
+    </receiver>
+
+    <service
+      android:name=".RingService"
+      android:directBootAware="true"
+      android:exported="false"
+      android:foregroundServiceType="systemExempted"
+      android:stopWithTask="false"
+      tools:ignore="ForegroundServicePermission" />
+
+    <activity
+      android:name=".AlarmActivity"
+      android:directBootAware="true"
+      android:enableOnBackInvokedCallback="false"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:label="@string/alarme_tela"
+      android:launchMode="singleTask"
+      android:showWhenLocked="true"
+      android:taskAffinity=""
+      android:theme="@style/AlarmeTela"
+      android:turnScreenOn="true"
+      tools:targetApi="34" />
+
+    <activity
+      android:name=".OpenActivity"
+      android:directBootAware="true"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:label="@string/alarme_medir_agora"
+      android:showWhenLocked="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar"
+      tools:targetApi="27" />
+
+    <receiver
+      android:name=".NextAlertWidget"
+      android:exported="false"
+      android:label="@string/alarme_widget_nome">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/alarme_widget" />
+    </receiver>
+  </application>
+</manifest>

@@ -9,7 +9,7 @@ describe('migração', () => {
   test('banco novo nasce na versão atual e reabrir não refaz nada', async () => {
     const device = openDevice();
     await device.local.saveReading({ systolic: 120, diastolic: 80 });
-    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(2);
+    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(3);
     const again = openDevice(device.database);
     expect(await again.local.getAllReadings()).toHaveLength(1);
   });
@@ -140,14 +140,14 @@ test('remédios funcionam sem rede, sem repetir por maiúsculas, com "Outro" no 
 test('doses, semanas e pausas são por dia', async () => {
   const { local } = openDevice();
   const { id } = await local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
-  await local.setDose(id, true, new Date(2026, 0, 1, 12));
+  await local.markDose(id, 'taken', new Date(2026, 0, 1, 12));
   expect((await local.getDoses(new Date(2026, 0, 1, 12)))[0].takenAt).toEqual(expect.any(String));
   expect((await local.getDoses(new Date(2026, 0, 2, 12)))[0].takenAt).toBeNull();
-  await local.setDose(id, true, new Date(2026, 0, 2, 12));
-  await local.setDose(id, false, new Date(2026, 0, 2, 12));
+  await local.markDose(id, 'taken', new Date(2026, 0, 2, 12));
+  await local.markDose(id, null, new Date(2026, 0, 2, 12));
   await local.deleteReminder(id);
   expect(await local.getDosesTaken()).toBe(1);
-  await expect(local.setDose(99, true, new Date(2026, 0, 1, 12))).rejects.toThrow('Lembrete não encontrado.');
+  await expect(local.markDose(99, 'taken', new Date(2026, 0, 1, 12))).rejects.toThrow('Lembrete não encontrado.');
   await expect(local.saveReminder({ name: 'X', hour: 24, minute: 0, enabled: true })).rejects.toThrow('Horário');
   await local.setStreakPause('2026-01-01', true);
   expect(await local.getStreakPauses()).toEqual(['2026-01-01']);
@@ -160,10 +160,10 @@ test('a dose da noite tomada depois da meia-noite conta para o dia do horário d
   const night = await local.saveReminder({ name: 'Losartana', hour: 23, minute: 0, enabled: true });
   const late = await local.saveReminder({ name: 'Outro', hour: 0, minute: 30, enabled: true });
   const taken = async (...when) => Object.fromEntries((await local.getDoses(new Date(2026, 11, ...when))).map(dose => [dose.name, !!dose.takenAt]));
-  await local.setDose(night.id, true, new Date(2026, 11, 23, 0, 10));
+  await local.markDose(night.id, 'taken', new Date(2026, 11, 23, 0, 10));
   expect(await taken(22, 23, 30)).toMatchObject({ Losartana: true });
   expect(await taken(23, 22)).toMatchObject({ Losartana: false });
-  await local.setDose(late.id, true, new Date(2026, 11, 22, 23, 50));
+  await local.markDose(late.id, 'taken', new Date(2026, 11, 22, 23, 50));
   expect(await taken(23, 1)).toMatchObject({ Outro: true });
   expect(await taken(23, 21)).toMatchObject({ Outro: false });
 });
@@ -173,4 +173,91 @@ test('uma medição antiga gravada como texto não impede o banco de abrir', asy
   database.exec(`CREATE TABLE readings (id INTEGER PRIMARY KEY, systolic INTEGER NOT NULL, diastolic INTEGER NOT NULL, created_at TEXT, updated_at TEXT);
     INSERT INTO readings VALUES (1, 120, 80, '2025-01-01 10:00:00', '2025-01-01 10:00:00'), (2, '130mmHg', 85, '2025-01-02 10:00:00', '2025-01-02 10:00:00')`);
   expect((await openDevice(database).local.getAllReadings()).map(item => item.systolic)).toEqual([130, 120]);
+});
+
+describe('plano dos lembretes', () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute); // 21/12/2026 é segunda
+  const input = (plan, extra) => ({ name: 'Losartana', hour: 8, minute: 0, enabled: true, ...extra, ...(plan ? { plan } : {}) });
+
+  test('novo: padrão com alarme, e vale a partir de hoje ou de amanhã', async () => {
+    const { local } = openDevice();
+    const early = await local.saveReminder(input({ dose: ' 1  comprimido ' }), at(21, 7));
+    expect(early).toMatchObject({
+      key: expect.any(String), plan: { dose: '1 comprimido', weekdays: 127, since: '2026-12-21', endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 },
+    });
+    const late = await local.saveReminder(input(), at(21, 15));
+    expect(late.plan.since).toBe('2026-12-22');
+    expect(await local.getReminder(late.id)).toEqual(late);
+    // Tomou hoje mesmo assim: hoje passa a valer.
+    await local.markDose(late.id, 'taken', at(21, 15));
+    expect((await local.getReminder(late.id)).plan.since).toBe('2026-12-21');
+  });
+
+  test('since recomeça ao mudar os dias, religar ou reabrir um tratamento terminado, e só então', async () => {
+    const { local } = openDevice();
+    const { id } = await local.saveReminder(input({ endsOn: '2026-12-10' }), at(1, 7));
+    const since = async (change, now) => (await local.saveReminder({ id, ...change }, now)).plan.since;
+    expect(await since({ name: 'Outra', hour: 9, plan: { dose: 'meio', alarm: false } }, at(5, 7))).toBe('2026-12-01');
+    expect(await since({ plan: { weekdays: 62 } }, at(6, 7))).toBe('2026-12-06');
+    expect(await since({ enabled: false }, at(7, 7))).toBe('2026-12-06');
+    expect(await since({ enabled: true }, at(8, 7))).toBe('2026-12-08');
+    expect(await since({ plan: { endsOn: null } }, at(20, 7))).toBe('2026-12-20');
+  });
+
+  test('a lista de hoje segue os dias da semana e o último dia; a de todos não', async () => {
+    const { local } = openDevice();
+    await local.saveReminder(input({ weekdays: 0b10, endsOn: '2026-12-28' }), at(1, 7));
+    const today = async (...now) => (await local.getDoses(at(...now))).length;
+    expect([await today(21, 12), await today(22, 2), await today(22, 12), await today(28, 12)]).toEqual([1, 1, 0, 1]);
+    expect([await today(29, 12), (await local.getReminders()).length]).toEqual([0, 1]);
+  });
+
+  test('estoque: desconta as marcadas desde a contagem, e mudar a quantidade por dose não refaz o passado', async () => {
+    const { local } = openDevice();
+    const { id } = await local.saveReminder(input({ stock: 30, units: 2 }), at(21, 7));
+    const left = async (...now) => (await local.getDoses(at(...now)))[0].left;
+    await local.markDose(id, 'taken', at(21, 8));
+    await local.markDose(id, 'taken', at(22, 8));
+    await local.markDose(id, 'skipped', at(23, 8));
+    expect(await left(23, 9)).toBe(26);
+    expect((await local.saveReminder({ id, plan: { units: 1 } }, at(23, 9))).plan).toMatchObject({ stock: 26, units: 1 });
+    await local.markDose(id, 'taken', at(24, 8));
+    expect(await left(24, 9)).toBe(25);
+    await local.saveReminder({ id, plan: { stock: 26 } }, at(24, 10)); // comprou mais: recomeça agora
+    expect(await left(24, 11)).toBe(26);
+    expect((await local.saveReminder({ id, plan: { stock: null } }, at(24, 12))).plan).toMatchObject({ stock: null, stockAt: null });
+    expect(await left(24, 13)).toBeNull();
+  });
+
+  test('valores impossíveis são recusados em português e nada muda', async () => {
+    const { local } = openDevice();
+    for (const [plan, message] of [
+      [{ weekdays: 0 }, 'dia da semana'], [{ endsOn: '2026-02-30' }, 'último dia'], [{ units: 0 }, 'por dose'], [{ stock: 1.5 }, 'que você tem'],
+      [{ dose: 'x'.repeat(61) }, '60 caracteres'],
+    ]) await expect(local.saveReminder(input(plan))).rejects.toThrow(message);
+    expect(await local.getReminders()).toEqual([]);
+  });
+
+  test('tomada e pulada se excluem; repetir mantém a hora; desfazer limpa as duas', async () => {
+    const { local } = openDevice();
+    const { id, key } = await local.saveReminder(input(), at(21, 7));
+    const now = async () => (await local.getDoses(at(21, 12)))[0];
+    await local.markDose(id, 'skipped', at(21, 9), ' Enjoo ');
+    expect(await now()).toMatchObject({ takenAt: null, skippedAt: at(21, 9).toISOString(), skipReason: 'Enjoo' });
+    await local.markDose(id, 'taken', at(21, 10));
+    await local.markDose(id, 'taken', at(21, 11));
+    expect(await now()).toMatchObject({ takenAt: at(21, 10).toISOString(), skippedAt: null, skipReason: null });
+    expect(await local.getDoseMarks()).toEqual([{ reminderKey: key, day: '2026-12-21', name: 'Losartana', status: 'taken', at: at(21, 10).toISOString(), reason: null }]);
+    await local.markDose(id, null, at(21, 12));
+    expect([await local.getDoseMarks(), await local.getDosesTaken()]).toEqual([[], 0]);
+    await expect(local.markDose(id, 'skipped', at(21, 12), 'x'.repeat(201))).rejects.toThrow('200 caracteres');
+  });
+
+  test('os dados da pessoa: só o informado muda', async () => {
+    const { local } = openDevice();
+    expect(await local.getAbout()).toEqual({ birthDate: null, purpose: null, pregnant: null });
+    await local.setAbout({ birthDate: '1990-05-04', pregnant: false });
+    await local.setAbout({ purpose: 'pressure', birthDate: undefined });
+    expect(await local.getAbout()).toEqual({ birthDate: '1990-05-04', purpose: 'pressure', pregnant: false });
+  });
 });

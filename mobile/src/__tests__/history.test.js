@@ -33,7 +33,7 @@ beforeEach(() => {
   mockWeeks.mockResolvedValue([]);
   useAppStore.setState({
     readings: some, loading: false, loadError: null, today: dayKey(now), syncStatus: 'ok', lastSync: null, pendingCount: 0,
-    reminders: [], week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
+    reminders: [], doses: [], about: { birthDate: null, purpose: null, pregnant: null }, loadDoseMarks: jest.fn(async () => []), week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
   });
 });
 afterEach(() => jest.useRealTimers());
@@ -121,10 +121,29 @@ describe('relatório', () => {
     expect(rntl.screen.getAllByText('132/83')).toHaveLength(2);
     expect(text(/só vai para quem você escolher/)).toBeTruthy();
     await press('Compartilhar PDF');
-    expect(mockShare).toHaveBeenCalledWith({ days: 7, name: 'Maria' });
+    expect(mockShare).toHaveBeenCalledWith({ days: 7, name: 'Maria', includeDoses: true });
     expect(text('Preparando o PDF…')).toBeTruthy();
     await act(async () => finish());
     expect(text('Compartilhar PDF')).toBeTruthy();
+  });
+
+  test('mostra as doses marcadas e deixa não incluir', async () => {
+    const plan = { dose: '1 comprimido', weekdays: 127, since: '2026-12-01', endsOn: null };
+    useAppStore.setState({
+      about: { birthDate: '1960-01-01', purpose: null, pregnant: true },
+      reminders: [{ id: 1, key: 'k', name: 'Losartana', hour: 8, minute: 0, enabled: true, plan }],
+      loadDoseMarks: jest.fn(async () => [
+        { reminderKey: 'k', day: '2026-12-20', name: 'Losartana', status: 'taken', at: '2026-12-20T11:00:00Z', reason: null },
+        { reminderKey: 'k', day: '2026-12-21', name: 'Losartana', status: 'skipped', at: '2026-12-21T11:00:00Z', reason: 'Acabou o remédio' },
+      ]),
+    });
+    await render(h(ReportScreen));
+    await waitFor(() => expect(text('Losartana, 08:00: marcou 1 de 7 doses, pulou 1 (1 por acabou o remédio), 5 sem marcação.')).toBeTruthy());
+    expect(text('Losartana, 1 comprimido, às 08:00. Todos os dias.') && text('66 anos') && text(/está grávida/)).toBeTruthy();
+    await fireEvent.press(rntl.screen.getByRole('switch', { name: 'Incluir as doses de remédio' }));
+    expect(text(/marcou 1 de 7 doses/)).toBeNull();
+    await press('Compartilhar PDF');
+    expect(mockShare).toHaveBeenCalledWith({ days: 7, name: 'Maria', includeDoses: false });
   });
 
   test('mostra o erro e deixa tentar de novo', async () => {
@@ -143,7 +162,7 @@ describe('relatório', () => {
     await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Semana guiada, 14/12 a 20/12' }));
     expect(text('Semana guiada, de 14/12/2026 a 20/12/2026')).toBeTruthy();
     await press('Compartilhar PDF');
-    expect(mockShare).toHaveBeenCalledWith({ week, name: 'Maria' });
+    expect(mockShare).toHaveBeenCalledWith({ week, name: 'Maria', includeDoses: true });
   });
 
   test('período sem medições não oferece arquivo', async () => {

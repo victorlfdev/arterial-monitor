@@ -1,11 +1,14 @@
-import React, { useRef, useState } from "react";
+import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useRouter, type Href } from "expo-router";
 import { BigPressure } from "@/components/home/display-text";
+import { AudienceNote } from "@/components/home/audience-note";
+import { HowToSteps } from "@/components/home/how-to";
 import { LoadError, Page, WhenReady } from "@/components/home/page";
 import { plural, weekDaysLabel, weekStep, weekTarget } from "@/components/home/texts";
+import { useAction } from "@/components/use-action";
 import { useClock } from "@/components/home/use-clock";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -18,43 +21,13 @@ import { dayToDate } from "@/lib/dates";
 import { READINGS_PER_PERIOD, weekProgress, type WeekProgress } from "@/lib/measurementWeek";
 import { periodOf } from "@/lib/readingStats";
 import useAppStore from "@/store/useAppStore";
-import { maxScale, radius, spacing, useAppColors, useType } from "@/theme";
+import { radius, spacing, useAppColors, useType } from "@/theme";
 import type { MeasurementWeek } from "@/types";
 
 const REPORT = "/(graficos)/report" as Href;
 
-const HOW_TO = [
-  "Fique 30 minutos sem café, cigarro ou exercício e esvazie a bexiga.",
-  "Sente-se com as costas apoiadas e os pés no chão. Descanse 5 minutos.",
-  "Apoie o braço na altura do coração e ponha a braçadeira direto na pele.",
-  "Meça 3 vezes, em silêncio, com 1 minuto entre cada medida.",
-  "De manhã, meça antes de comer e de tomar os remédios.",
-];
-
 export default function WeekScreen() {
   return <WhenReady>{() => <Week />}</WhenReady>;
-}
-
-/** Executa uma ação por vez e mostra o erro na própria tela. */
-function useAction(): [run: (action: () => Promise<void>) => Promise<void>, busy: boolean, error: string | null] {
-  const running = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (action: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
-  return [run, busy, error];
 }
 
 function Week() {
@@ -164,22 +137,7 @@ function Intro() {
 }
 
 function HowTo() {
-  const colors = useAppColors();
-  const type = useType();
-  return (
-    <Section title="Como medir direito">
-      <View style={styles.group}>
-        {HOW_TO.map((text, index) => (
-          <View key={text} accessible accessibilityLabel={`${index + 1}. ${text}`} style={styles.step}>
-            <View style={[styles.number, { backgroundColor: colors.tealSoft }]}>
-              <Text maxFontSizeMultiplier={maxScale.fixed} style={[type.subhead, { color: colors.label }]}>{index + 1}</Text>
-            </View>
-            <Text style={[type.body, styles.stepText, { color: colors.label }]}>{text}</Text>
-          </View>
-        ))}
-      </View>
-    </Section>
-  );
+  return <Section title="Como medir direito"><HowToSteps /></Section>;
 }
 
 function Average({ average, total }: { average: { systolic: number; diastolic: number }; total: number }) {
@@ -197,6 +155,7 @@ function Average({ average, total }: { average: { systolic: number; diastolic: n
       <Text style={[type.body, { color: colors.label }]}>
         {assessHomeAverage(systolic, diastolic).label}, em {plural(total, "medida", "medidas")}.
       </Text>
+      <AudienceNote />
       <Text style={[type.body, { color: colors.secondaryLabel }]}>Quem interpreta este resultado é o seu médico. Não mude remédios por conta própria.</Text>
     </Section>
   );
@@ -247,9 +206,6 @@ function Days({ week, progress, today }: { week: MeasurementWeek; progress: Week
 
 const styles = StyleSheet.create({
   group: { gap: spacing.md },
-  step: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
-  number: { width: 32, height: 32, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
-  stepText: { flex: 1, paddingTop: spacing.xs },
   pressure: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: spacing.sm },
   day: { minHeight: 56, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md, rowGap: spacing.xs, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
   firstDay: { borderTopWidth: 0 },

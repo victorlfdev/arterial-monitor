@@ -20,6 +20,11 @@ async function applyChange(db, { op, kind, key, data }) {
   if (op === 'delete' && !existing) return { ...result, status: 'ok' };
   const content = op === 'delete' ? null : serializeItem(kind, data);
   const item = existing && existing.data === content ? existing : await saveItem(db, kind, key, content);
+  // Um app anterior ao 2.2.0 não conhece `skip`: sem isto, desmarcar a dose nele traria de volta um pulo antigo.
+  if (kind === 'dose' && content !== null && item !== existing) {
+    const skip = await findItem(db, 'skip', key);
+    if (skip && skip.data !== null) await saveItem(db, 'skip', key, null);
+  }
   return { ...result, status: 'ok', item: toItem(item) };
 }
 

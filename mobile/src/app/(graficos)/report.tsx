@@ -10,18 +10,22 @@ import { ErrorState } from "@/components/ui/error-state";
 import { GradientButton } from "@/components/ui/gradient-button";
 import { Field } from "@/components/ui/input";
 import { Section } from "@/components/ui/section";
-import { reportDays, reportRange, summarizeReport } from "@/lib/report";
+import { SwitchRow } from "@/components/ui/switch-row";
+import { reportDays, reportDoses, reportRange, summarizeReport } from "@/lib/report";
 import { getWeeks } from "@/services/localDB";
 import { shareReport } from "@/services/report";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
-import type { MeasurementWeek } from "@/types";
+import type { DoseMark, MeasurementWeek } from "@/types";
 
 export default function ReportScreen() {
   const colors = useAppColors();
   const type = useType();
   const readings = useAppStore(state => state.readings);
   const reminders = useAppStore(state => state.reminders);
+  const about = useAppStore(state => state.about);
+  const doses = useAppStore(state => state.doses);
+  const loadDoseMarks = useAppStore(state => state.loadDoseMarks);
   const activeWeek = useAppStore(state => state.week);
   const profileName = useAppStore(state => state.profile.name);
   const loading = useAppStore(state => state.loading);
@@ -31,6 +35,8 @@ export default function ReportScreen() {
 
   const [choice, setChoice] = useState<number | "week">(7);
   const [lastWeek, setLastWeek] = useState<MeasurementWeek | null>(null);
+  const [marks, setMarks] = useState<DoseMark[]>([]);
+  const [includeDoses, setIncludeDoses] = useState(true);
   const [typedName, setTypedName] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +50,14 @@ export default function ReportScreen() {
       .catch(reason => console.warn("Semana guiada não carregada:", reason));
     return () => { current = false; };
   }, [activeWeek, loading]);
+
+  useEffect(() => {
+    let current = true;
+    loadDoseMarks()
+      .then(loaded => { if (current) setMarks(loaded); })
+      .catch(reason => console.warn("Doses marcadas não carregadas:", reason));
+    return () => { current = false; };
+  }, [doses, loadDoseMarks]);
 
   const { options, period, range, now, summary } = useMemo(() => {
     const at = new Date();
@@ -60,11 +74,13 @@ export default function ReportScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choice, lastWeek, readings, today]);
 
+  const marked = useMemo(() => reportDoses(range, { reminders, marks, now }), [range, reminders, marks, now]);
+
   const share = async () => {
     setSharing(true);
     setError(null);
     try {
-      await shareReport({ ...period, name });
+      await shareReport({ ...period, name, includeDoses });
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -104,7 +120,15 @@ export default function ReportScreen() {
               maxLength={80}
             />
             <Section title="O que vai no relatório">
-              <ReportPreview name={name} range={range} now={now} summary={summary} reminders={reminders} />
+              {marked.rows.length ? (
+                <SwitchRow
+                  label="Incluir as doses de remédio"
+                  description="Quantas você marcou como tomadas ou puladas, com o motivo, e quantas ficaram sem marcação."
+                  value={includeDoses}
+                  onValueChange={setIncludeDoses}
+                />
+              ) : null}
+              <ReportPreview name={name} range={range} now={now} summary={summary} reminders={reminders} about={about} doses={includeDoses ? marked : null} />
             </Section>
             <View style={styles.share}>
               <Text style={[type.body, { color: colors.label }]}>

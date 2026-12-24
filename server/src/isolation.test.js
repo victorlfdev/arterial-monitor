@@ -115,7 +115,7 @@ test('a broken database affects only its owner', async () => {
 
 test('no route works without a session, and the path accepts only a UUID', async () => {
   const { app, dataDir, database } = context;
-  for (const url of ['/api/readings', '/API/Readings/', '/api/readings/stats', '/api/medications', '/api/sync', '/api/items', '/api/account', '//api/sync']) {
+  for (const url of ['/api/readings', '/API/Readings/', '/api/readings/stats', '/api/medications', '/api/sync', '/api/items', '/api/account', '/api/account/sessions', '/api/family', '/api/family/x/summary', '//api/sync']) {
     expect([401, 404]).toContain((await request(app).get(url)).status);
   }
   for (const id of [undefined, null, '', '..', '../..', `${ana.account.id}/../x`, ana.account.id.toUpperCase(), [ana.account.id]]) {

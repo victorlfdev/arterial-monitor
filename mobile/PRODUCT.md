@@ -25,7 +25,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 ## Operating Context
 
 - Celular ou tablet em retrato, pt-BR, com internet intermitente
-- Medições de manhã e à noite; lembretes opcionais às 8h e às 20h
+- Medições de manhã e à noite; lembretes opcionais, nos horários que a pessoa escolher
 - Tudo é gravado primeiro no aparelho e sincronizado depois, se a pessoa entrar em uma conta, com o servidor da família (Express e SQLite em Docker)
 
 ## Capabilities and Constraints
@@ -35,18 +35,29 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Classificação pelas faixas da SBC 2025 e média residencial comparada com 130/80
 - Semana de medição guiada (3 de manhã e 3 à noite, 4 a 6 dias)
 - Histórico, gráfico e relatório em PDF
-- Lembretes de medição e de remédios, com marcação das doses do dia
+- Primeira abertura guiada: entrar ou usar sem conta, nome, nascimento, gravidez, objetivo, lembretes e como medir
+- Lembretes de medição e de remédios. No Android, o remédio toca como alarme em tela cheia, mesmo com o aparelho bloqueado, com "Tomei", "Lembrar em 10 min" e "Parar o som"; a medição avisa por notificação, ou alarme se a pessoa quiser
+- Lembrete com dose em texto livre, dias da semana, último dia e estoque; dose tomada, pulada com motivo ou sem marcação
+- Widget com o próximo aviso do dia, sem valores de pressão nem nomes de remédio
+- Doses marcadas no relatório, como a pessoa as marcou
+- Família: outra pessoa com conta acompanha as doses, com convite e consentimento, que pode ser retirado
+- Bloqueio opcional do app pela digital, rosto ou senha do aparelho
+- Exportar e restaurar uma cópia dos dados; ver aparelhos conectados; excluir a conta
 - Meta semanal, sequência com pausa e conquistas de constância
 - Apple Saúde e Health Connect, opcionais
-- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses, semanas, pausas e nome
+- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses tomadas e puladas, semanas, pausas, nome e dados da pessoa
 - Dados separados por conta no mesmo aparelho
 - 4 abas: Início, Histórico, Conquistas, Ajustes
 
 **Constraints:**
-- Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa não vê os dados de outra
+- Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa só vê dados de outra se for convidada por ela, e só o que ela permitir
 - Sair da conta não apaga os dados dela do aparelho
 - Ligar, desligar ou mudar um lembrete de remédio vale em todos os aparelhos da conta; os de medir são de cada aparelho
 - Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app é aberto aqui, com internet
+- Alarme em tela cheia e widget só existem no Android; no iPhone, os avisos são notificações
+- "Sem marcação" nunca é apresentado como "não tomou"
+- O aviso à família depende da internet dos dois aparelhos e pode atrasar: não é serviço de emergência
+- A gravidez e a idade só acrescentam alertas, nunca retiram um
 - Leitura por foto e apps de saúde não existem no navegador nem no Expo Go; lembretes não existem no navegador
 - O app não protege os dados além do que o aparelho e a rede já protegem, e não pode dizer o contrário
 

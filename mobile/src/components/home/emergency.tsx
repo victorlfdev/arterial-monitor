@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { spacing, useAppColors, useType } from "@/theme";
 import { severeSymptoms } from "./reading-form-model";
 
-export function Call192Button() {
+export function Call192Button({ variant }: { variant?: "primary" | "secondary" }) {
   const colors = useAppColors();
   const type = useType();
   const [failed, setFailed] = useState(false);
@@ -19,7 +19,7 @@ export function Call192Button() {
   };
   return (
     <View style={{ gap: spacing.sm }}>
-      <Button title="Ligar 192" icon="phone" onPress={call} accessibilityHint="Abre o telefone com o número do SAMU" />
+      <Button title="Ligar 192" variant={variant} icon="phone" onPress={call} accessibilityHint="Abre o telefone com o número do SAMU" />
       {failed && (
         <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={[type.body, { color: colors.danger.text }]}>
           Não foi possível abrir o telefone. Disque 192 em qualquer aparelho.

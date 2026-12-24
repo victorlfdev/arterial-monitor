@@ -1,18 +1,22 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
+import { ageOn } from '../lib/age';
 import { addDays, dayKey } from '../lib/dates';
 import { toUserError, UserError } from '../lib/errors';
 import { countCompletedWeeks, weekProgress, WEEK_LENGTH } from '../lib/measurementWeek';
 import { periodOf } from '../lib/readingStats';
 import * as accounts from '../services/account';
+import { readRegistry } from '../services/account-files';
+import { importBackup } from '../services/backup';
 import { exclusively, usingData } from '../services/data-gate';
 import { exportReading, removeFromHealth } from '../services/health';
 import * as local from '../services/localDB';
-import {
-  cancelMedicationReminder, configureNotifications, getReminderState, restoreMedicationReminders, scheduleMedicationReminder,
-} from '../services/notifications';
+import { configureNotifications, requirePermission, updateAlerts, watchAlarm } from '../services/notifications';
 import { fullSync, resumeSync, stopSync } from '../services/sync';
-import type { Account, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, SyncStatus } from '../types';
+import type {
+  About, Account, DoseMark, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, SyncStatus,
+} from '../types';
 
 /** O que perguntar quando este aparelho tem dados feitos sem conta e a conta ainda não tem os seus aqui. */
 export interface OwnershipQuestion {
@@ -34,7 +38,7 @@ export interface AppStore {
   /** Muda quando os dados passam a ser de outra pessoa: telas abertas antes disso não valem mais. */
   dataOwner: number;
   /** Uma troca de conta em andamento, para cobrir a tela. */
-  accountWork: 'entering' | 'leaving' | null;
+  accountWork: 'entering' | 'leaving' | 'deleting' | null;
   /** Da mais recente para a mais antiga. */
   readings: Reading[];
   medications: string[];
@@ -46,7 +50,9 @@ export interface AppStore {
   syncError: string | null;
   lastSync: string | null;
   pendingCount: number;
+  /** Todos os lembretes, com o plano de cada um. */
   reminders: MedicationReminder[];
+  /** Só os que valem hoje, conforme os dias da semana e o último dia. Muda a cada dose marcada. */
   doses: DoseToday[];
   week: MeasurementWeek | null;
   /** Semanas guiadas com o mínimo de dias completos. */
@@ -54,6 +60,10 @@ export interface AppStore {
   /** Total de doses já marcadas. */
   dosesTaken: number;
   profile: { name: string };
+  /** O que a pessoa contou sobre si. Sincroniza. */
+  about: About;
+  /** null enquanto não se sabe (banco ainda não lido). Vale por aparelho, não por conta. */
+  onboarded: boolean | null;
   streakPauses: string[];
   /** Dia de hoje (yyyy-MM-dd); muda sozinho na virada do dia. */
   today: string;
@@ -63,6 +73,14 @@ export interface AppStore {
   signIn(ask: (question: OwnershipQuestion) => Promise<OwnershipAnswer | null>): Promise<SignInResult | null>;
   /** Volta aos dados de quem usa sem entrar. Os da conta ficam no aparelho. */
   signOut(): Promise<void>;
+  /** Exclui a conta no servidor, sai e apaga os dados dela deste aparelho. Exige internet. Não tem volta. */
+  deleteAccount(): Promise<void>;
+  /** Apaga só deste aparelho os dados da conta em uso e sai dela. Não fala com o servidor. */
+  eraseFromDevice(): Promise<void>;
+  /** A primeira abertura terminou: não mostra de novo neste aparelho. */
+  finishOnboarding(): Promise<void>;
+  /** Grava só os campos informados; null apaga a resposta. */
+  setAbout(change: Partial<About>): Promise<void>;
   /** Medições, lembretes, doses e outras alterações que o servidor ainda não tem, lidos do banco. */
   countUnsent(): Promise<number>;
   fetchReadings(): Promise<void>;
@@ -75,29 +93,37 @@ export interface AppStore {
   deleteReminder(id: number): Promise<void>;
   /** Agenda os avisos que estiverem faltando, por exemplo depois de liberar as notificações. */
   restoreReminders(): Promise<void>;
-  /** Inverte o que a tela mostra, não o que o banco tiver: uma dose marcada em outro aparelho não pode ser desmarcada sem querer. */
-  toggleDose(reminderId: number): Promise<void>;
+  /**
+   * Grava o estado que a pessoa escolheu para a dose de hoje, seja qual for o atual: uma dose marcada em
+   * outro aparelho não pode ser desmarcada sem querer. null desfaz. `reason` só vale ao pular.
+   */
+  markDose(reminderId: number, status: DoseMark['status'] | null, reason?: string | null): Promise<void>;
+  /** Todas as doses tomadas e puladas, para adesão e relatório. Releia quando `doses` mudar. */
+  loadDoseMarks(): Promise<DoseMark[]>;
   startWeek(): Promise<void>;
   endWeek(): Promise<void>;
   setName(name: string): Promise<void>;
   togglePauseToday(): Promise<void>;
   addMedication(name: string): Promise<void>;
+  /** Junta uma cópia (veja pickBackup) aos dados em uso. Devolve quanto entrou de novo. */
+  restoreFromBackup(content: string): Promise<{ readings: number; items: number }>;
 }
+
+const ONBOARDING_KEY = '@pressaoviva_onboarding';
 
 /** O que pertence a uma pessoa. Volta a isto na troca de conta. */
 const EMPTY = {
   readings: [], medications: [], loading: false, loadError: null, syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0,
   reminders: [], doses: [], week: null, weeksCompleted: 0, dosesTaken: 0, profile: { name: '' }, streakPauses: [],
+  about: { birthDate: null, purpose: null, pregnant: null },
 } satisfies Partial<AppStore>;
 
 let started = false;
 let changingAccount = false;
 /** Versão das medições que já está em `readings`. */
 let loadedVersion = -1;
-/** Versão dos lembretes, doses, semanas, pausas e nome que já está na tela. */
+/** Versão dos itens (veja getItemsVersion) que já está na tela. */
 let loadedItems = -1;
-/** Mexer nos avisos, um por vez: quem compara com o sistema não pode cruzar com quem acaba de criar ou excluir um. */
-let reminderQueue: Promise<unknown> = Promise.resolve();
 let weeks: MeasurementWeek[] = [];
 let dayTimer: ReturnType<typeof setTimeout> | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -109,12 +135,6 @@ async function orExplain<T>(message: string, task: () => Promise<T>): Promise<T>
   } catch (error) {
     throw toUserError(error, message);
   }
-}
-
-function withReminders<T>(task: () => Promise<T>): Promise<T> {
-  const result = reminderQueue.then(task);
-  reminderQueue = result.catch(() => {});
-  return result;
 }
 
 /** Uma ação da pessoa: começa e termina nos dados da mesma conta. */
@@ -166,7 +186,7 @@ const useAppStore = create<AppStore>((set, get) => {
       await loadWeeks();
       await loadDoses();
       await loadPauses();
-      set({ profile: { name: await local.getProfileName() } });
+      set({ profile: { name: await local.getProfileName() }, about: await local.getAbout() });
       if (version === local.getItemsVersion()) loadedItems = version;
     }
   }
@@ -190,6 +210,7 @@ const useAppStore = create<AppStore>((set, get) => {
         lastSync: await local.getMeta('last_sync'),
         loadError: null,
       });
+      await loadOnboarded();
       return true;
     } catch (error) {
       console.error('Falha ao ler o banco local:', error);
@@ -197,6 +218,23 @@ const useAppStore = create<AppStore>((set, get) => {
       return false;
     } finally {
       set({ loading: false });
+    }
+  }
+
+  /** Quem já usava o app antes de existir a primeira abertura não a vê. */
+  async function loadOnboarded(): Promise<void> {
+    if (get().onboarded !== null) return;
+    try {
+      let done = await AsyncStorage.getItem(ONBOARDING_KEY) !== null;
+      if (!done) {
+        const { account, readings, reminders, dosesTaken, profile } = get();
+        done = !!account || !!profile.name || readings.length + reminders.length + dosesTaken > 0
+          || Object.keys((await readRegistry()).accounts).length > 0;
+        if (done) await AsyncStorage.setItem(ONBOARDING_KEY, '1');
+      }
+      set({ onboarded: done });
+    } catch {
+      set({ onboarded: true }); // Na dúvida, vai direto ao app; confere de novo na próxima abertura.
     }
   }
 
@@ -221,8 +259,8 @@ const useAppStore = create<AppStore>((set, get) => {
       syncStatus: result.status, syncError: result.message,
       ...(result.lastSync ? { lastSync: result.lastSync } : {}),
     });
-    // Mesmo sem novidade: só mexe no que estiver diferente e recupera um aviso que falhou antes.
-    void restoreReminders(false);
+    // Mesmo sem novidade: recupera um aviso que falhou antes.
+    alertsInBackground();
     if (result.retryAfterMs !== null) {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => { void synchronize(); }, Math.min(result.retryAfterMs + 500, 2 ** 31 - 1));
@@ -232,6 +270,21 @@ const useAppStore = create<AppStore>((set, get) => {
   /** Gravou algo: envia em segundo plano, sem segurar a tela. */
   function syncInBackground(): void {
     void synchronize();
+  }
+
+  /** Mudou algo que decide o que toca ou não: sem mudança no plano, não faz nada. */
+  function alertsInBackground(force = false): void {
+    void restoreReminders(force);
+  }
+
+  function restoreReminders(force: boolean): Promise<void> {
+    // Recusado só durante uma troca de conta, que refaz os avisos quando termina.
+    return usingData(() => updateAlerts({ force })).catch(() => {});
+  }
+
+  /** Doses marcadas na tela de alarme entraram no banco. */
+  function alarmMarkedDoses(): void {
+    usingData(loadDoses).then(syncInBackground).catch(() => {});
   }
 
   function exportInBackground(reading: Reading): void {
@@ -246,6 +299,7 @@ const useAppStore = create<AppStore>((set, get) => {
     set({ today: dayKey(new Date()) });
     // Recusado só durante uma troca de conta, que relê tudo quando termina.
     await usingData(() => loadDoses().catch(error => console.error('Falha ao ler as doses do dia:', error))).catch(() => {});
+    alertsInBackground();
   }
 
   /** O dia vira à meia-noite; a noite de medição e as doses noturnas, às 4h; as doses da madrugada, às 20h. */
@@ -255,12 +309,6 @@ const useAppStore = create<AppStore>((set, get) => {
     const hour = [4, 20, 24].find(value => now.getHours() < value)!;
     const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour);
     dayTimer = setTimeout(() => { void refreshDay(); }, Math.max(1000, next.getTime() - now.getTime() + 500));
-  }
-
-  /** Lê os lembretes na hora de comparar: a lista da tela pode ser anterior ao que acabou de ser gravado. */
-  function restoreReminders(renew: boolean): Promise<void> {
-    // Recusado só durante uma troca de conta, que refaz os avisos quando termina.
-    return usingData(() => withReminders(async () => restoreMedicationReminders(await local.getReminders(), { renew }))).catch(() => {});
   }
 
   function clearData(): void {
@@ -283,7 +331,7 @@ const useAppStore = create<AppStore>((set, get) => {
     } finally {
       resumeSync();
       // Os avisos de remédio foram cancelados antes da troca.
-      if (await loadLocal()) void restoreReminders(true);
+      if (await loadLocal()) alertsInBackground(true);
       syncInBackground();
     }
   }
@@ -305,12 +353,14 @@ const useAppStore = create<AppStore>((set, get) => {
     account: null,
     dataOwner: 0,
     accountWork: null,
+    onboarded: null,
     today: dayKey(new Date()),
 
     init: async () => {
       if (started) return;
       started = true;
       void configureNotifications();
+      watchAlarm(alarmMarkedDoses);
       AppState.addEventListener('change', status => {
         if (status !== 'active') return;
         // A volta ao app também tenta de novo se o banco falhou ao abrir.
@@ -323,7 +373,7 @@ const useAppStore = create<AppStore>((set, get) => {
       scheduleDayChange();
       await usingData(accounts.recoverSession).catch(() => {});
       if (!await loadLocal()) return;
-      void restoreReminders(true);
+      alertsInBackground(true);
       syncInBackground();
     },
 
@@ -356,6 +406,28 @@ const useAppStore = create<AppStore>((set, get) => {
       await accounts.forgetLogin(session);
     }),
 
+    deleteAccount: () => whileChanging('Não foi possível excluir a conta. Tente de novo.', async () => {
+      set({ accountWork: 'deleting' });
+      await changeAccount(async () => ({ changed: true, value: await accounts.eraseAccount() }));
+    }),
+
+    eraseFromDevice: () => whileChanging('Não foi possível apagar os dados deste aparelho. Tente de novo.', async () => {
+      set({ accountWork: 'leaving' });
+      await changeAccount(async () => ({ changed: true, value: await accounts.eraseFromDevice() }));
+    }),
+
+    finishOnboarding: async () => {
+      set({ onboarded: true });
+      // Se não gravar, a pessoa vê a primeira abertura de novo, o que é melhor do que prendê-la nela.
+      await AsyncStorage.setItem(ONBOARDING_KEY, '1').catch(() => {});
+    },
+
+    setAbout: change => act('Não foi possível salvar. Tente de novo.', async () => {
+      if (change.birthDate && ageOn(change.birthDate, new Date()) === null) throw new UserError('Data de nascimento inválida.');
+      set({ about: await local.setAbout(change) });
+      syncInBackground();
+    }),
+
     countUnsent: () => act('Não foi possível conferir o que falta enviar.', local.getPendingCount),
 
     fetchReadings: async () => {
@@ -367,6 +439,7 @@ const useAppStore = create<AppStore>((set, get) => {
       setReadings([reading, ...get().readings.filter(item => item.id !== reading.id)].sort(byDateDesc));
       set(state => ({ pendingCount: state.pendingCount + 1 }));
       syncInBackground();
+      alertsInBackground();
       exportInBackground(reading);
       return reading.id;
     }),
@@ -376,6 +449,7 @@ const useAppStore = create<AppStore>((set, get) => {
       setReadings([reading, ...get().readings.filter(item => item.id !== id)].sort(byDateDesc));
       set({ pendingCount: await local.getPendingCount() });
       syncInBackground();
+      alertsInBackground();
       exportInBackground(reading);
     }),
 
@@ -386,49 +460,45 @@ const useAppStore = create<AppStore>((set, get) => {
       setReadings(get().readings.filter(item => item.id !== id));
       set({ pendingCount: await local.getPendingCount() });
       syncInBackground();
+      alertsInBackground();
     }),
 
-    saveReminder: reminder => act('Não foi possível salvar o lembrete. Tente de novo.', () => withReminders(async () => {
+    saveReminder: reminder => act('Não foi possível salvar o lembrete. Tente de novo.', async () => {
       const previous = reminder.id == null ? undefined : await local.getReminder(reminder.id);
+      // Só quando a pessoa pede para ligar. O resto (dose, estoque, horário) pode ser corrigido sem permissão: a tela mostra que o aviso está bloqueado.
+      if (reminder.enabled) await requirePermission();
       const saved = await local.saveReminder(reminder);
       try {
-        await scheduleMedicationReminder(saved);
+        await updateAlerts({ strict: true });
       } catch (error) {
-        // Com conta, o aviso já ligado toca em outros aparelhos: este, sem permissão, não pode impedir a correção.
-        const elsewhere = !!get().account && !!previous?.enabled && !(await getReminderState()).permission;
-        if (elsewhere) await cancelMedicationReminder(saved.id).catch(() => {});
-        else {
-          // Um lembrete que não vai tocar não pode parecer salvo.
-          if (previous) await local.saveReminder(previous);
-          else await local.deleteReminder(saved.id);
-          throw error;
-        }
+        // Um lembrete que não vai tocar não pode parecer salvo.
+        if (previous) await local.revertReminder(previous);
+        else await local.deleteReminder(saved.id);
+        throw error;
       } finally {
         await loadDoses();
         syncInBackground();
       }
-    })),
+    }),
 
-    deleteReminder: id => act('Não foi possível excluir o lembrete. Tente de novo.', () => withReminders(async () => {
-      await cancelMedicationReminder(id);
-      try {
-        await local.deleteReminder(id);
-      } catch (error) {
-        void restoreReminders(false); // Continua cadastrado: precisa continuar tocando.
-        throw error;
-      }
+    deleteReminder: id => act('Não foi possível excluir o lembrete. Tente de novo.', async () => {
+      await local.deleteReminder(id);
       await loadDoses();
-      syncInBackground();
-    })),
-
-    restoreReminders: () => restoreReminders(false),
-
-    toggleDose: reminderId => act('Não foi possível marcar a dose. Tente de novo.', async () => {
-      const shown = get().doses.find(dose => dose.id === reminderId);
-      await local.setDose(reminderId, !shown?.takenAt, new Date());
-      await loadDoses();
+      // Se falhar, tenta de novo no próximo sync ou abertura.
+      await updateAlerts();
       syncInBackground();
     }),
+
+    restoreReminders: () => restoreReminders(true),
+
+    markDose: (reminderId, status, reason = null) => act('Não foi possível marcar a dose. Tente de novo.', async () => {
+      await local.markDose(reminderId, status, new Date(), reason);
+      await loadDoses();
+      syncInBackground();
+      alertsInBackground();
+    }),
+
+    loadDoseMarks: () => act('Não foi possível ler as doses marcadas. Tente de novo.', () => local.getDoseMarks()),
 
     startWeek: () => act('Não foi possível iniciar a semana de medição. Tente de novo.', async () => {
       const now = new Date();
@@ -475,6 +545,15 @@ const useAppStore = create<AppStore>((set, get) => {
       await local.addMedicationName(name);
       set({ medications: await local.getMedicationNames() });
       syncInBackground();
+    }),
+
+    restoreFromBackup: content => act('Não foi possível restaurar a cópia. Nada foi alterado.', async () => {
+      const added = await importBackup(content);
+      // A cópia já está gravada: uma falha ao reler não pode parecer que ela não entrou.
+      await readAll();
+      syncInBackground();
+      alertsInBackground();
+      return added;
     }),
   };
 });

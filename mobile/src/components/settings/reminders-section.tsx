@@ -1,63 +1,36 @@
-import React, { useState } from "react";
-import { Linking, Platform, Text } from "react-native";
+import React from "react";
+import { Text } from "react-native";
 import { useRouter } from "expo-router";
-import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
-import { showToast } from "@/components/ui/snackbar";
-import { SwitchRow } from "@/components/ui/switch-row";
-import { sendTestNotification, setMeasurementReminder, type MeasurementPeriod } from "@/services/notifications";
 import useAppStore from "@/store/useAppStore";
 import { useAppColors, useType } from "@/theme";
 import { BlockedNotice } from "./blocked-notice";
-import { errorMessage, plural } from "./format";
+import { formatTime, plural } from "./format";
 import { LinkRow } from "./link-row";
+import { useAlertSettings } from "./use-alert-settings";
 import { canNotify, useReminderState } from "./use-reminder-state";
 
+/** Resumo dos avisos em Ajustes. O que se muda fica nas duas telas que ele abre. */
 export function RemindersSection() {
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
   const doses = useAppStore(state => state.doses);
-  const account = useAppStore(state => state.account);
+  const reminders = useAppStore(state => state.reminders);
   const { state, refresh } = useReminderState();
-  const [busy, setBusy] = useState<MeasurementPeriod | "test" | null>(null);
-  /** A pessoa tentou ligar algo e o aparelho recusou. */
-  const [refused, setRefused] = useState(false);
+  const { settings } = useAlertSettings();
 
-  const run = async (what: MeasurementPeriod | "test", task: () => Promise<void>, done?: string) => {
-    if (busy) return;
-    setBusy(what);
-    try {
-      await task();
-      if (done) showToast({ message: done });
-      await refresh();
-    } catch (error) {
-      const { permission } = await refresh();
-      // Sem permissão, a explicação com o botão aparece na própria tela.
-      if (!permission) setRefused(true);
-      else showToast({ type: "error", message: errorMessage(error, "Não foi possível alterar o lembrete.") });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const permission = state?.permission ?? false;
-  const wanted = refused || state?.morning || state?.evening || doses.some(dose => dose.enabled);
   const taken = doses.filter(dose => dose.takenAt).length;
-  const row = (period: MeasurementPeriod, label: string, description: string) => (
-    <SwitchRow
-      label={label}
-      description={description}
-      // Agendado, mas bloqueado pelo sistema, não toca: para a pessoa, está desligado.
-      value={permission && !!state?.[period]}
-      disabled={!canNotify || !state || busy === period}
-      onValueChange={enabled => run(period, () => setMeasurementReminder(period, enabled))}
-    />
-  );
+  const wanted = !!settings?.morning.enabled || !!settings?.evening.enabled || reminders.some(reminder => reminder.enabled);
+  const usesAlarm = reminders.some(reminder => reminder.enabled && reminder.plan.alarm)
+    || (!!settings?.measurementAlarm && (settings.morning.enabled || settings.evening.enabled));
+  const missing = state?.permission && wanted && (state.exact === false || (usesAlarm && state.fullScreen === false));
+  const times = settings ? [settings.morning, settings.evening].filter(alert => alert.enabled).map(formatTime) : [];
+  const measuring = times.length ? `Medir às ${times.join(" e às ")}.` : "Nenhum aviso para medir.";
 
   return (
     <Section title="Lembretes">
-      {canNotify && state && !permission && wanted && (
+      {canNotify && state && !state.permission && wanted && (
         <BlockedNotice message="Nenhum lembrete vai tocar neste aparelho enquanto as notificações do PressãoViva não forem permitidas." onChange={refresh} />
       )}
       {!canNotify && (
@@ -65,37 +38,20 @@ export function RemindersSection() {
           No navegador não há avisos. Eles funcionam no aplicativo instalado no celular.
         </Text>
       )}
-      {row("morning", "Medir de manhã", "Todos os dias, às 8h")}
-      {row("evening", "Medir à noite", "Todos os dias, às 20h")}
-      {account && canNotify && (
-        <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Os lembretes de medir valem só neste aparelho.</Text>
-      )}
       <LinkRow
         title="Remédios"
         icon="pill"
-        detail={doses.length
-          ? `${plural(doses.length, "lembrete", "lembretes")}. ${plural(taken, "tomado", "tomados")} hoje.`
+        detail={reminders.length
+          ? `${plural(reminders.length, "lembrete", "lembretes")}. ${doses.length ? `${plural(taken, "marcado como tomado", "marcados como tomados")} hoje.` : "Nenhum para hoje."}`
           : "Nenhum lembrete cadastrado."}
         onPress={() => router.push("/(profile)/medications")}
       />
-      {/* Do Android 13 em diante, USE_EXACT_ALARM já vem concedida e não há o que permitir. */}
-      {Platform.OS === "android" && Number(Platform.Version) < 33 && canNotify && permission && wanted && (
-        <LinkRow
-          title="Avisos na hora certa"
-          icon="clock"
-          detail="Se os avisos atrasarem, toque aqui e permita alarmes para o PressãoViva."
-          onPress={() => {
-            Linking.sendIntent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM").catch(() => Linking.openSettings());
-          }}
-        />
-      )}
       {canNotify && (
-        <Button
-          title="Testar notificação"
+        <LinkRow
+          title="Alarmes e avisos"
           icon="bell"
-          variant="secondary"
-          loading={busy === "test"}
-          onPress={() => run("test", sendTestNotification, "Notificação de teste enviada.")}
+          detail={settings ? `${measuring}${missing ? " Falta liberar uma permissão do alarme." : ""}` : undefined}
+          onPress={() => router.push("/(profile)/alertas")}
         />
       )}
     </Section>

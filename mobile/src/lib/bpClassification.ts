@@ -1,3 +1,6 @@
+import type { About } from '../types';
+import { ageOn } from './age';
+
 /**
  * Classificação da pressão arterial: faixas de consultório da Diretriz
  * Brasileira de Hipertensão 2025. Vale a faixa mais alta entre as duas pressões.
@@ -31,8 +34,31 @@ export type Guidance = {
   actions: ('repeat' | 'call192')[];
 };
 
+/** Na gravidez, a partir daqui a pressão precisa de avaliação na hora. */
+const PREGNANCY_URGENT = { systolic: 160, diastolic: 110 };
+const ADULT_AGE = 18;
+
+/** O que muda na orientação. `age` em anos completos; null = não informada. */
+export interface GuidanceContext {
+  pregnant?: boolean | null;
+  age?: number | null;
+}
+
+const isMinor = (age: number | null | undefined) => age != null && age < ADULT_AGE;
+
 /** Orientação geral após uma medida. Nunca diagnostica nem sugere mudar remédio ou dose. */
-export function guidanceFor(sys: number, dia: number): Guidance {
+export function guidanceFor(sys: number, dia: number, { pregnant, age }: GuidanceContext = {}): Guidance {
+  if (pregnant && (sys >= PREGNANCY_URGENT.systolic || dia >= PREGNANCY_URGENT.diastolic)) {
+    return {
+      level: 'urgent',
+      title: 'Procure atendimento agora',
+      message:
+        'Na gravidez, uma pressão assim precisa ser avaliada agora. ' +
+        'Vá à maternidade ou ao pronto atendimento e avise seu obstetra. ' +
+        'Se tiver dor de cabeça forte, alteração na visão, dor no alto da barriga, falta de ar ou convulsão, ligue 192.',
+      actions: ['call192'],
+    };
+  }
   if (sys >= 180 || dia >= 120) {
     return {
       level: 'urgent',
@@ -45,6 +71,16 @@ export function guidanceFor(sys: number, dia: number): Guidance {
     };
   }
   if (isHighReading(sys, dia)) {
+    if (pregnant) {
+      return {
+        level: 'attention',
+        title: 'Pressão acima do esperado',
+        message:
+          'Descanse alguns minutos e meça de novo. ' +
+          'Na gravidez, uma pressão alta precisa ser avaliada logo: se continuar assim, fale hoje com quem faz seu pré-natal.',
+        actions: ['repeat'],
+      };
+    }
     return {
       level: 'attention',
       title: 'Pressão acima do esperado',
@@ -52,6 +88,14 @@ export function guidanceFor(sys: number, dia: number): Guidance {
         'Descanse alguns minutos e meça de novo. Uma medida isolada não fecha diagnóstico. ' +
         'Se as próximas medidas continuarem altas, converse com seu médico.',
       actions: ['repeat'],
+    };
+  }
+  if (isMinor(age)) {
+    return {
+      level: 'info',
+      title: 'Medição registrada',
+      message: 'Antes dos 18 anos, os limites dependem da idade e da altura. Mostre as medidas ao médico que acompanha.',
+      actions: [],
     };
   }
   if (sys < 90 || dia < 60) {
@@ -85,3 +129,12 @@ export function assessHomeAverage(sys: number, dia: number): { above: boolean; l
 
 export const REFERENCE_NOTE =
   'Faixas de consultório da Diretriz Brasileira de Hipertensão 2025. Uma medida isolada não fecha diagnóstico.';
+
+/** Aviso para quem as faixas do app não servem bem. null para os demais e para quem não informou. */
+export function audienceNote({ birthDate, pregnant }: Pick<About, 'birthDate' | 'pregnant'>, now: Date): string | null {
+  const notes = [
+    isMinor(ageOn(birthDate, now)) ? 'As faixas do app são de adultos. Antes dos 18 anos, os limites dependem da idade e da altura.' : null,
+    pregnant ? 'Na gravidez, os limites são outros. Siga a orientação de quem faz seu pré-natal.' : null,
+  ].filter(Boolean);
+  return notes.length ? notes.join(' ') : null;
+}

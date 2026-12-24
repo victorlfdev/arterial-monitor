@@ -30,6 +30,10 @@ Pessoas com hipertensão, muitas delas idosas. A tela precisa ser entendida de r
 - **Nenhum estado só por cor.** Sempre há símbolo, forma ou palavra junto: ✓ no chip e no dia medido, disco com símbolo no selo, círculo e quadrado no gráfico.
 - O gradiente coral, pêssego e teal aparece uma vez por tela, no `GradientButton`. O pêssego evita o cinza que surge ao misturar coral com teal.
 
+## Ícone do app
+
+Um braço com a braçadeira do aparelho: mostra o que o app faz, sem o coração com batimento que domina a categoria. O desenho fica em `assets/marca/gerar.py`, que gera todas as imagens (`python3 assets/marca/gerar.py`). Não edite os PNG à mão.
+
 ## Tipografia
 
 Fonte do sistema. Use `useType()`: `<Text style={[type.body, { color: colors.label }]}>`.
@@ -73,6 +77,14 @@ Em `src/components/ui`, salvo o gráfico. Todo alvo de toque tem 48 ou mais.
 - Até 30 medições, um ponto cada; depois, média do dia; acima de 45 dias, média da semana. A legenda diz qual.
 - Datas na posição real do tempo. O eixo Y parte dos dados, com folga, e não do zero.
 - A referência residencial (130/80) é tracejada e tem o valor em destaque no eixo.
+
+### Telas fora do app
+
+A tela do alarme e o widget são nativos (`mobile/modules/alarme`), com as mesmas cores em `res/values/alarme_colors.xml` e na versão `values-night`. Mudou um token usado lá, mude os dois. No alarme, "Tomei" é o único botão de destaque e "Parar o som" fica fixo no rodapé, fora da rolagem.
+
+### Primeira abertura
+
+Uma ação principal por passo, com "Voltar", "Passo 2 de 6" escrito e "Agora não" no que é opcional. Em Ajustes, dado sensível (gravidez, nascimento) não aparece no resumo: só dentro da tela.
 
 ## Movimento
 

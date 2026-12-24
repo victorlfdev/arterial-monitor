@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/alarme_raiz"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@color/alarme_background"
+  android:orientation="vertical">
+
+  <!-- Rola: com a fonte a 200% ou vários remédios, nenhum botão fica fora do alcance. -->
+  <ScrollView
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:fillViewport="true">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="vertical"
+      android:padding="20dp">
+
+      <TextView
+        android:id="@+id/alarme_hora"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/alarme_label"
+        android:textSize="56sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/alarme_titulo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/alarme_label"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/alarme_situacao"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:textColor="@color/alarme_secondary_label"
+        android:textSize="18sp" />
+
+      <Button
+        android:id="@+id/alarme_desbloquear"
+        style="@style/AlarmeBotao"
+        android:text="@string/alarme_desbloquear" />
+
+      <LinearLayout
+        android:id="@+id/alarme_lista"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="8dp"
+        android:orientation="vertical" />
+
+      <Button
+        android:id="@+id/alarme_tomei_todos"
+        style="@style/AlarmeBotao.Principal"
+        android:text="@string/alarme_tomei_todos" />
+
+      <Button
+        android:id="@+id/alarme_lembrar"
+        style="@style/AlarmeBotao" />
+
+      <Button
+        android:id="@+id/alarme_nao_tocar"
+        style="@style/AlarmeBotao"
+        android:text="@string/alarme_nao_tocar" />
+
+      <Button
+        android:id="@+id/alarme_fechar"
+        style="@style/AlarmeBotao"
+        android:text="@string/alarme_fechar" />
+    </LinearLayout>
+  </ScrollView>
+
+  <!-- Fora da rolagem: calar o som não pode depender de achar o botão. -->
+  <Button
+    android:id="@+id/alarme_parar"
+    style="@style/AlarmeBotao"
+    android:layout_marginStart="20dp"
+    android:layout_marginEnd="20dp"
+    android:layout_marginBottom="12dp"
+    android:text="@string/alarme_parar_som" />
+</LinearLayout>

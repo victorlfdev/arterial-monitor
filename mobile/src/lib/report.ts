@@ -1,8 +1,11 @@
-import type { MeasurementWeek, MedicationReminder, Reading } from '../types';
-import { HOME_AVERAGE_THRESHOLD, REFERENCE_NOTE, assessHomeAverage, classifyPressure } from './bpClassification';
+import type { About, DoseMark, MeasurementWeek, MedicationReminder, Reading } from '../types';
+import { adherence, type Adherence, type AdherenceRow } from './adherence';
+import { ageOn } from './age';
+import { HOME_AVERAGE_THRESHOLD, REFERENCE_NOTE, assessHomeAverage, audienceNote, classifyPressure } from './bpClassification';
 import { addDays, dayKey, dayToDate, parseInstant } from './dates';
 import { WEEK_LENGTH } from './measurementWeek';
 import { periodOf, summarizeReadings, type PeriodAverage } from './readingStats';
+import { describeWeekdays } from './schedule';
 
 export interface ReportInput {
   readings: readonly Reading[];
@@ -12,6 +15,9 @@ export interface ReportInput {
   guidedWeek?: boolean;
   name?: string;
   reminders?: readonly MedicationReminder[];
+  /** Todas as doses marcadas, não só as do período. Sem isto, a seção de doses não aparece. */
+  marks?: readonly DoseMark[];
+  about?: About;
   now?: Date;
 }
 
@@ -67,13 +73,69 @@ export function summarizeReport({ readings, from, to, guidedWeek }: ReportRange 
   };
 }
 
-/** Um remédio por linha, com todos os horários. */
-export function groupReminders(reminders: readonly MedicationReminder[]): { name: string; times: string[] }[] {
-  const groups = new Map<string, string[]>();
-  for (const { name, hour, minute } of [...reminders].sort((a, b) => a.hour * 60 + a.minute - b.hour * 60 - b.minute)) {
-    groups.set(name, [...(groups.get(name) ?? []), `${two(hour)}:${two(minute)}`]);
+export interface ReminderGroup {
+  name: string;
+  dose: string | null;
+  /** "Todos os dias", "Seg. e qua., até 10/01/2027" */
+  days: string;
+  times: string[];
+}
+
+/** Um remédio por linha, com todos os horários da mesma dose e dos mesmos dias. */
+export function groupReminders(reminders: readonly MedicationReminder[]): ReminderGroup[] {
+  const groups = new Map<string, ReminderGroup>();
+  for (const { name, hour, minute, enabled, plan } of [...reminders].sort((a, b) => a.hour * 60 + a.minute - b.hour * 60 - b.minute)) {
+    const dose = plan.dose?.trim() || null;
+    const days = `${describeWeekdays(plan.weekdays)}${plan.endsOn ? `, até ${formatDate(dayToDate(plan.endsOn))}` : ''}${enabled ? '' : ' (lembrete desligado)'}`;
+    const id = JSON.stringify([name, dose, days]);
+    const group = groups.get(id) ?? { name, dose, days, times: [] };
+    group.times.push(`${two(hour)}:${two(minute)}`);
+    groups.set(id, group);
   }
-  return [...groups].map(([name, times]) => ({ name, times }));
+  return [...groups.values()];
+}
+
+/** As doses marcadas nos dias que o relatório cobre. A prévia e o PDF usam esta mesma conta. */
+export function reportDoses(range: ReportRange, { reminders, marks, now }: {
+  reminders: readonly MedicationReminder[]; marks: readonly DoseMark[]; now: Date;
+}): Adherence {
+  const { first, last } = reportDays(range, now);
+  return adherence({ reminders, marks, from: dayKey(first), to: dayKey(last), now });
+}
+
+const quantity = (value: number, one: string, many: string) => `${value} ${value === 1 ? one : many}`;
+
+/** "26 de 30 doses", ou só "26 doses" quando não há como saber quantas eram. */
+export function takenText({ taken, planned }: Pick<AdherenceRow, 'taken' | 'planned'>): string {
+  return planned === null ? quantity(taken, 'dose', 'doses') : `${taken} de ${quantity(planned, 'dose', 'doses')}`;
+}
+
+/** "2 por acabou o remédio, 1 sem motivo informado". Vazio se nenhuma foi pulada. */
+export function skipReasons(skips: AdherenceRow['skips']): string {
+  const groups = new Map<string, { text: string | null; total: number }>();
+  for (const { reason } of skips) {
+    const text = reason?.trim().replace(/[.\s]+$/, '') || null;
+    const id = text?.toLocaleLowerCase('pt-BR') ?? '';
+    const group = groups.get(id) ?? { text, total: 0 };
+    group.total++;
+    groups.set(id, group);
+  }
+  // Uma sigla no começo ("AAS") continua em maiúsculas.
+  const lower = (text: string) => (/^\p{Lu}\p{Lu}/u.test(text) ? text : text[0].toLocaleLowerCase('pt-BR') + text.slice(1));
+  return [...groups.values()].sort((a, b) => Number(!a.text) - Number(!b.text) || b.total - a.total)
+    .map(({ text, total }) => (text ? `${total} por ${lower(text)}` : `${total} sem motivo informado`)).join(', ');
+}
+
+export function ageText(age: number): string {
+  return age === 0 ? 'menos de 1 ano' : quantity(age, 'ano', 'anos');
+}
+
+/** Para o médico: as faixas e a referência não foram feitas para esta pessoa. null para os demais. */
+export function limitsNote(about: About, now: Date): string | null {
+  const minor = audienceNote({ birthDate: about.birthDate, pregnant: null }, now) !== null;
+  const reasons = [about.pregnant ? 'está grávida' : null, minor ? 'tem menos de 18 anos' : null].filter(Boolean);
+  if (!reasons.length) return null;
+  return `A pessoa informou que ${reasons.join(' e ')}. As faixas e a referência deste relatório são de adultos não grávidas e não servem para este caso.`;
 }
 
 /** Primeiro e último dia que o relatório cobre. */
@@ -196,6 +258,34 @@ function readingRow(point: Point): string {
     `<td>${reading.arm ? ARM[reading.arm] : '–'}</td><td>${escapeHtml(medication)}</td><td>${escapeHtml(notes)}</td></tr>`;
 }
 
+function reminderTable(reminders: readonly MedicationReminder[]): string {
+  if (!reminders.length) return '';
+  return `<section class="keep">
+<h2>Remédios cadastrados no aplicativo</h2>
+<table><thead><tr><th style="width:34%">Remédio</th><th style="width:20%">Dose</th><th style="width:18%">Horários</th><th>Dias</th></tr></thead><tbody>${groupReminders(reminders).map(({ name, dose, days, times }) =>
+    `<tr><td>${escapeHtml(name)}</td><td>${dose ? escapeHtml(dose) : '–'}</td><td>${times.join(', ')}</td><td>${escapeHtml(days)}</td></tr>`).join('')}</tbody></table>
+</section>`;
+}
+
+/** Até aqui a tabela cabe em uma página; maior que isso, ela pode ser dividida. */
+const MAX_KEPT_ROWS = 15;
+
+function doseTable({ rows, total }: Adherence): string {
+  if (!rows.length) return '';
+  const row = (item: AdherenceRow) => `<tr><td>${escapeHtml(item.name)}</td>` +
+    `<td>${item.time ? `${two(item.time.hour)}:${two(item.time.minute)}` : 'Lembrete excluído'}${item.before ? `<br>antes de ${formatDate(dayToDate(item.before))}` : ''}</td><td><b>${takenText(item)}</b></td>` +
+    `<td>${item.skipped ? `${item.skipped} (${escapeHtml(skipReasons(item.skips))})` : '0'}</td><td>${item.unmarked ?? 'Não se sabe'}</td></tr>`;
+  return `<section${rows.length <= MAX_KEPT_ROWS ? ' class="keep"' : ''}>
+<h2>Doses marcadas no aplicativo</h2>
+${total ? `<p>No período, marcou <b>${takenText(total)}</b> como ${total.taken === 1 ? 'tomada' : 'tomadas'}: ${quantity(total.skipped, 'pulada', 'puladas')}, ${total.unmarked} sem marcação.</p>` : ''}
+<table class="doses">
+<thead><tr><th style="width:25%">Remédio</th><th style="width:13%">Horário</th><th style="width:20%">Marcou que tomou</th><th>Marcou que pulou</th><th style="width:14%">Sem marcação</th></tr></thead>
+<tbody>${rows.map(row).join('')}</tbody>
+</table>
+<p class="small">É o que a pessoa marcou no aplicativo. “Sem marcação” não quer dizer que ela não tomou: pode só não ter marcado.${rows.some(item => item.planned === null) ? ' Com o lembrete desligado ou excluído, ou antes de uma mudança nele, não há como saber quantas doses eram previstas, e elas ficam fora do total.' : ''}</p>
+</section>`;
+}
+
 /** Relatório para o médico: A4, preto no branco, em um único arquivo HTML. */
 export function buildReportHtml(input: ReportInput): string {
   const now = input.now ?? new Date();
@@ -203,7 +293,9 @@ export function buildReportHtml(input: ReportInput): string {
   const { first, last } = reportDays(input, now);
   const summary = summarizeReadings(points.map(point => point.reading));
   const range = (value: { min: number | null; max: number | null }) => `${formatNumber(value.min)} a ${formatNumber(value.max)}`;
-  const reminders = groupReminders(input.reminders ?? []);
+  const reminders = input.reminders ?? [];
+  const age = ageOn(input.about?.birthDate ?? null, now);
+  const limits = input.about ? limitsNote(input.about, now) : null;
   const name = input.name?.trim();
 
   return `<!DOCTYPE html>
@@ -227,13 +319,13 @@ thead th { border-bottom: 1.5px solid #000; vertical-align: bottom; } tbody th {
 .value { font-size: 16px; font-weight: bold; white-space: nowrap; } .averages td, .averages tbody th { vertical-align: middle; }
 .fixed { white-space: nowrap; } .readings { table-layout: fixed; font-size: 11px; } .readings td { overflow-wrap: anywhere; }
 svg { display: block; width: 100%; height: auto; } svg text { font: 11px Arial, sans-serif; }
-.notes { margin-top: 10px; } .notes p { margin: 2px 0; }
+.doses { table-layout: fixed; } .doses td { overflow-wrap: anywhere; } .notes { margin-top: 10px; } .notes p { margin: 2px 0; }
 </style>
 </head>
 <body>
 <header>
 <h1>Relatório de pressão arterial</h1>
-${name ? `<p><b>Nome:</b> ${escapeHtml(name)}</p>` : ''}
+${name || age !== null ? `<p>${[name && `<b>Nome:</b> ${escapeHtml(name)}`, age !== null && `<b>Idade:</b> ${ageText(age)}`].filter(Boolean).join('&emsp; ')}</p>` : ''}
 <p><b>${input.guidedWeek ? 'Semana de medição guiada' : 'Período'}:</b> ${formatDate(first)} a ${formatDate(last)}&emsp; <b>Gerado em:</b> ${formatDate(now)} às ${formatTime(now)}</p>
 </header>
 ${count ? `<section class="keep">
@@ -244,17 +336,15 @@ ${count ? `<section class="keep">
 </table>
 <p>Menor e maior valor: sistólica de ${range(summary.systolic)} mmHg, diastólica de ${range(summary.diastolic)} mmHg.${summary.heart_rate.avg === null ? '' : ` Pulso médio: ${Math.round(summary.heart_rate.avg)} bpm (de ${range(summary.heart_rate)}).`}</p>
 ${outside && input.guidedWeek ? `<p>${outside === 1 ? 'Uma medição feita à tarde está na lista, mas não entra' : `${outside} medições feitas à tarde estão na lista, mas não entram`} nas médias da semana guiada.</p>` : ''}
+${limits ? `<p><b>Atenção:</b> ${limits}</p>` : ''}
 </section>` : '<p>Nenhuma medição neste período.</p>'}
 <div class="notes keep small">
 <p>${REFERENCE_NOTE} Para a média das medidas feitas em casa, a referência é ${REFERENCE}.</p>
 <p>Valores informados pela pessoa que usa o aplicativo PressãoViva. Este relatório não é um diagnóstico e não substitui a consulta médica.</p>
 </div>
 ${chart(points)}
-${reminders.length ? `<section class="keep">
-<h2>Remédios cadastrados no aplicativo</h2>
-<table><thead><tr><th style="width:50%">Remédio</th><th>Horários</th></tr></thead><tbody>${reminders.map(({ name: medication, times }) =>
-    `<tr><td>${escapeHtml(medication)}</td><td>${times.join(', ')}</td></tr>`).join('')}</tbody></table>
-</section>` : ''}
+${reminderTable(reminders)}
+${input.marks ? doseTable(reportDoses(input, { reminders, marks: input.marks, now })) : ''}
 ${count ? `<h2>Todas as medições (${count})</h2>
 <p class="small">O sinal – quer dizer não informado.${points.some(doubtfulMedication) ? ' * Medição feita na versão antiga do aplicativo, que marcava “Não” quando a pergunta ficava sem resposta.' : ''}</p>
 <table class="readings">

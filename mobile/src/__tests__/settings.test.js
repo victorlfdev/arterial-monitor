@@ -24,7 +24,8 @@ jest.mock('@/services/health', () => ({
   healthAvailability: jest.fn(), isHealthConnected: jest.fn(), connectHealth: jest.fn(), disconnectHealth: jest.fn(), importReadings: jest.fn(),
 }));
 jest.mock('@/services/notifications', () => ({
-  getReminderState: jest.fn(), setMeasurementReminder: jest.fn(async () => {}), sendTestNotification: jest.fn(async () => {}),
+  getReminderState: jest.fn(), saveAlertSettings: jest.fn(async () => {}),
+  getAlertSettings: jest.fn(async () => ({ morning: { enabled: true, hour: 8, minute: 0 }, evening: { enabled: false, hour: 20, minute: 0 } })), isAlarmSupported: jest.fn(() => false),
   askPermission: jest.fn(async () => 'blocked'),
 }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
@@ -46,6 +47,7 @@ const notifications = require('@/services/notifications');
 const useAppStore = require('@/store/useAppStore').default;
 const { formatWhen } = require('@/components/settings/format');
 const SettingsScreen = require('../app/(profile)/ajustes').default;
+const AboutYouScreen = require('../app/(profile)/voce').default;
 const MedicationsScreen = require('../app/(profile)/medications').default;
 const ReminderScreen = require('../app/(profile)/reminder').default;
 
@@ -57,13 +59,12 @@ const button = name => rntl.screen.getByRole('button', { name });
 const press = name => fireEvent.press(button(name));
 const type = (label, text) => fireEvent.changeText(rntl.screen.getByLabelText(label), text);
 const toggle = name => rntl.screen.getByRole('switch', { name });
-const isOn = name => toggle(name).props.accessibilityState?.checked ?? toggle(name).props['aria-checked'];
 const seen = text => rntl.screen.queryByText(text) !== null;
 const open = async Screen => {
   await render(React.createElement(Screen));
   await act(async () => {});
 };
-const losartana = { id: 7, name: 'Losartana', hour: 8, minute: 0, enabled: true };
+const losartana = { id: 7, name: 'Losartana', hour: 8, minute: 0, enabled: true, key: 'k7', plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 } };
 
 let appStateListeners;
 let appStateSpy;
@@ -84,46 +85,52 @@ beforeEach(() => {
   readSession.mockResolvedValue(null);
   isGoogleSignInSupported.mockReturnValue(true);
   notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: true });
-  notifications.setMeasurementReminder.mockResolvedValue();
+  notifications.saveAlertSettings.mockResolvedValue();
   health.healthAvailability.mockResolvedValue('available');
   health.isHealthConnected.mockResolvedValue(false);
   useAppStore.setState({
     account: null, dataOwner: 0, accountWork: null, signIn: jest.fn(async () => null), signOut: jest.fn(async () => {}), countUnsent: jest.fn(async () => 0),
     readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], loading: false, loadError: null,
-    syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' },
+    syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, setAbout: jest.fn(async () => {}),
     fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveReminder: jest.fn(async () => {}),
-    deleteReminder: jest.fn(async () => {}), toggleDose: jest.fn(async () => {}), restoreReminders: jest.fn(async () => {}),
+    deleteReminder: jest.fn(async () => {}), markDose: jest.fn(async () => {}), loadDoseMarks: jest.fn(async () => []), restoreReminders: jest.fn(async () => {}),
   }, true);
 });
 afterEach(() => appStateSpy.mockRestore());
 
 test('o nome salvo aparece mesmo se chegar depois da tela, e pode ser trocado', async () => {
-  await open(SettingsScreen);
+  await open(AboutYouScreen);
   await act(async () => useAppStore.setState({ profile: { name: 'Maria' } }));
   expect(rntl.screen.getByDisplayValue('Maria')).toBeTruthy();
   await type('Como quer ser chamado (opcional)', 'Ana');
-  await press('Salvar nome');
+  await press('Salvar seus dados');
   expect(useAppStore.getState().setName).toHaveBeenCalledWith('Ana');
 });
 
-describe('lembretes de medição', () => {
-  test('mostram o que está agendado e releem ao voltar ao app', async () => {
+test('Ajustes resume quem é a pessoa sem mostrar gravidez nem idade', async () => {
+  useAppStore.setState({ profile: { name: 'Maria' }, about: { birthDate: '1990-05-01', purpose: 'medication', pregnant: true } });
+  await open(SettingsScreen);
+  await fireEvent.press(rntl.screen.getByRole('link', { name: 'Maria. Lembrar dos remédios' }));
+  expect(router.push).toHaveBeenCalledWith('/(profile)/voce');
+  expect(seen('gravidez')).toBe(false);
+});
+
+describe('resumo dos lembretes', () => {
+  test('usa os horários reais e abre as telas', async () => {
+    notifications.getAlertSettings.mockResolvedValueOnce({ morning: { enabled: true, hour: 7, minute: 30 }, evening: { enabled: true, hour: 21, minute: 0 } });
+    useAppStore.setState({ reminders: [losartana], doses: [{ ...losartana, takenAt: '2026-01-02T11:00:00Z' }] });
     await open(SettingsScreen);
-    expect([isOn('Medir de manhã'), isOn('Medir à noite')]).toEqual([true, false]);
-    // A permissão foi retirada fora do app: agendado, mas não toca.
-    notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: false });
-    await act(async () => appStateListeners.forEach(listener => listener('active')));
-    expect(isOn('Medir de manhã')).toBe(false);
-    expect(seen('Os avisos estão bloqueados')).toBe(true);
+    expect(seen('1 lembrete. 1 marcado como tomado hoje.')).toBe(true);
+    await fireEvent.press(rntl.screen.getByRole('link', { name: 'Alarmes e avisos. Medir às 07:30 e às 21:00.' }));
+    expect(router.push).toHaveBeenCalledWith('/(profile)/alertas');
   });
 
-  test('permissão negada explica e leva aos ajustes do aparelho', async () => {
-    notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
-    notifications.setMeasurementReminder.mockRejectedValue(new Error('negada'));
+  test('permissão retirada fora do app aparece ao voltar', async () => {
     await open(SettingsScreen);
     expect(seen('Os avisos estão bloqueados')).toBe(false);
-    await fireEvent.press(toggle('Medir à noite'));
-    expect(notifications.setMeasurementReminder).toHaveBeenCalledWith('evening', true);
+    notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: false });
+    await act(async () => appStateListeners.forEach(listener => listener('active')));
+    expect(seen('Os avisos estão bloqueados')).toBe(true);
     await press('Permitir avisos');
     expect(Linking.openSettings).toHaveBeenCalled();
   });
@@ -303,8 +310,8 @@ describe('remédios', () => {
   test('marca a dose de hoje e desliga o aviso', async () => {
     useAppStore.setState({ reminders: [losartana], doses: [{ ...losartana, takenAt: null }] });
     await open(MedicationsScreen);
-    await fireEvent.press(rntl.screen.getByRole('checkbox', { name: 'Tomei Losartana, 08:00' }));
-    expect(useAppStore.getState().toggleDose).toHaveBeenCalledWith(7);
+    await fireEvent.press(button('Tomei: Losartana das 08:00'));
+    expect(useAppStore.getState().markDose).toHaveBeenCalledWith(7, 'taken', null);
     await fireEvent.press(toggle('Losartana'));
     expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, enabled: false });
   });
@@ -427,27 +434,7 @@ test('datas legíveis', () => {
   expect(formatWhen(null)).toBeNull();
 });
 
-describe('avisos na hora exata', () => {
-  const { Platform } = require('react-native');
-  const { OS, Version } = Platform;
-  const on = version => {
-    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'android' });
-    Object.defineProperty(Platform, 'Version', { configurable: true, get: () => version });
-  };
-  afterEach(() => {
-    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => OS });
-    Object.defineProperty(Platform, 'Version', { configurable: true, get: () => Version });
-  });
-
-  test.each([[32, true], [33, false], [36, false]])('Android API %i: pedir para permitir alarmes = %s', async (version, asks) => {
-    on(version);
-    notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: true });
-    await open(SettingsScreen);
-    expect(seen('Avisos na hora certa')).toBe(asks);
-  });
-
-  test('o app declara a permissão que o Android 13 ou mais novo concede sozinho', () => {
-    const { permissions } = require('../../app.json').expo.android;
-    expect(permissions).toEqual(expect.arrayContaining(['android.permission.USE_EXACT_ALARM', 'android.permission.SCHEDULE_EXACT_ALARM']));
-  });
+test('o app declara a permissão que o Android 13 ou mais novo concede sozinho', () => {
+  const { permissions } = require('../../app.json').expo.android;
+  expect(permissions).toEqual(expect.arrayContaining(['android.permission.USE_EXACT_ALARM', 'android.permission.SCHEDULE_EXACT_ALARM']));
 });

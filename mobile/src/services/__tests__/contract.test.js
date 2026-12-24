@@ -1,6 +1,7 @@
 /* global __dirname */
 // O app real contra o servidor real, sem servidor falso: cada teste reproduz um
 // problema que já aconteceu. Precisa de `npm ci` em ../server.
+const { Buffer } = require('node:buffer');
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -24,7 +25,7 @@ const cleanups = [];
 /** O fetch do jest-expo não sai para a rede; este usa HTTP de verdade. */
 function realFetch(href, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const request = http.request(href, { method, headers }, response => {
+    const request = http.request(href, { method, headers: { ...headers, ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}) } }, response => {
       let text = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { text += chunk; });
@@ -244,8 +245,8 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     const reminder = { name: 'Ácido "fólico" & cia\n5 mg \\', hour: 8, minute: 0, enabled: true };
     const onA = await a.local.saveReminder(reminder);
     const onB = await b.local.saveReminder({ ...reminder, name: reminder.name.toLowerCase() });
-    await a.local.setDose(onA.id, true, at);
-    await b.local.setDose(onB.id, true, new Date(2026, 11, 21, 12));
+    await a.local.markDose(onA.id, 'taken', at);
+    await b.local.markDose(onB.id, 'taken', new Date(2026, 11, 21, 12));
     await a.local.insertWeek('2026-12-18');
     await b.local.insertWeek('2026-12-20');
     await a.local.setStreakPause('2026-12-19', true);
@@ -261,7 +262,7 @@ const values = async device => (await device.local.getAllReadings()).map(reading
 
     const [{ id }] = await b.local.getReminders();
     await b.local.saveReminder({ id, hour: 9, enabled: false });
-    await b.local.setDose(id, false, at);
+    await b.local.markDose(id, null, at);
     await b.local.setStreakPause('2026-12-19', false);
     await b.local.setProfileName('');
     await measure(b, 130);
@@ -282,7 +283,7 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     const [first, second] = [await startServer(), await startServer()];
     const device = openDevice(undefined, { server: first });
     const { id } = await device.local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
-    for (let day = 1; day <= 230; day++) await device.local.setDose(id, true, new Date(2026, 0, day, 12));
+    for (let day = 1; day <= 230; day++) await device.local.markDose(id, 'taken', new Date(2026, 0, day, 12));
     expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
     device.connect(second.url, second.sessions[ANA].token);
     expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 });
@@ -291,6 +292,66 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     expect(await other.sync.fullSync()).toMatchObject({ status: 'ok' });
     expect([await other.local.getDosesTaken(), (await other.local.getReminders()).length]).toEqual([230, 1]);
   }, 30000);
+
+  test('planos, pulos e dados da pessoa passam pelo servidor sem mudar', async () => {
+    const server = await startServer();
+    const [a, b] = [openDevice(undefined, { server }), openDevice(undefined, { server })];
+    const sync = async (...devices) => { for (const device of devices) expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 }); };
+    const view = async ({ local }) => ({
+      reminders: (await local.getReminders()).map(({ id, ...rest }) => rest), marks: await local.getDoseMarks(), about: await local.getAbout(), pending: await local.getPendingCount(),
+    });
+    const { id } = await a.local.saveReminder({
+      name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: { dose: '"meio" & meio', weekdays: 42, endsOn: '2027-01-10', alarm: false, stock: 30, units: 2 },
+    });
+    await a.local.saveReminder({ name: 'Metformina', hour: 20, minute: 0, enabled: true });
+    await a.local.markDose(id, 'skipped', new Date(2026, 11, 21, 12), 'Enjoo');
+    await a.local.setAbout({ birthDate: '1990-01-02', purpose: 'appointment', pregnant: true });
+    await sync(a, b);
+    expect(await view(b)).toEqual(await view(a));
+    expect(await view(b)).toMatchObject({ pending: 0, marks: [{ reason: 'Enjoo' }], about: { pregnant: true } });
+    await b.local.setAbout({ birthDate: null, pregnant: null });
+    await b.local.deleteReminder((await b.local.getReminders())[0].id);
+    await sync(b, a);
+    expect(await view(b)).toEqual(await view(a));
+    const { latest_revision: revision } = await api(server, 'GET', '/api/items');
+    await sync(a, b);
+    expect((await api(server, 'GET', '/api/items')).latest_revision).toBe(revision);
+  });
+
+  test('família, aparelhos e exclusão da conta', async () => {
+    const server = await startServer();
+    const ana = openDevice(undefined, { server });
+    const client = require('../api');
+    const as = email => ({ url: server.url, token: server.sessions[email].token });
+    const link = await client.inviteFamily(as(ANA), BIA, { shareNames: true, shareReadings: false });
+    expect(link).toMatchObject({ email: BIA, status: 'pending', shareNames: true, shareReadings: false });
+    expect((await client.getFamily(as(BIA))).following).toEqual([expect.objectContaining({ id: link.id, email: ANA, status: 'pending' })]);
+    expect(await client.acceptFamily(as(BIA), link.id)).toMatchObject({ status: 'accepted' });
+
+    const now = new Date();
+    const { id, key } = await ana.local.saveReminder({ name: 'Losartana', hour: 12, minute: 0, enabled: true, plan: { weekdays: 127 } }, now);
+    await ana.local.markDose(id, 'skipped', now, 'segredo');
+    await measure(ana, 120);
+    await ana.sync.fullSync();
+    const summary = await client.getFamilySummary(as(BIA), link.id);
+    expect(summary).toMatchObject({
+      person: { email: ANA }, reminders: [{ key, name: 'Losartana', hour: 12, weekdays: 127, endsOn: null }],
+      doses: [{ reminderKey: key, status: 'skipped' }], lastReading: { systolic: null, diastolic: null },
+    });
+    expect(JSON.stringify(summary)).not.toContain('segredo');
+    expect(await client.updateFamily(as(ANA), link.id, { shareNames: false })).toMatchObject({ shareNames: false, shareReadings: false });
+    expect((await client.getFamilySummary(as(BIA), link.id)).reminders[0].name).toBeNull();
+    await client.removeFamily(as(BIA), link.id);
+    await expect(client.getFamilySummary(as(BIA), link.id)).rejects.toMatchObject({ status: 404 });
+
+    const sessions = await client.getSessions(as(ANA));
+    expect(sessions).toEqual([expect.objectContaining({ id: expect.any(String), current: true, createdAt: expect.any(String) })]);
+    await expect(client.deleteAccount(as(ANA), BIA)).rejects.toMatchObject({ code: 'email_mismatch' });
+    await client.deleteAccount(as(ANA), ANA);
+    await expect(client.getSessions(as(ANA))).rejects.toMatchObject({ kind: 'unauthorized' });
+    await client.endSession(as(BIA), (await client.getSessions(as(BIA)))[0].id);
+    await expect(client.getFamily(as(BIA))).rejects.toMatchObject({ kind: 'unauthorized' });
+  });
 
   test('login, teste de endereço e saída falam a mesma língua', async () => {
     const server = await startServer();

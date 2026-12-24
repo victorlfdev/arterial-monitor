@@ -16,6 +16,8 @@ App para registrar a pressão medida em casa e gerar um relatório para o médic
 - `src/store/useAppStore.ts`: estado e ações (Zustand). As ações rejeitam com mensagem em português pronta para mostrar.
 - `src/services`: contas, banco local, sync, API, notificações, app de saúde, foto e relatório.
 - `src/lib`: regras puras, sem React nem acesso a disco.
+- `modules/alarme`: módulo nativo Android (Kotlin) do alarme em tela cheia e do widget. `core/` é a lógica pura, com testes JUnit.
+- `index.js`: entrada do app. Define a tarefa de segundo plano da família antes do Expo Router.
 - `src/theme`: tokens. `src/types.ts`: tipos do domínio.
 
 Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `kebab-case`, componentes em `PascalCase`, constantes em `UPPER_SNAKE_CASE`.
@@ -25,7 +27,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - Ficam em pastas `__tests__`, com nome `*.test.js`: o Jest só coleta esse padrão.
 - **Nunca dentro de `src/app`**: o Expo Router trataria o arquivo como rota. Testes de tela vão em `src/__tests__`.
 - Os de dados usam SQLite real em memória (`src/services/__tests__/support`).
-- Antes de entregar: `npm test`, `npm run typecheck`, `npm run lint`.
+- Antes de entregar: `npm test`, `npm run typecheck`, `npm run lint`. Mudou `modules/alarme/android`: rode também `./gradlew :alarme:testReleaseUnitTest` em `android/`.
 
 ## Dados
 
@@ -36,10 +38,12 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - **Sessão** (`src/services/session.ts`): endereço, token e conta em um só valor no SecureStore. O token só vai ao endereço que o criou, e o sync só roda se a conta da sessão for a dona do arquivo. Falha ao ler não apaga nada nem troca de arquivo.
 - **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração. Ela roda em uma transação e não pode perder dados. Não altere migrações já publicadas.
 - **Sync por revisão** (`src/services/sync.ts`): baixa o que mudou depois do cursor e então envia as pendências com a `base_revision`. Conflitos são mesclados por campo, e exclusões também sincronizam.
-- **Itens** (`src/services/local-items.ts`): lembretes, doses, semanas, pausas e nome sincronizam por `/api/items` como `{ kind, key, data }`, item inteiro, depois das medições e com cursor próprio (`items_cursor`). `item_base` guarda a última versão que o servidor tem; a pendência é a diferença entre ela e a tabela local, não uma marca. Ao excluir, chame `markItemDeleted`, mesmo o que nunca subiu.
+- **Itens** (`src/services/local-items.ts`): lembretes, planos (`plan`), doses, pulos (`skip`), semanas, pausas, nome e dados da pessoa (`about`) sincronizam por `/api/items` como `{ kind, key, data }`, item inteiro, depois das medições e com cursor próprio (`items_cursor`). `item_base` guarda a última versão que o servidor tem; a pendência é a diferença entre ela e a tabela local, não uma marca. Ao excluir, chame `markItemDeleted`, mesmo o que nunca subiu.
 - `key` identifica lembretes e semanas em todos os aparelhos; o `id` do lembrete é local e dá nome ao aviso agendado. Doses apontam para a `key` e podem ser de um lembrete que não existe aqui.
-- Itens iguais criados em dois aparelhos só são unidos se o daqui nunca subiu (`settleDuplicates`). Um servidor sem `/api/items` (404) não é erro.
-- **Avisos de remédio**: só o store agenda e cancela, um por vez (`withReminders`). Depois de cada sync, `restoreMedicationReminders` compara com o que está no sistema e só mexe no que mudou: refazer um aviso perto da hora pode perder o de hoje. O sync nunca pede permissão; sem ela, mostre `BlockedNotice`.
+- Itens iguais criados em dois aparelhos só são unidos se o daqui nunca subiu (`settleDuplicates`). Um servidor sem `/api/items` (404) não é erro, e um anterior ao 2.2.0 recusa `about`, `plan` e `skip`: eles esperam a atualização. Atualize o servidor antes do app.
+- **Avisos**: um só caminho, `updateAlerts()` em `src/services/notifications.ts`, chamado pelo store depois de qualquer mudança. `src/lib/alarm-plan.ts` monta o plano inteiro; no Android ele vai para o módulo nativo (`setPlan`), e sem o módulo vira `expo-notifications`. Repetir o mesmo plano não faz nada. O sync nunca pede permissão; sem ela, mostre `BlockedNotice`.
+- **Alarme nativo** (`modules/alarme`): `Central` é o dono do estado: grava, rearma o AlarmManager e só depois mostra. Só um disparo do AlarmManager faz tocar, nunca `setPlan`. As doses marcadas na tela do alarme ficam em uma fila durável, com a conta dona; `takeDoses` grava no banco e só então as apaga da fila. Sem registrar nomes de remédio em log.
+- **Ajustes dos avisos** (horários de medir, adiar, esconder nomes) e o bloqueio do app são do aparelho, no AsyncStorage, não da conta.
 - Marcar dose ou pausa grava o estado que a pessoa escolheu na tela, nunca o inverso do que estiver no banco.
 - `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar dados, e o app reenvia o que há no arquivo da conta.
 - `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes.
@@ -64,6 +68,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 ## Nativo
 
 - `android/` e `ios/` são gerados (CNG): mude `app.json`, não eles. Depois de mudar `app.json` ou uma dependência nativa, compile de novo com `npx expo run:android` ou `run:ios`.
+- `APP_VARIANT=teste` (`app.config.js`) gera "PressãoViva Teste", com outro pacote, para testar ao lado do app real. O login do Google não funciona nela.
 - Módulos nativos podem faltar (web, Expo Go): os serviços os carregam sob demanda e degradam sem erro. Mantenha assim.
 - Consulte os tipos em `node_modules` e a [documentação do SDK 57](https://docs.expo.dev/versions/v57.0.0/) antes de usar uma API. Instale com `npx expo install` e não atualize `expo` ou `react-native` isoladamente.
 - `EXPO_PUBLIC_SERVER_URL` e `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` são lidas na compilação.

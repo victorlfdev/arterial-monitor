@@ -1,143 +1,257 @@
-const mockNative = {
-  setNotificationHandler: jest.fn(),
-  setNotificationChannelAsync: jest.fn(),
-  getPermissionsAsync: jest.fn(),
-  requestPermissionsAsync: jest.fn(),
-  scheduleNotificationAsync: jest.fn(),
-  cancelScheduledNotificationAsync: jest.fn(),
-  getAllScheduledNotificationsAsync: jest.fn(),
-  SchedulableTriggerInputTypes: { DAILY: 'daily' },
-  AndroidImportance: { HIGH: 4 },
-  IosAuthorizationStatus: { PROVISIONAL: 3 },
-};
-jest.mock('expo-notifications', () => mockNative);
-const { Platform } = require('react-native');
-const service = require('../notifications');
+// Avisos com o banco real: com o módulo de alarme (Android) e sem ele (expo-notifications).
+const { openDevice, ANA } = require('./support/device');
 
+const BIA = { id: '22222222-2222-4222-8222-222222222222', email: 'bia@example.com', name: null };
+const SETTINGS = '@pressaoviva_avisos';
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
 let scheduled;
+let native;
+
+/** O módulo nativo: guarda o plano e a fila, como o de verdade. */
+function createAlarm() {
+  const alarm = {
+    plans: [], actions: [], listener: null, failPlan: false,
+    setPlan: jest.fn(async plan => { if (alarm.failPlan) throw new Error('nativo'); alarm.plans.push(plan); }),
+    clearPlan: jest.fn(async () => { alarm.plans.push(null); }),
+    getActions: jest.fn(async () => [...alarm.actions]),
+    ackActions: jest.fn(async upTo => { alarm.actions = alarm.actions.filter(({ seq }) => seq > upTo); }),
+    getStatus: jest.fn(async () => ({ exact: true, fullScreen: false, notifications: true, batteryFree: false })),
+    ringTest: jest.fn(async () => {}),
+    openFullScreenSettings: jest.fn(async () => {}),
+    addListener: jest.fn((_, listener) => { alarm.listener = listener; }),
+  };
+  return alarm;
+}
+
+function open({ os = 'android', ...options } = {}) {
+  const device = openDevice(undefined, options);
+  jest.doMock('expo-notifications', () => native);
+  const ReactNative = require('react-native');
+  ReactNative.Platform.OS = os;
+  device.alerts = require('../notifications');
+  return device;
+}
+const remind = (device, extra) => device.local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true, ...extra });
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
 beforeEach(() => {
-  jest.resetAllMocks();
-  Platform.OS = 'android';
+  jest.useFakeTimers({ now: at(24, 12), doNotFake: ['setTimeout', 'setImmediate', 'clearTimeout', 'performance', 'queueMicrotask', 'nextTick'] });
   scheduled = new Map();
-  mockNative.getPermissionsAsync.mockResolvedValue({ granted: true });
-  mockNative.scheduleNotificationAsync.mockImplementation(async request => { scheduled.set(request.identifier, request); return request.identifier; });
-  mockNative.cancelScheduledNotificationAsync.mockImplementation(async id => { scheduled.delete(id); });
-  mockNative.getAllScheduledNotificationsAsync.mockImplementation(async () => [...scheduled.values()]);
+  native = {
+    setNotificationHandler: jest.fn(), setNotificationChannelAsync: jest.fn(async () => {}),
+    getPermissionsAsync: jest.fn(async () => ({ granted: true })), requestPermissionsAsync: jest.fn(async () => ({ granted: false })),
+    scheduleNotificationAsync: jest.fn(async request => { scheduled.set(request.identifier, request); }),
+    cancelScheduledNotificationAsync: jest.fn(async id => { scheduled.delete(id); }),
+    getAllScheduledNotificationsAsync: jest.fn(async () => [...scheduled.values()]),
+    SchedulableTriggerInputTypes: { DAILY: 'daily', WEEKLY: 'weekly' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
+  };
+});
+afterEach(() => jest.useRealTimers());
+
+describe('com o módulo de alarme', () => {
+  test('manda o plano da conta em uso, só quando muda, e a dose marcada entra nele', async () => {
+    const alarm = createAlarm();
+    const device = open({ alarm });
+    const { id, key } = await remind(device);
+    await device.alerts.updateAlerts();
+    expect(alarm.plans).toEqual([expect.objectContaining({
+      owner: ANA.id, snoozeMinutes: 10, entries: [expect.objectContaining({ id: key, mode: 'alarm', doneDays: [], openUrl: 'pressaoarterial://' })],
+    })]);
+    await device.alerts.updateAlerts();
+    expect(alarm.plans).toHaveLength(1);
+    await device.local.markDose(id, 'skipped', new Date());
+    // Várias mudanças seguidas viram um agendamento só.
+    await Promise.all([device.alerts.updateAlerts(), device.alerts.updateAlerts(), device.alerts.updateAlerts()]);
+    expect(alarm.plans).toHaveLength(2);
+    expect(alarm.plans[1].entries[0].doneDays).toEqual(['2026-12-24']);
+    await device.alerts.updateAlerts({ force: true });
+    expect(alarm.plans).toHaveLength(3);
+  });
+
+  test('migração: herda o que estava ligado e só cancela os antigos depois que o módulo aceita', async () => {
+    for (const identifier of ['reading-evening', 'medication-3', 'de-outro']) scheduled.set(identifier, { identifier });
+    const alarm = createAlarm();
+    const device = open({ alarm });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    alarm.failPlan = true;
+    await device.alerts.updateAlerts();
+    expect(scheduled.size).toBe(3);
+    alarm.failPlan = false;
+    await device.alerts.updateAlerts();
+    expect([...scheduled.keys()]).toEqual(['de-outro']);
+    expect(alarm.plans[0].entries.map(entry => entry.id)).toEqual(['measure-evening']);
+    expect(await device.alerts.getAlertSettings()).toMatchObject({ morning: { enabled: false }, evening: { enabled: true, hour: 20 } });
+    warn.mockRestore();
+  });
+
+  test('"Tomei" no alarme: grava com a hora e o dia dele, avisa a tela e só então limpa a fila', async () => {
+    const alarm = createAlarm();
+    const device = open({ alarm });
+    const { key } = await remind(device, { hour: 23 });
+    const marked = jest.fn();
+    device.alerts.watchAlarm(marked);
+    alarm.actions = [{ seq: 4, owner: ANA.id, id: key, day: '2026-12-23', action: 'taken', at: at(24, 0, 20).toISOString() }];
+    alarm.ackActions.mockRejectedValueOnce(new Error('fechou'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    alarm.listener();
+    await settle();
+    const marks = await device.local.getDoseMarks();
+    expect(marks).toEqual([expect.objectContaining({ day: '2026-12-23', at: at(24, 0, 20).toISOString(), status: 'taken' })]);
+    expect(alarm.plans.at(-1).entries[0].doneDays).toEqual(['2026-12-23']);
+    // A fila não foi limpa: a pessoa desfez no app, e reler não pode marcar de novo.
+    await device.local.markDose((await device.local.getReminders())[0].id, null, at(24, 1));
+    alarm.listener();
+    await settle();
+    expect(await device.local.getDoseMarks()).toEqual([]);
+    expect([alarm.actions, marked.mock.calls.length]).toEqual([[], 1]);
+    warn.mockRestore();
+  });
+
+  test('ações de outra conta esperam por ela, sem perder nem repetir; as de conta excluída saem', async () => {
+    const device = open({ guest: true });
+    const { local } = device;
+    device.storage.set('@pressao_arterial_arquivos', JSON.stringify({
+      active: 'bp-monitor.db', guest: 'bp-monitor.db', accounts: { [BIA.id]: { file: 'bp-monitor-bia.db', email: BIA.email, name: null } },
+    }));
+    const { key } = await remind(device);
+    const action = (seq, owner, day) => ({ seq, owner, id: key, day: `2026-12-${day}`, at: at(24, 11).toISOString() });
+    expect(await local.applyDoseActions([action(1, 'conta-excluida', '20'), action(2, BIA.id, '21'), action(3, 'guest', '22')])).toEqual({ changed: true, settledUpTo: 1 });
+    expect((await local.getDoseMarks()).map(mark => mark.day)).toEqual(['2026-12-22']);
+    expect(await local.applyDoseActions([action(2, BIA.id, '21'), action(3, 'guest', '22'), action(4, 'guest', '23')])).toEqual({ changed: true, settledUpTo: 0 });
+    // Quando a Bia aplicar a dela, o resto da fila já consta como gravado.
+    expect(await local.applyDoseActions([action(3, 'guest', '22'), action(4, 'guest', '23')])).toEqual({ changed: false, settledUpTo: 4 });
+    // Reinstalado, o mesmo número com outro conteúdo é outra ação.
+    expect(await local.applyDoseActions([action(3, 'guest', '24')])).toEqual({ changed: true, settledUpTo: 3 });
+  });
+
+  test('pular depois de tocar em "Tomei" vale mais; lembrete desconhecido não vira dose', async () => {
+    const { local } = open({ alarm: createAlarm() });
+    const { id, key } = await remind({ local });
+    await local.markDose(id, 'skipped', at(24, 11));
+    const action = (seq, reminder, hour) => ({ seq, owner: ANA.id, id: reminder, day: '2026-12-24', at: at(24, hour).toISOString() });
+    expect(await local.applyDoseActions([action(1, key, 10), action(2, 'sumiu', 10)])).toEqual({ changed: false, settledUpTo: 2 });
+    expect(await local.applyDoseActions([action(3, key, 12)])).toEqual({ changed: true, settledUpTo: 3 });
+    expect((await local.getDoseMarks()).map(mark => mark.status)).toEqual(['taken']);
+  });
+
+  test('antes de trocar de conta: cala, e grava o que ela já tinha marcado', async () => {
+    const alarm = createAlarm();
+    const device = open({ alarm });
+    const { key } = await remind(device);
+    alarm.actions = [{ seq: 1, owner: ANA.id, id: key, day: '2026-12-24', at: at(24, 11).toISOString() }];
+    await device.alerts.cancelAlerts();
+    expect([alarm.plans, await device.local.getDosesTaken()]).toEqual([[null], 1]);
+    alarm.clearPlan.mockRejectedValueOnce(new Error('nativo'));
+    await expect(device.alerts.cancelAlerts()).rejects.toThrow('Não foi possível desligar');
+  });
+
+  test('ajustes: pede permissão só ao ligar, reagenda, e volta atrás se falhar', async () => {
+    const alarm = createAlarm();
+    const { alerts, storage } = open({ alarm });
+    native.getPermissionsAsync.mockResolvedValue({ granted: false });
+    expect(await alerts.saveAlertSettings({ hideNames: true, snoozeMinutes: 7 })).toMatchObject({ hideNames: true, snoozeMinutes: 10 });
+    expect(native.requestPermissionsAsync).not.toHaveBeenCalled();
+    await expect(alerts.saveAlertSettings({ morning: { enabled: true, hour: 7, minute: 30 } })).rejects.toThrow('Ative as notificações');
+    native.getPermissionsAsync.mockResolvedValue({ granted: true });
+    await alerts.saveAlertSettings({ morning: { enabled: true, hour: 7, minute: 30 }, measurementAlarm: true });
+    expect(alarm.plans.at(-1)).toMatchObject({ hideNames: true, entries: [{ id: 'measure-morning', hour: 7, minute: 30, mode: 'alarm' }] });
+    alarm.failPlan = true;
+    await expect(alerts.saveAlertSettings({ snoozeMinutes: 30 })).rejects.toThrow('Não foi possível mudar os avisos');
+    expect(JSON.parse(storage.get(SETTINGS)).snoozeMinutes).toBe(10);
+    expect(await alerts.getReminderState()).toEqual({ morning: true, evening: false, permission: true, fullScreen: false, exact: true, batteryFree: false });
+    await alerts.testAlarm();
+    expect(alarm.ringTest).toHaveBeenCalledWith(5);
+    expect(alerts.isAlarmSupported()).toBe(true);
+  });
 });
 
-test('o aviso aparece com o app aberto e há um canal no Android', async () => {
-  await service.configureNotifications();
-  const [{ handleNotification }] = mockNative.setNotificationHandler.mock.calls[0];
-  expect(await handleNotification()).toMatchObject({ shouldShowBanner: true, shouldShowList: true });
-  expect(mockNative.setNotificationChannelAsync).toHaveBeenCalledWith('readings', expect.objectContaining({ importance: 4 }));
-});
+describe('sem o módulo', () => {
+  test('todo dia vira um aviso; dias da semana, um por dia; terminado ou desligado sai', async () => {
+    const device = open({ os: 'ios' });
+    const daily = await remind(device, { plan: { dose: '1 comprimido' } });
+    const weekly = await remind(device, { name: 'Varfarina', plan: { weekdays: 0b0001010 } });
+    await device.alerts.saveAlertSettings({ evening: { enabled: true, hour: 21, minute: 15 } });
+    await device.alerts.updateAlerts();
+    expect([...scheduled.values()].map(({ identifier, trigger }) => [identifier, trigger.type, trigger.weekday, trigger.hour, trigger.minute]).sort()).toEqual([
+      [`medication-${daily.key}`, 'daily', undefined, 8, 0], [`medication-${weekly.key}-1`, 'weekly', 2, 8, 0], [`medication-${weekly.key}-3`, 'weekly', 4, 8, 0],
+      ['reading-evening', 'daily', undefined, 21, 15],
+    ].sort());
+    expect(scheduled.get(`medication-${daily.key}`).content).toMatchObject({ title: 'Hora do remédio', body: 'Losartana, 1 comprimido. Depois de tomar, marque no app.' });
 
-test('ligar duas vezes não duplica, e o estado vem do que está agendado', async () => {
-  await service.setMeasurementReminder('morning', true);
-  await service.setMeasurementReminder('morning', true);
-  expect([...scheduled.keys()]).toEqual(['reading-morning']);
-  expect(scheduled.get('reading-morning').trigger).toEqual({ type: 'daily', hour: 8, minute: 0, channelId: 'readings' });
-  expect(await service.getReminderState()).toEqual({ morning: true, evening: false, permission: true });
-  await service.setMeasurementReminder('morning', false);
-  expect(await service.getReminderState()).toMatchObject({ morning: false });
-});
+    // Só o que mudou é refeito, inclusive como o iOS devolve os que já existem.
+    scheduled.get(`medication-${weekly.key}-3`).trigger = { type: 'calendar', dateComponents: { weekday: 4, hour: 8, minute: 0 } };
+    native.scheduleNotificationAsync.mockClear();
+    await device.local.saveReminder({ id: daily.id, minute: 30 });
+    await device.alerts.updateAlerts();
+    expect(native.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual([`medication-${daily.key}`]);
 
-test('permissão revogada aparece no estado e impede agendar', async () => {
-  await service.setMeasurementReminder('evening', true);
-  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false });
-  mockNative.requestPermissionsAsync.mockResolvedValue({ granted: false });
-  expect(await service.getReminderState()).toEqual({ morning: false, evening: true, permission: false });
-  await expect(service.setMeasurementReminder('morning', true)).rejects.toThrow('Ative as notificações');
-  expect(scheduled.has('reading-morning')).toBe(false);
-});
+    await device.local.saveReminder({ id: weekly.id, plan: { endsOn: '2026-12-23' } });
+    await device.local.saveReminder({ id: daily.id, enabled: false });
+    await device.alerts.updateAlerts();
+    expect([...scheduled.keys()]).toEqual(['reading-evening']);
+  });
 
-test('falhas do sistema chegam em português', async () => {
-  mockNative.scheduleNotificationAsync.mockRejectedValue(new Error('denied'));
-  mockNative.cancelScheduledNotificationAsync.mockRejectedValue(new Error('denied'));
-  await expect(service.setMeasurementReminder('evening', true)).rejects.toThrow('Não foi possível agendar');
-  await expect(service.cancelMedicationReminder(1)).rejects.toThrow('Não foi possível cancelar');
-});
+  test('nome escondido, e trocar de conta mantém só os avisos de medir', async () => {
+    const device = open({ os: 'ios' });
+    const { key } = await remind(device);
+    await device.alerts.saveAlertSettings({ morning: { enabled: true, hour: 8, minute: 0 }, hideNames: true });
+    expect(scheduled.get(`medication-${key}`).content.body).toBe('Depois de tomar, marque no app.');
+    await device.alerts.cancelAlerts();
+    expect([...scheduled.keys()]).toEqual(['reading-morning']);
+  });
 
-test('lembretes de remédio: identificador fixo, desligar cancela e restaurar corrige as diferenças', async () => {
-  const reminder = { id: 3, name: 'Losartana', hour: 21, minute: 30, enabled: true };
-  await service.scheduleMedicationReminder(reminder);
-  expect(scheduled.get('medication-3')).toMatchObject({ content: { title: 'Hora do remédio' }, trigger: { hour: 21, minute: 30 } });
-  await service.scheduleMedicationReminder({ ...reminder, enabled: false });
-  expect(scheduled.size).toBe(0);
+  test('um aviso que falha não deixa os outros sem agendar, e atualizar nunca pede permissão', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const device = open({ os: 'ios' });
+    await remind(device);
+    await remind(device, { name: 'Metformina' });
+    native.scheduleNotificationAsync.mockRejectedValueOnce(new Error('denied'));
+    await device.alerts.updateAlerts();
+    expect(scheduled.size).toBe(1);
+    native.scheduleNotificationAsync.mockRejectedValueOnce(new Error('denied'));
+    await expect(device.alerts.updateAlerts({ strict: true })).rejects.toThrow('Não foi possível agendar');
+    await device.alerts.updateAlerts();
+    expect(scheduled.size).toBe(2);
+    scheduled.clear();
+    native.getPermissionsAsync.mockResolvedValue({ granted: false });
+    await device.alerts.updateAlerts({ force: true });
+    expect([scheduled.size, native.requestPermissionsAsync.mock.calls.length]).toEqual([0, 0]);
+    // Permissão liberada: agenda, mesmo sem mudança nos lembretes.
+    native.getPermissionsAsync.mockResolvedValue({ granted: true });
+    await device.alerts.updateAlerts();
+    expect(scheduled.size).toBe(2);
+    warn.mockRestore();
+  });
 
-  scheduled.set('medication-9', { identifier: 'medication-9' });
-  scheduled.set('reading-morning', { identifier: 'reading-morning' });
-  await service.restoreMedicationReminders([reminder, { ...reminder, id: 4, enabled: false }]);
-  expect([...scheduled.keys()].sort()).toEqual(['medication-3', 'reading-morning']);
-});
+  test('o aviso aparece com o app aberto e há um canal no Android', async () => {
+    const { alerts } = open();
+    await alerts.configureNotifications();
+    const [{ handleNotification }] = native.setNotificationHandler.mock.calls[0];
+    expect(await handleNotification()).toMatchObject({ shouldShowBanner: true, shouldShowList: true });
+    expect(native.setNotificationChannelAsync).toHaveBeenCalledWith('readings', expect.objectContaining({ importance: 4 }));
+    await alerts.testAlarm();
+    expect(native.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({ trigger: { channelId: 'readings' } }));
+  });
 
-test('reabrir o app refaz os avisos, menos o que ainda pode estar atrasado', async () => {
-  const reminder = { id: 3, name: 'Losartana', hour: 23, minute: 30, enabled: true };
-  await service.scheduleMedicationReminder(reminder);
-  await service.setMeasurementReminder('morning', true);
-  mockNative.scheduleNotificationAsync.mockClear();
-  await service.restoreMedicationReminders([reminder], { renew: true, now: new Date(2026, 0, 2, 0, 10) });
-  expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['reading-morning']);
-  mockNative.scheduleNotificationAsync.mockClear();
-  await service.restoreMedicationReminders([reminder], { renew: true, now: new Date(2026, 0, 2, 8, 20) });
-  expect(mockNative.scheduleNotificationAsync.mock.calls.map(([item]) => item.identifier)).toEqual(['medication-3']);
-});
+  test('pedir permissão distingue recusar agora de já estar bloqueado', async () => {
+    const { alerts } = open();
+    native.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
+    expect(await alerts.askPermission()).toBe('denied');
+    native.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: false });
+    expect(await alerts.askPermission()).toBe('blocked');
+    native.requestPermissionsAsync.mockResolvedValue({ granted: true });
+    expect(await alerts.askPermission()).toBe('granted');
+  });
 
-test('depois do sync: o que está certo não é tocado; hora ou nome mudados são refeitos mesmo na hora de tocar', async () => {
-  const reminder = { id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true };
-  const other = { id: 4, name: 'Metformina', hour: 8, minute: 0, enabled: true };
-  await service.scheduleMedicationReminder(reminder);
-  await service.scheduleMedicationReminder(other);
-  mockNative.scheduleNotificationAsync.mockClear();
-  const now = new Date(2026, 0, 2, 8, 5);
-  await service.restoreMedicationReminders([reminder, other], { now });
-  expect(mockNative.scheduleNotificationAsync).not.toHaveBeenCalled();
-  await service.restoreMedicationReminders([{ ...reminder, minute: 30 }, { ...other, name: 'Glifage' }], { now });
-  expect(scheduled.get('medication-3').trigger).toMatchObject({ hour: 8, minute: 30 });
-  expect(scheduled.get('medication-4').content.body).toContain('Glifage');
-  // Também na abertura do app: hora diferente não é um aviso atrasado.
-  await service.restoreMedicationReminders([{ ...reminder, minute: 45 }], { renew: true, now });
-  expect([...scheduled].map(([id, item]) => [id, item.trigger.minute])).toEqual([['medication-3', 45]]);
-});
-
-test('reconhece o agendamento como o iOS o devolve', async () => {
-  const reminder = { id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true };
-  await service.scheduleMedicationReminder(reminder);
-  scheduled.get('medication-3').trigger = { type: 'calendar', repeats: true, dateComponents: { hour: 8, minute: 0 } };
-  mockNative.scheduleNotificationAsync.mockClear();
-  await service.restoreMedicationReminders([reminder]);
-  expect(mockNative.scheduleNotificationAsync).not.toHaveBeenCalled();
-});
-
-test('um aviso que falha não deixa os outros sem agendar, e restaurar nunca pede permissão', async () => {
-  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  const reminders = [3, 4].map(id => ({ id, name: `R${id}`, hour: 8, minute: 0, enabled: true }));
-  mockNative.scheduleNotificationAsync.mockRejectedValueOnce(new Error('denied'));
-  await service.restoreMedicationReminders(reminders);
-  expect([...scheduled.keys()]).toEqual(['medication-4']);
-  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false });
-  await service.restoreMedicationReminders(reminders);
-  expect(mockNative.requestPermissionsAsync).not.toHaveBeenCalled();
-  warn.mockRestore();
-});
-
-test('pedir permissão distingue recusar agora de já estar bloqueado', async () => {
-  mockNative.requestPermissionsAsync.mockResolvedValue({ granted: false });
-  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: true });
-  expect(await service.askPermission()).toBe('denied');
-  mockNative.getPermissionsAsync.mockResolvedValue({ granted: false, canAskAgain: false });
-  expect(await service.askPermission()).toBe('blocked');
-  mockNative.requestPermissionsAsync.mockResolvedValue({ granted: true });
-  expect(await service.askPermission()).toBe('granted');
-});
-
-test('na web nada lança e nada é prometido', async () => {
-  Platform.OS = 'web';
-  await service.configureNotifications();
-  await service.setMeasurementReminder('morning', true);
-  await service.scheduleMedicationReminder({ id: 1, name: 'X', hour: 8, minute: 0, enabled: true });
-  await service.cancelMedicationReminder(1);
-  expect(await service.requestPermissions()).toBe(false);
-  expect(await service.getReminderState()).toEqual({ morning: false, evening: false, permission: false });
-  expect(mockNative.scheduleNotificationAsync).not.toHaveBeenCalled();
+  test('na web nada lança e nada é prometido', async () => {
+    const device = open({ os: 'web' });
+    await remind(device);
+    await device.alerts.configureNotifications();
+    await device.alerts.requirePermission();
+    await device.alerts.saveAlertSettings({ morning: { enabled: true, hour: 8, minute: 0 } });
+    await device.alerts.cancelAlerts();
+    expect(await device.alerts.requestPermissions()).toBe(false);
+    expect(await device.alerts.getReminderState()).toMatchObject({ morning: false, evening: false, permission: false });
+    expect(native.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
 });

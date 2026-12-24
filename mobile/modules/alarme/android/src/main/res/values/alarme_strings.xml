@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="alarme_tela">Alarme</string>
+  <string name="alarme_remedio">Remédio</string>
+  <string name="alarme_remedio_numero">Remédio %1$d</string>
+  <string name="alarme_medir_pressao">Medir a pressão</string>
+  <string name="alarme_teste">Teste do alarme</string>
+  <string name="alarme_teste_detalhe">É assim que seus avisos vão tocar.</string>
+
+  <string name="alarme_hora_remedio">Hora do remédio</string>
+  <string name="alarme_hora_remedios">Hora dos remédios</string>
+  <string name="alarme_hora_medir">Hora de medir a pressão</string>
+  <string name="alarme_hora_ambos">Hora do remédio e de medir a pressão</string>
+  <string name="alarme_previsto">Marcado para %1$s</string>
+  <string name="alarme_atrasado">Aviso atrasado, das %1$s</string>
+  <string name="alarme_de_novo_as">Vamos lembrar de novo às %1$s</string>
+  <string name="alarme_parou">O som parou e não vai tocar de novo.</string>
+  <string name="alarme_parou_volta">O som parou. Toca de novo às %1$s.</string>
+  <string name="alarme_medicao_nao_registrada">Medição ainda não registrada</string>
+
+  <string name="alarme_tomei">Tomei</string>
+  <string name="alarme_tomei_qual">Tomei: %1$s</string>
+  <string name="alarme_tomei_todos">Tomei todos</string>
+  <string name="alarme_medir_agora">Medir agora</string>
+  <string name="alarme_parar_som">Parar o som</string>
+  <string name="alarme_nao_tocar">Não tocar de novo</string>
+  <string name="alarme_nao_lembrar">Não lembrar de novo</string>
+  <string name="alarme_fechar">Fechar</string>
+  <string name="alarme_desbloquear">Desbloquear para ver os nomes</string>
+
+  <string name="alarme_lembrar_em">Lembrar em %1$d min</string>
+  <plurals name="alarme_remedios">
+    <item quantity="one">%1$d remédio</item>
+    <item quantity="many">%1$d remédios</item>
+    <item quantity="other">%1$d remédios</item>
+  </plurals>
+  <plurals name="alarme_nao_marcados">
+    <item quantity="one">Remédio ainda não marcado</item>
+    <item quantity="many">%1$d remédios ainda não marcados</item>
+    <item quantity="other">%1$d remédios ainda não marcados</item>
+  </plurals>
+
+  <string name="alarme_canal_tela">Alarme em tela cheia</string>
+  <string name="alarme_canal_tela_sobre">Mostra a tela do alarme de remédio ou de medição.</string>
+  <string name="alarme_canal_reserva">Alarme pela notificação</string>
+  <string name="alarme_canal_reserva_sobre">Toca o alarme quando o celular não deixa abrir a tela.</string>
+  <string name="alarme_canal_avisos">Avisos de remédio e medição</string>
+  <string name="alarme_canal_avisos_sobre">Notificação comum, com som, na hora marcada.</string>
+  <string name="alarme_canal_silencioso">Ainda não marcados</string>
+  <string name="alarme_canal_silencioso_sobre">Lembra, sem som, o que ainda não foi marcado.</string>
+
+  <string name="alarme_widget_nome">Avisos de hoje</string>
+  <string name="alarme_widget_sobre">Próximo aviso, remédios por marcar e atalho para medir.</string>
+  <string name="alarme_widget_titulo">Próximo aviso</string>
+  <string name="alarme_widget_nada">Nenhum outro aviso hoje</string>
+  <string name="alarme_widget_sem_remedio">Nenhum remédio para hoje</string>
+  <string name="alarme_widget_tudo_marcado">Remédios de hoje marcados</string>
+  <string name="alarme_widget_medir">Medir</string>
+  <plurals name="alarme_widget_faltam">
+    <item quantity="one">Falta marcar %1$d remédio hoje</item>
+    <item quantity="many">Faltam marcar %1$d remédios hoje</item>
+    <item quantity="other">Faltam marcar %1$d remédios hoje</item>
+  </plurals>
+</resources>

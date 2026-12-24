@@ -19,6 +19,7 @@ import { GradientButton } from "@/components/ui/gradient-button";
 import { Icon } from "@/components/ui/Icon";
 import { Field } from "@/components/ui/input";
 import { useOwnerChanged } from "@/components/use-owner-changed";
+import { ageOn } from "@/lib/age";
 import { confirm } from "@/lib/confirm";
 import { isOcrAvailable } from "@/services/ocr";
 import useAppStore from "@/store/useAppStore";
@@ -60,6 +61,7 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
   const headerHeight = useHeaderHeight();
   const stacked = useFontScale() > 1.3;
   const now = useClock();
+  const about = useAppStore(state => state.about);
 
   const [initial] = useState(() => initialValues(original, useAppStore.getState().readings[0]?.arm ?? null));
   const [values, setValues] = useState<FormValues>(initial);
@@ -202,7 +204,7 @@ function ReadingForm({ original, from }: { original: Reading | null; from?: stri
 
   const symptoms = joinSymptoms(values.symptoms, values.otherSymptoms);
   const [systolic, diastolic] = canAssess(values) ? [Number(values.systolic), Number(values.diastolic)] : [NaN, NaN];
-  const showEmergency = needsEmergencyNotice(systolic, diastolic, symptoms);
+  const showEmergency = needsEmergencyNotice(systolic, diastolic, symptoms, { pregnant: about.pregnant, age: ageOn(about.birthDate, now) });
   // No iOS a barra de abas flutua sobre a tela; no Android e na web ela já ocupa o próprio espaço.
   const footerInset = Platform.OS === "ios" && !keyboardOpen ? insets.bottom : 0;
 
