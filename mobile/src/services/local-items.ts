@@ -1,16 +1,19 @@
 import { addDays } from '../lib/dates';
 import { WEEK_LENGTH } from '../lib/measurementWeek';
 import { comparableName } from '../lib/names';
+import { ALL_WEEKDAYS } from '../lib/schedule';
 import type { LocalDatabase } from './local-schema';
 
 /**
- * Lembretes, doses, semanas, pausas e nome vistos como itens { kind, key, data }.
+ * Lembretes, planos, doses, pulos, semanas, pausas, nome e dados da pessoa vistos como itens { kind, key, data }.
  *
  * Os dados ficam nas tabelas de sempre; `item_base` guarda a última versão que o servidor tem
  * de cada um. A pendência não é uma marca, é a diferença entre os dois: por isso uma edição feita
  * durante o envio continua pendente. Item com base e sem linha local foi excluído aqui.
  */
-export const ITEM_KINDS = ['profile', 'reminder', 'dose', 'week', 'pause'] as const;
+export const ITEM_KINDS = ['profile', 'reminder', 'dose', 'week', 'pause', 'about', 'plan', 'skip'] as const;
+/** Um servidor anterior a estes tipos os recusa. Eles esperam a atualização dele, sem parecer um erro. */
+const NEWER_KINDS: readonly string[] = ['about', 'plan', 'skip'];
 export type ItemKind = (typeof ITEM_KINDS)[number];
 export type ItemData = Record<string, string | number | boolean | null>;
 
@@ -39,6 +42,12 @@ function dataSql(kind: ItemKind, column: (name: string) => string): string {
     case 'dose': return `json_object('name', ${column('name')}, 'taken_at', ${column('taken_at')})`;
     case 'week': return `json_object('started_on', ${column('started_on')}, 'ended_on', ${column('ended_on')})`;
     case 'pause': return "'{}'";
+    case 'about': return `json_object('birth_date', ${column('birth_date')}, 'purpose', ${column('purpose')},
+      'pregnant', json(CASE ${column('pregnant')} WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END))`;
+    case 'plan': return `json_object('dose', ${column('dose')}, 'weekdays', ${column('weekdays')}, 'since', ${column('since')},
+      'ends_on', ${column('ends_on')}, 'alarm', json(CASE WHEN ${column('alarm')} THEN 'true' ELSE 'false' END),
+      'stock', ${column('stock')}, 'stock_at', ${column('stock_at')}, 'units', ${column('units')})`;
+    case 'skip': return `json_object('name', ${column('name')}, 'reason', ${column('reason')}, 'skipped_at', ${column('skipped_at')})`;
   }
 }
 
@@ -48,7 +57,10 @@ const LOCAL_ITEMS = `
   UNION ALL SELECT 'reminder', key, ${dataSql('reminder', own)} FROM medication_reminders
   UNION ALL SELECT 'dose', reminder_key || '|' || day, ${dataSql('dose', own)} FROM medication_doses
   UNION ALL SELECT 'week', key, ${dataSql('week', own)} FROM measurement_weeks
-  UNION ALL SELECT 'pause', day, ${dataSql('pause', own)} FROM streak_pauses`;
+  UNION ALL SELECT 'pause', day, ${dataSql('pause', own)} FROM streak_pauses
+  UNION ALL SELECT 'about', 'about', ${dataSql('about', own)} FROM about
+  UNION ALL SELECT 'plan', reminder_key, ${dataSql('plan', own)} FROM reminder_plans
+  UNION ALL SELECT 'skip', reminder_key || '|' || day, ${dataSql('skip', own)} FROM medication_skips`;
 
 /** Sem revisão, o item ainda não foi visto no banco atual do servidor. */
 const PENDING_ITEMS = `
@@ -58,8 +70,10 @@ const PENDING_ITEMS = `
     WHERE base.data IS NOT local.data OR base.revision IS NULL
   UNION ALL SELECT kind, key, NULL FROM removed`;
 
+/** Para a pessoa, um lembrete e o plano dele são uma alteração só. */
 export async function countPendingItems(db: LocalDatabase): Promise<number> {
-  return (await db.getAllAsync<{ count: number }>(`SELECT COUNT(*) AS count FROM (${PENDING_ITEMS})`))[0].count;
+  return (await db.getAllAsync<{ count: number }>(
+    `SELECT COUNT(DISTINCT CASE kind WHEN 'plan' THEN 'reminder' ELSE kind END || ':' || key) AS count FROM (${PENDING_ITEMS})`))[0].count;
 }
 
 // Os lembretes sobem antes das doses deles.
@@ -70,6 +84,11 @@ export function readPendingItems(db: LocalDatabase, after: PendingItem | null, l
   return db.getAllAsync<PendingItem>(
     `SELECT kind, key, data FROM (${PENDING_ITEMS}) WHERE (${RANK}, key) > (?, ?) ORDER BY ${RANK}, key LIMIT ?`,
     [after ? ITEM_KINDS.indexOf(after.kind) : -1, after?.key ?? '', limit]);
+}
+
+/** Todos os itens deste arquivo, para a cópia de segurança. */
+export function readAllItems(db: LocalDatabase): Promise<{ kind: ItemKind; key: string; data: string }[]> {
+  return db.getAllAsync(`SELECT kind, key, data FROM (${LOCAL_ITEMS}) ORDER BY ${RANK}, key`);
 }
 
 /**
@@ -105,7 +124,7 @@ async function readStates(db: LocalDatabase, items: { kind: ItemKind; key: strin
 const field = (name: string) => `json_extract(value, '$.data.${name}')`;
 const KEY = "json_extract(value, '$.key')";
 const REMINDER_KEY = `substr(${KEY}, 1, instr(${KEY}, '|') - 1)`;
-const DOSE_DAY = `substr(${KEY}, instr(${KEY}, '|') + 1)`;
+const MARK_DAY = `substr(${KEY}, instr(${KEY}, '|') + 1)`;
 
 const WRITE: Record<ItemKind, string> = {
   profile: `INSERT INTO meta (key, value) SELECT 'profile_name', ${field('name')} FROM json_each(?) WHERE true
@@ -115,20 +134,34 @@ const WRITE: Record<ItemKind, string> = {
     SELECT ${KEY}, ${field('name')}, ${field('hour')}, ${field('minute')}, ${field('enabled')} FROM json_each(?) WHERE true
     ON CONFLICT(key) DO UPDATE SET name = excluded.name, hour = excluded.hour, minute = excluded.minute, enabled = excluded.enabled`,
   dose: `INSERT INTO medication_doses (reminder_key, day, taken_at, name)
-    SELECT ${REMINDER_KEY}, ${DOSE_DAY}, ${field('taken_at')}, ${field('name')} FROM json_each(?) WHERE true
+    SELECT ${REMINDER_KEY}, ${MARK_DAY}, ${field('taken_at')}, ${field('name')} FROM json_each(?) WHERE true
     ON CONFLICT(reminder_key, day) DO UPDATE SET taken_at = excluded.taken_at, name = excluded.name`,
   week: `INSERT INTO measurement_weeks (key, started_on, ended_on)
     SELECT ${KEY}, ${field('started_on')}, ${field('ended_on')} FROM json_each(?) WHERE true
     ON CONFLICT(key) DO UPDATE SET started_on = excluded.started_on, ended_on = excluded.ended_on`,
   pause: `INSERT INTO streak_pauses (day) SELECT ${KEY} FROM json_each(?) WHERE true ON CONFLICT(day) DO NOTHING`,
+  about: `INSERT INTO about (id, birth_date, purpose, pregnant)
+    SELECT 1, ${field('birth_date')}, ${field('purpose')}, ${field('pregnant')} FROM json_each(?) WHERE true
+    ON CONFLICT(id) DO UPDATE SET birth_date = excluded.birth_date, purpose = excluded.purpose, pregnant = excluded.pregnant`,
+  plan: `INSERT INTO reminder_plans (reminder_key, dose, weekdays, since, ends_on, alarm, stock, stock_at, units)
+    SELECT ${KEY}, ${field('dose')}, ${field('weekdays')}, ${field('since')}, ${field('ends_on')}, ${field('alarm')},
+      ${field('stock')}, ${field('stock_at')}, ${field('units')} FROM json_each(?) WHERE true
+    ON CONFLICT(reminder_key) DO UPDATE SET dose = excluded.dose, weekdays = excluded.weekdays, since = excluded.since,
+      ends_on = excluded.ends_on, alarm = excluded.alarm, stock = excluded.stock, stock_at = excluded.stock_at, units = excluded.units`,
+  skip: `INSERT INTO medication_skips (reminder_key, day, name, reason, skipped_at)
+    SELECT ${REMINDER_KEY}, ${MARK_DAY}, ${field('name')}, ${field('reason')}, ${field('skipped_at')} FROM json_each(?) WHERE true
+    ON CONFLICT(reminder_key, day) DO UPDATE SET name = excluded.name, reason = excluded.reason, skipped_at = excluded.skipped_at`,
 };
 
 const REMOVE: Record<ItemKind, string> = {
   profile: "DELETE FROM meta WHERE key = 'profile_name' AND EXISTS (SELECT 1 FROM json_each(?))",
   reminder: `DELETE FROM medication_reminders WHERE key IN (SELECT ${KEY} FROM json_each(?))`,
-  dose: `DELETE FROM medication_doses WHERE (reminder_key, day) IN (SELECT ${REMINDER_KEY}, ${DOSE_DAY} FROM json_each(?))`,
+  dose: `DELETE FROM medication_doses WHERE (reminder_key, day) IN (SELECT ${REMINDER_KEY}, ${MARK_DAY} FROM json_each(?))`,
   week: `DELETE FROM measurement_weeks WHERE key IN (SELECT ${KEY} FROM json_each(?))`,
   pause: `DELETE FROM streak_pauses WHERE day IN (SELECT ${KEY} FROM json_each(?))`,
+  about: 'DELETE FROM about WHERE EXISTS (SELECT 1 FROM json_each(?))',
+  plan: `DELETE FROM reminder_plans WHERE reminder_key IN (SELECT ${KEY} FROM json_each(?))`,
+  skip: `DELETE FROM medication_skips WHERE (reminder_key, day) IN (SELECT ${REMINDER_KEY}, ${MARK_DAY} FROM json_each(?))`,
 };
 
 interface Outcome {
@@ -178,11 +211,36 @@ export async function applyRemoteItems(db: LocalDatabase, items: RemoteItem[]): 
     if (item.data) {
       if (pending) link.push(item);
       else adopt.push({ item, fresh: local === null });
-    } else if (pending || local === null) forget.push(item);
+    // Restaurado de uma cópia e nunca visto no servidor desde então: quem restaurou quer de volta o que tinha excluído.
+    } else if (pending || local === null || (revision === null && known === null)) forget.push(item);
     else drop.push(item);
   }
+  await keepPlans(db, drop, forget);
   await writeOutcomes(db, { adopt, link, drop, forget });
+  for (const { kind, key } of drop) if (kind === 'reminder') await deletePlan(db, key);
   return adopt.length + drop.length > 0;
+}
+
+/**
+ * Um plano só é excluído junto com o lembrete. Se este continua aqui, porque foi editado, o plano também
+ * fica e volta a subir: sem ele, o remédio tocaria em dias errados.
+ */
+async function keepPlans(db: LocalDatabase, drop: RemoteItem[], forget: RemoteItem[]): Promise<void> {
+  const plans = drop.filter(item => item.kind === 'plan');
+  if (!plans.length) return;
+  const states = await readStates(db, plans.map(({ key }) => ({ kind: 'reminder', key })));
+  for (const plan of plans) {
+    if (states.get(stateKey({ kind: 'reminder', key: plan.key }))!.local === null) continue;
+    if (drop.some(item => item.kind === 'reminder' && item.key === plan.key)) continue;
+    drop.splice(drop.indexOf(plan), 1);
+    forget.push(plan);
+  }
+}
+
+/** O plano sai junto com o lembrete, inclusive quando quem o excluiu foi uma versão do app que não conhece planos. */
+export async function deletePlan(db: LocalDatabase, key: string): Promise<void> {
+  const removed = await db.runAsync('DELETE FROM reminder_plans WHERE reminder_key = ?', [key]);
+  if (removed.changes) await markItemDeleted(db, 'plan', key);
 }
 
 export type ItemPushResult = { kind: string; key: string; error?: string } & (
@@ -197,21 +255,41 @@ export async function applyItemResults(db: LocalDatabase, sent: PendingItem[], r
   const link: RemoteItem[] = [];
   const forget: RemoteItem[] = [];
   let rejected = 0;
+  const accepted = results.filter(result => result.status === 'ok').length;
   sent.forEach((snapshot, index) => {
     const result = results[index];
-    if (result.status === 'invalid') rejected++;
+    if (result.status === 'invalid') rejected += Number(!NEWER_KINDS.includes(snapshot.kind));
     else if (snapshot.data === null) forget.push({ kind: snapshot.kind, key: snapshot.key, data: null, updated_at: '', revision: 0 });
     // Guarda aqui o que o servidor gravou, para não reenviar para sempre se ele normalizar algo.
     else if (states.get(stateKey(snapshot))!.local === snapshot.data) adopt.push({ item: result.item!, fresh: false });
     else link.push(result.item!);
   });
   await writeOutcomes(db, { adopt, link, forget });
-  return { accepted: sent.length - rejected, rejected };
+  return { accepted, rejected };
 }
 
 /** O servidor é outro, ou voltou de um backup: as bases ficam, mas não valem mais como prova do que ele tem. */
 export async function unlinkItems(db: LocalDatabase): Promise<void> {
   await db.runAsync('UPDATE item_base SET revision = NULL, fresh = 0');
+}
+
+/**
+ * Acrescenta itens de uma cópia de segurança; os que já existem ficam como estão. A base sem revisão
+ * faz cada um subir, e deixa vencer o que o servidor tiver de mais novo.
+ */
+export async function addItems(db: LocalDatabase, items: { kind: ItemKind; key: string; data: ItemData }[]): Promise<number> {
+  const states = await readStates(db, items);
+  const missing = [...new Map(items.map(item => [stateKey(item), item])).values()].filter(item => states.get(stateKey(item))!.local === null);
+  for (const kind of ITEM_KINDS) {
+    const rows = missing.filter(item => item.kind === kind);
+    if (!rows.length) continue;
+    await db.runAsync(WRITE[kind], [JSON.stringify(rows)]);
+    await db.runAsync(
+      `INSERT INTO item_base (kind, key, data) SELECT '${kind}', ${KEY}, ${dataSql(kind, field)} FROM json_each(?) WHERE true
+       ON CONFLICT(kind, key) DO UPDATE SET data = excluded.data, revision = NULL, updated_at = NULL, fresh = 0`, [JSON.stringify(rows)]);
+  }
+  await closeOlderWeeks(db);
+  return missing.length;
 }
 
 // ---------------------------------------------------------------- Duplicatas
@@ -228,13 +306,48 @@ async function readCandidates<T>(db: LocalDatabase, kind: 'reminder' | 'week', t
   return { fresh, unsent };
 }
 
+interface PlanRow {
+  reminder_key: string; dose: string | null; weekdays: number; since: string | null; ends_on: string | null; alarm: number;
+  stock: number | null; stock_at: string | null; units: number;
+}
+
+const defaultPlan = (key: string): PlanRow => ({
+  reminder_key: key, dose: null, weekdays: ALL_WEEKDAYS, since: null, ends_on: null, alarm: 1, stock: null, stock_at: null, units: 1,
+});
+
+/** Remédios como a varfarina têm doses diferentes conforme o dia: dose diferente, ou dias que não se cruzam, não é repetição. */
+function canMerge(local: PlanRow | undefined, remote: PlanRow | undefined): boolean {
+  const sameDose = !local?.dose || !remote?.dose || comparableName(local.dose) === comparableName(remote.dose);
+  return sameDose && ((local?.weekdays ?? ALL_WEEKDAYS) & (remote?.weekdays ?? ALL_WEEKDAYS)) !== 0;
+}
+
+/** Na dúvida, avisar: juntar não pode calar um dia, um alarme ou o fim de um tratamento mais longo. */
+function mergePlans(key: string, local: PlanRow, remote: PlanRow): PlanRow {
+  const stock = remote.stock === null && local.stock !== null ? local : remote;
+  return {
+    reminder_key: key, dose: remote.dose ?? local.dose, weekdays: local.weekdays | remote.weekdays,
+    since: local.since && remote.since ? (local.since < remote.since ? local.since : remote.since) : null,
+    ends_on: local.ends_on && remote.ends_on ? (local.ends_on > remote.ends_on ? local.ends_on : remote.ends_on) : null,
+    alarm: local.alarm || remote.alarm ? 1 : 0, stock: stock.stock, stock_at: stock.stock_at, units: stock.units,
+  };
+}
+
+async function writePlanRow(db: LocalDatabase, plan: PlanRow): Promise<void> {
+  await db.runAsync(
+    `INSERT OR REPLACE INTO reminder_plans (reminder_key, dose, weekdays, since, ends_on, alarm, stock, stock_at, units) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [plan.reminder_key, plan.dose, plan.weekdays, plan.since, plan.ends_on, plan.alarm, plan.stock, plan.stock_at, plan.units]);
+}
+
 /** O mesmo remédio no mesmo horário, criado em dois aparelhos antes de sincronizar, tocaria duas vezes. */
 async function mergeReminders(db: LocalDatabase): Promise<boolean> {
   const { fresh, unsent } = await readCandidates<ReminderRow>(db, 'reminder', 'medication_reminders');
+  if (!unsent.length) return false;
+  const plans = new Map((await db.getAllAsync<PlanRow>('SELECT * FROM reminder_plans')).map(plan => [plan.reminder_key, plan]));
   let merged = false;
   for (const local of unsent) {
+    const localPlan = plans.get(local.key);
     const remote = fresh.find(item => item.hour === local.hour && item.minute === local.minute
-      && comparableName(item.name) === comparableName(local.name));
+      && comparableName(item.name) === comparableName(local.name) && canMerge(localPlan, plans.get(item.key)));
     if (!remote) continue;
     merged = true;
     // O id mais antigo é o que já tem o aviso agendado e o que uma tela aberta conhece.
@@ -245,11 +358,20 @@ async function mergeReminders(db: LocalDatabase): Promise<boolean> {
     await db.runAsync('UPDATE medication_reminders SET key = ?, name = ?, hour = ?, minute = ?, enabled = ? WHERE id = ?',
       [remote.key, remote.name, remote.hour, remote.minute, remote.enabled, kept]);
     remote.id = kept;
-    await db.runAsync(
-      `INSERT INTO medication_doses (reminder_key, day, taken_at, name)
-       SELECT ?, day, taken_at, name FROM medication_doses WHERE reminder_key = ? ON CONFLICT(reminder_key, day) DO NOTHING`,
-      [remote.key, local.key]);
-    await db.runAsync('DELETE FROM medication_doses WHERE reminder_key = ?', [local.key]);
+    const remotePlan = plans.get(remote.key);
+    if (localPlan || remotePlan) {
+      const plan = mergePlans(remote.key, localPlan ?? defaultPlan(local.key), remotePlan ?? defaultPlan(remote.key));
+      await writePlanRow(db, plan);
+      plans.set(remote.key, plan);
+      await deletePlan(db, local.key);
+    }
+    for (const [table, columns] of [['medication_doses', 'taken_at, name'], ['medication_skips', 'skipped_at, name, reason']]) {
+      await db.runAsync(
+        `INSERT INTO ${table} (reminder_key, day, ${columns})
+         SELECT ?, day, ${columns} FROM ${table} WHERE reminder_key = ? ON CONFLICT(reminder_key, day) DO NOTHING`,
+        [remote.key, local.key]);
+      await db.runAsync(`DELETE FROM ${table} WHERE reminder_key = ?`, [local.key]);
+    }
     await markItemDeleted(db, 'reminder', local.key);
   }
   return merged;

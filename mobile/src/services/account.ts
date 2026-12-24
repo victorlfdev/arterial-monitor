@@ -2,11 +2,15 @@ import Constants from 'expo-constants';
 import { getServerUrl, isInsecureUrl, removeLegacyAccess } from '../constants/server';
 import { UserError, toUserError } from '../lib/errors';
 import type { Account } from '../types';
-import { readRegistry, withAccount, withGuest, writeRegistry } from './account-files';
-import { ApiError, loginWithGoogle, logout } from './api';
+import { readRegistry, withAccount, withGuest, withoutAccount, writeRegistry } from './account-files';
+import { ApiError, deleteAccount, loginWithGoogle, logout } from './api';
+import { clearBackupCopies } from './backup';
+import { explainServerError, requireSession } from './connection';
+import { setFamilyWatch } from './family-watch';
 import { requestGoogleLogin, signOutOfGoogle } from './google';
 import { activateFile, getFileAccount, summarizeFile, type FileSummary } from './localDB';
-import { cancelMedicationReminders } from './notifications';
+import { cancelAlerts } from './notifications';
+import { finishRemoval, planRemoval } from './pending-removal';
 import { clearSession, readSession, saveSession, type Session } from './session';
 
 function explain(error: unknown, email: string): UserError {
@@ -56,8 +60,8 @@ export async function enterAccount(session: Session, claimGuest: boolean): Promi
   const previous = await readSession().catch(() => null);
   const next = withAccount(registry, session.account, claimGuest);
   const changed = next.active !== registry.active;
-  // Os ids dos lembretes se repetem entre arquivos: os da outra pessoa precisam sair antes.
-  if (changed) await cancelMedicationReminders();
+  // Os avisos e as doses marcadas no alarme são de quem está saindo. O visitante que vira conta também muda de identidade neles.
+  if (changed || claimGuest) await cancelAlerts();
   await activateFile(next, async () => {
     await saveSession(session);
     try {
@@ -75,11 +79,57 @@ export async function enterAccount(session: Session, claimGuest: boolean): Promi
 export async function leaveAccount(): Promise<Session | null> {
   const session = await readSession().catch(() => null);
   const next = withGuest(await readRegistry());
-  await cancelMedicationReminders();
+  await cancelAlerts();
   await activateFile(next, () => writeRegistry(next));
+  await clearBackupCopies();
   // Se falhar, a sessão que sobrou não vale para o visitante e sai na próxima abertura.
   await clearSession().catch(() => {});
   return session;
+}
+
+/**
+ * Exclui a conta no servidor e, só depois que ele confirmar, o arquivo dela neste aparelho. Chame dentro
+ * de `exclusively`. Os dados do visitante e de outras contas não mudam.
+ */
+export async function eraseAccount(): Promise<void> {
+  const session = await requireSession();
+  const { id, email } = session.account;
+  try {
+    await deleteAccount(session, email);
+  } catch (error) {
+    // Sem resposta, ele pode ou não ter excluído: não se afirma nada, e aqui tudo continua.
+    if (error instanceof ApiError && error.kind === 'offline') {
+      throw new UserError('Não deu para confirmar a exclusão com o servidor. Confira a internet e tente de novo. Os dados continuam neste aparelho.');
+    }
+    throw explainServerError(error, 'Não foi possível excluir a conta. Tente de novo.');
+  }
+  try {
+    await removeLocal(id);
+  } catch (error) {
+    throw new UserError('A conta foi excluída do servidor, mas os dados ainda estão neste aparelho. Feche o app e abra de novo para terminar.', { cause: error });
+  }
+}
+
+/**
+ * Apaga só o que há neste aparelho. Para quem não consegue mais entrar: por exemplo, a resposta da exclusão
+ * se perdeu, e entrar de novo criaria outra conta, deixando este arquivo sem dono.
+ */
+export async function eraseFromDevice(): Promise<void> {
+  const account = await getFileAccount();
+  if (account) await removeLocal(account.id);
+}
+
+async function removeLocal(id: string): Promise<void> {
+  const registry = await readRegistry();
+  const next = withoutAccount(registry, id);
+  await planRemoval({ accountId: id, file: registry.accounts[id].file });
+  await cancelAlerts().catch(error => console.warn('Avisos da conta excluída não cancelados:', error));
+  await activateFile(next, () => writeRegistry(next));
+  await clearBackupCopies();
+  await clearSession().catch(() => {});
+  await setFamilyWatch(false).catch(() => {});
+  await finishRemoval().catch(error => console.warn('Arquivo da conta excluída não apagado; tenta de novo ao abrir:', error));
+  await signOutOfGoogle();
 }
 
 /** Em segundo plano: sem rede, a pessoa sai do mesmo jeito. */
@@ -96,6 +146,8 @@ export async function forgetLogin(session: Session | null): Promise<void> {
 /** Ao abrir o app: descarta o que sobrou de uma versão antiga ou de uma troca de conta interrompida. */
 export async function recoverSession(): Promise<void> {
   await removeLegacyAccess().catch(() => {});
+  await clearBackupCopies();
+  await finishRemoval().catch(error => console.warn('Exclusão anterior não terminada:', error));
   try {
     const session = await readSession();
     if (!session || session.account.id === (await getFileAccount())?.id) return;

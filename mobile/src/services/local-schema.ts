@@ -4,7 +4,7 @@ import { decodeEntities } from '../lib/htmlEntities';
 import type { Reading } from '../types';
 import { createClientId } from './client-id';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 type SqlValue = string | number | null;
 
@@ -208,6 +208,33 @@ async function migrateToV2(db: LocalDatabase): Promise<void> {
     CREATE UNIQUE INDEX idx_measurement_weeks_key ON measurement_weeks(key);`);
 }
 
+/** Planos dos lembretes, doses puladas e o que a pessoa contou sobre si. */
+async function migrateToV3(db: LocalDatabase): Promise<void> {
+  await db.execAsync(`
+    CREATE TABLE reminder_plans (
+      reminder_key TEXT PRIMARY KEY,
+      dose TEXT,
+      weekdays INTEGER NOT NULL,
+      since TEXT,
+      ends_on TEXT,
+      alarm INTEGER NOT NULL,
+      stock INTEGER,
+      stock_at TEXT,
+      units INTEGER NOT NULL
+    );
+    CREATE TABLE medication_skips (
+      reminder_key TEXT NOT NULL,
+      day TEXT NOT NULL,
+      name TEXT NOT NULL,
+      reason TEXT,
+      skipped_at TEXT NOT NULL,
+      PRIMARY KEY (reminder_key, day)
+    );
+    CREATE TABLE about (id INTEGER PRIMARY KEY CHECK (id = 1), birth_date TEXT, purpose TEXT, pregnant INTEGER);`);
+  // A versão anterior pulava os tipos que não conhecia e avançava o cursor: baixa tudo de novo.
+  await db.runAsync("UPDATE meta SET value = '0' WHERE key = 'items_cursor'");
+}
+
 /** Leva o banco local à versão atual, tudo ou nada. */
 export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   const [{ user_version: version }] = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
@@ -215,7 +242,8 @@ export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   await db.execAsync('BEGIN IMMEDIATE');
   try {
     if (version < 1) await migrateToV1(db);
-    await migrateToV2(db);
+    if (version < 2) await migrateToV2(db);
+    await migrateToV3(db);
     await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     await db.execAsync('COMMIT');
   } catch (error) {

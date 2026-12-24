@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mesmos valores de src/theme/colors.ts (lightColors). -->
+<resources>
+  <color name="alarme_label">#16191B</color>
+  <color name="alarme_secondary_label">#474D52</color>
+  <color name="alarme_background">#F3F6F6</color>
+  <color name="alarme_surface">#FFFFFF</color>
+  <color name="alarme_neutral">#E6ECEB</color>
+  <color name="alarme_accent">#0062CC</color>
+  <color name="alarme_on_accent">#FFFFFF</color>
+</resources>

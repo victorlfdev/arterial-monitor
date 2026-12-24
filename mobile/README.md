@@ -18,9 +18,13 @@ Leitura por foto e apps de saúde usam módulos nativos que o Expo Go não tem. 
 
 A versão web só sincroniza se a origem dela estiver em `CORS_ORIGINS` no servidor.
 
+### Versão de teste
+
+`APP_VARIANT=teste npx expo prebuild --platform android` gera o "PressãoViva Teste", que se instala ao lado do app real, com dados separados. O login do Google não funciona nele.
+
 ### Login com Google
 
-Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. Com conta, sincronizam medições, lembretes de remédio, doses, semanas guiadas, pausas e nome; os lembretes de medir são de cada aparelho. Só as medições sincronizam com um servidor anterior ao 2.1.0. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
+Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. Com conta, sincronizam medições, lembretes de remédio, doses, semanas guiadas, pausas, nome e dados da pessoa; os lembretes de medir são de cada aparelho. Planos dos lembretes, doses puladas, dados da pessoa e família exigem o servidor 2.2.0: atualize-o antes do app. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
 
 - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` é lida na compilação e é o ID do cliente do tipo **Web**, não o do Android.
 - O cliente do tipo Android precisa do pacote `com.pressaoarterial.app` e do SHA-1 do certificado que assina **este** APK. O de desenvolvimento e o de produção costumam ser diferentes. Um SHA-1 errado aparece como `DEVELOPER_ERROR`.
@@ -50,6 +54,7 @@ Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O
 | `src/store/useAppStore.ts` | Estado da interface e ações |
 | `src/services` | Contas, banco local, sync, notificações, app de saúde, foto, relatório |
 | `src/lib` | Regras puras: classificação, estatísticas, semana guiada, conquistas |
+| `modules/alarme` | Alarme em tela cheia e widget do Android, em Kotlin |
 | `src/theme` | Cores, tipografia e espaçamento |
 
 Regras de código em [AGENTS.md](AGENTS.md), visual em [DESIGN.md](DESIGN.md), produto em [PRODUCT.md](PRODUCT.md).

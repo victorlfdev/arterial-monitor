@@ -82,6 +82,14 @@ test('sintoma grave só alerta com pressão alterada', () => {
   expect(splitSymptoms(null)).toEqual({ symptoms: [], otherSymptoms: '' });
 });
 
+test('o que a pessoa contou sobre si nunca tira um alerta', () => {
+  for (const context of [{ age: 9 }, { pregnant: true }, { pregnant: null, age: null }]) {
+    expect(needsEmergencyNotice(85, 55, 'confusão', context)).toBe(true);
+    expect(needsEmergencyNotice(165, 95, 'visão turva', context)).toBe(true);
+    expect(needsEmergencyNotice(118, 76, 'visão turva', context)).toBe(false);
+  }
+});
+
 test('saudação e data por extenso', () => {
   expect(greeting(NOW, '')).toBe('Bom dia');
   expect(greeting(new Date(2026, 11, 22, 19), 'Ana')).toBe('Boa noite, Ana');

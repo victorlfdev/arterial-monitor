@@ -27,7 +27,7 @@ let ana;
 let bia;
 let scheduled;
 let permission;
-const alerts = () => [...scheduled.values()].map(({ identifier, trigger, content }) => [identifier, `${trigger.hour}:${trigger.minute}`, content.body.split('.')[0]]).sort();
+const alerts = () => [...scheduled.values()].map(({ identifier, trigger, content }) => [identifier.split('-')[0], `${trigger.hour}:${trigger.minute}`, content.body.split('.')[0]]).sort();
 let google;
 let appState;
 
@@ -38,7 +38,7 @@ const notifications = () => ({
   scheduleNotificationAsync: async request => { scheduled.set(request.identifier, request); },
   cancelScheduledNotificationAsync: async id => { scheduled.delete(id); },
   getAllScheduledNotificationsAsync: async () => [...scheduled.values()],
-  SchedulableTriggerInputTypes: { DAILY: 'daily' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
+  SchedulableTriggerInputTypes: { DAILY: 'daily', WEEKLY: 'weekly' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
 });
 
 function openApp(previous) {
@@ -158,7 +158,7 @@ describe('entrar', () => {
     await waitFor(() => server.sessions.size === 0);
     expect([app.session(), app.registry(), app.state().account]).toEqual([null, null, null]);
     expect(google.signOut).toHaveBeenCalled();
-    expect(alerts()).toEqual([['medication-1', '8:0', 'Losartana']]);
+    expect(alerts()).toEqual([['medication', '8:0', 'Losartana']]);
   });
 
   test('conta que já tem arquivo aqui: abre o dela, sem perguntar, e avisa do que há no visitante', async () => {
@@ -272,7 +272,7 @@ test('duas pessoas seguidas no mesmo aparelho: medições, remédios, nome e lem
   // O mesmo id local (1), em outro arquivo.
   await app.state().saveReminder({ name: 'Remédio da Bia', hour: 8, minute: 0, enabled: true });
   await app.state().fetchReadings();
-  expect(alerts()).toEqual([['medication-1', '8:0', 'Remédio da Bia']]);
+  expect(alerts()).toEqual([['medication', '8:0', 'Remédio da Bia']]);
   expect([stored(ana), stored(bia)]).toEqual([[111], [122]]);
   expect([ana.medications.includes('Remédio da Bia'), bia.medications.includes('Remédio da Ana')]).toEqual([false, false]);
 
@@ -280,7 +280,7 @@ test('duas pessoas seguidas no mesmo aparelho: medições, remédios, nome e lem
   await enter(app, ANA);
   expect([shown(app), app.state().profile.name]).toEqual([[111], 'Ana']);
   await waitFor(() => scheduled.size === 1);
-  expect(alerts()).toEqual([['medication-1', '8:0', 'Remédio da Ana']]);
+  expect(alerts()).toEqual([['medication', '8:0', 'Remédio da Ana']]);
   await app.state().fetchReadings();
   expect([stored(ana), stored(bia)]).toEqual([[111], [122]]);
   // Cada token só apareceu com as medições da própria pessoa.
@@ -296,11 +296,11 @@ describe('lembretes entre aparelhos da mesma conta', () => {
     const app = await start();
     await enter(app, ANA);
     await waitFor(() => scheduled.size === 1);
-    expect(alerts()).toEqual([['medication-1', '8:0', 'Losartana']]);
-    const request = scheduled.get('medication-1');
+    expect(alerts()).toEqual([['medication', '8:0', 'Losartana']]);
+    const request = [...scheduled.values()][0];
     await app.state().fetchReadings();
     await pause();
-    expect(scheduled.get('medication-1')).toBe(request);
+    expect([...scheduled.values()][0]).toBe(request);
 
     remote('Losartana', 9);
     ana.setItem('dose', `${KEY}|2020-01-01`, { name: 'Losartana', taken_at: '2020-01-01T12:00:00.000Z' });
@@ -329,10 +329,10 @@ describe('lembretes entre aparelhos da mesma conta', () => {
     remote('LOSARTANA', 8);
     const app = await start();
     await app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
-    await app.state().toggleDose(app.state().doses[0].id);
+    await app.state().markDose(app.state().doses[0].id, 'taken');
     await enter(app, ANA, async () => 'mine');
     await waitFor(() => alerts()[0]?.[2] === 'LOSARTANA');
-    expect(alerts()).toEqual([['medication-1', '8:0', 'LOSARTANA']]);
+    expect(alerts()).toEqual([['medication', '8:0', 'LOSARTANA']]);
     expect(app.state()).toMatchObject({ reminders: [{ id: 1 }], doses: [{ takenAt: expect.any(String) }], pendingCount: 0 });
     expect(ana.liveItems('dose').map(item => item.key)).toEqual([expect.stringContaining(KEY)]);
   });
@@ -353,7 +353,7 @@ describe('lembretes entre aparelhos da mesma conta', () => {
     expect(ana.liveItems('reminder')).toHaveLength(1);
     permission = true;
     await app.state().restoreReminders();
-    expect(alerts()).toEqual([['medication-1', '10:0', 'Losartana']]);
+    expect(alerts()).toEqual([['medication', '10:0', 'Losartana']]);
   });
 
   test('criar um lembrete no meio de um sync não perde o aviso', async () => {
@@ -377,7 +377,7 @@ describe('lembretes entre aparelhos da mesma conta', () => {
     ana.setItem('dose', `${KEY}|${doseDay(12, new Date())}`, { name: 'Losartana', taken_at: new Date().toISOString() });
     await app.sync.fullSync(); // O banco já sabe; a tela ainda não.
     expect(app.state().doses[0].takenAt).toBeNull();
-    await app.state().toggleDose(1);
+    await app.state().markDose(1, 'taken');
     expect(app.state().doses[0].takenAt).toEqual(expect.any(String));
     await app.state().fetchReadings();
     expect(ana.liveItems('dose')).toHaveLength(1);
@@ -388,7 +388,7 @@ describe('lembretes entre aparelhos da mesma conta', () => {
     await enter(app, ANA);
     serve({});
     await app.state().saveReminder({ name: 'Da Ana', hour: 8, minute: 0, enabled: true });
-    await app.state().toggleDose(1);
+    await app.state().markDose(1, 'taken');
     await app.state().setName('Ana');
     await app.state().startWeek();
     await app.state().togglePauseToday();
@@ -692,4 +692,58 @@ test('o código de acesso da versão antiga é apagado ao abrir', async () => {
   app.storage.set('@pressao_arterial_server_token', 'segredo');
   await app.state().init();
   expect(app.storage.has('@pressao_arterial_server_token')).toBe(false);
+});
+
+describe('excluir a conta', () => {
+  test('apaga no servidor e o arquivo daqui; o visitante e a outra conta não mudam', async () => {
+    const app = await start();
+    await add(app, 150);
+    await enter(app, BIA, async () => 'other');
+    await add(app, 122);
+    await waitFor(() => stored(bia).length === 1);
+    await app.state().signOut();
+    await enter(app, ANA, async () => 'other');
+    await add(app, 111);
+    await app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
+    const file = fileOf(app, ANA);
+    const owner = app.state().dataOwner;
+    await app.state().deleteAccount();
+    expect([server.people.has(ANA.email), app.files.has(file), fileOf(app, ANA), app.session(), scheduled.size]).toEqual([false, false, undefined, null, 0]);
+    expect(app.state()).toMatchObject({ account: null, accountWork: null, reminders: [] });
+    expect([shown(app), app.state().dataOwner > owner, app.rows(fileOf(app, BIA)).length]).toEqual([[150], true, 1]);
+    expect(app.storage.has('@pressaoviva_exclusao')).toBe(false);
+  });
+
+  test('sem rede, com a sessão vencida ou recusada pelo servidor: explica, e nada muda aqui', async () => {
+    const app = await start();
+    await enter(app, ANA);
+    await add(app, 111);
+    const fail = async message => {
+      await expect(app.state().deleteAccount()).rejects.toThrow(message);
+      expect([app.state().account, shown(app), app.state().accountWork]).toEqual([ANA, [111], null]);
+      await settled(app);
+    };
+    serve({});
+    await fail('Não deu para confirmar');
+    serve({ [url]: server });
+    server.before = ({ path }) => (path === '/api/account' ? { status: 404, body: { success: false, error: 'Endereço não encontrado.' } } : null);
+    await fail('servidor é antigo');
+    server.before = null;
+    server.sessions.clear();
+    await fail('Entre de novo');
+  });
+
+  test('fechado antes de apagar o arquivo, termina na próxima abertura', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let app = await start();
+    await enter(app, ANA);
+    await add(app, 111);
+    const file = fileOf(app, ANA);
+    app.failDelete = true;
+    await app.state().deleteAccount();
+    expect([app.state().account, app.files.has(file)]).toEqual([null, true]);
+    app = await start(app);
+    expect([app.files.has(file), app.state().account, app.storage.has('@pressaoviva_exclusao')]).toEqual([false, null, false]);
+    warn.mockRestore();
+  });
 });

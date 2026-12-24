@@ -55,6 +55,12 @@ describe('relatório', () => {
     expect(print.printToFileAsync.mock.calls[0][0].margins.left).toBeGreaterThan(30);
     await shareReport({ week: { started_on: '2020-01-01', ended_on: null } });
     expect(print.printToFileAsync.mock.calls[1][0].html).toContain('177/81');
+    const { id } = await device.local.saveReminder({ name: 'Losartana', hour: 0, minute: 0, enabled: true });
+    await device.local.markDose(id, 'taken', new Date());
+    await shareReport({ days: 7 });
+    expect(print.printToFileAsync.mock.lastCall[0].html).not.toContain('Doses marcadas');
+    await shareReport({ days: 7, includeDoses: true });
+    expect(print.printToFileAsync.mock.lastCall[0].html).toContain('Doses marcadas');
     sharing.isAvailableAsync.mockResolvedValue(false);
     await shareReport({ days: 7 });
     expect(print.printAsync).toHaveBeenCalledWith({ uri: 'file:///r.pdf' });

@@ -19,7 +19,8 @@ async function view({ local }, now = NOW) {
   const strip = ({ id, ...rest }) => rest;
   return {
     doses: (await local.getDoses(now)).map(strip), taken: await local.getDosesTaken(), weeks: (await local.getWeeks()).map(strip),
-    pauses: await local.getStreakPauses(), name: await local.getProfileName(),
+    pauses: await local.getStreakPauses(), name: await local.getProfileName(), about: await local.getAbout(),
+    reminders: (await local.getReminders()).map(strip), marks: await local.getDoseMarks(),
   };
 }
 async function expectSame(...devices) {
@@ -66,7 +67,7 @@ describe('migração 1 para 2', () => {
 
   test('nada do que a pessoa vê muda, nem os ids que identificam os avisos', async () => {
     const { local, database, rows } = openDevice(version1());
-    expect(await local.getReminders()).toEqual([
+    expect((await local.getReminders()).map(({ key, plan, ...rest }) => rest)).toEqual([
       { id: 2, name: 'Losartana', hour: 8, minute: 0, enabled: true }, { id: 5, name: 'Ácido "X" \\ 5 mg', hour: 23, minute: 30, enabled: false },
     ]);
     expect((await local.getDoses(NOW)).map(dose => [dose.id, dose.takenAt])).toEqual([[2, '2026-12-22T11:05:00.000Z'], [5, null]]);
@@ -122,7 +123,7 @@ describe('dois aparelhos', () => {
     const [a, b] = [openDevice(), openDevice()];
     const { id } = await remind(a);
     const other = await remind(a, { name: 'Metformina', hour: 20 });
-    await a.local.setDose(id, true, NOW);
+    await a.local.markDose(id, 'taken', NOW);
     await a.local.insertWeek('2026-12-20');
     await a.local.setStreakPause('2026-12-22', true);
     await a.local.setProfileName('Ana');
@@ -132,7 +133,7 @@ describe('dois aparelhos', () => {
     });
     const [onB] = await b.local.getReminders();
     await b.local.saveReminder({ id: onB.id, hour: 9, enabled: false });
-    await b.local.setDose(onB.id, false, NOW);
+    await b.local.markDose(onB.id, null, NOW);
     await b.local.closeWeek((await b.local.getWeeks())[0].id, '2026-12-22');
     await b.local.setStreakPause('2026-12-22', false);
     await b.local.setProfileName('');
@@ -141,7 +142,7 @@ describe('dois aparelhos', () => {
       doses: [{ name: 'Losartana', hour: 9, enabled: false, takenAt: null }, {}], taken: 0, weeks: [{ ended_on: '2026-12-22' }], pauses: [], name: '',
     });
     expect((await a.local.getReminders())[0].id).toBe(id);
-    await a.local.setDose(other.id, true, NOW);
+    await a.local.markDose(other.id, 'taken', NOW);
     await a.local.deleteReminder(other.id);
     await sync(a, b);
     // A dose de um lembrete excluído continua contando, também no outro aparelho.
@@ -178,10 +179,10 @@ describe('dois aparelhos', () => {
     const [a, b] = [openDevice(), openDevice()];
     const { id } = await remind(a);
     await sync(a, b);
-    await a.local.setDose(id, true, NOW);
+    await a.local.markDose(id, 'taken', NOW);
     await sync(a, b);
     const [onB] = await b.local.getReminders();
-    await b.local.setDose(onB.id, true, new Date(NOW.getTime() + 60_000));
+    await b.local.markDose(onB.id, 'taken', new Date(NOW.getTime() + 60_000));
     expect(await b.local.getPendingCount()).toBe(0);
     await sync(b, a);
     expect((await expectSame(a, b)).doses[0].takenAt).toBe(NOW.toISOString());
@@ -199,10 +200,17 @@ describe('dois aparelhos', () => {
       const action = random(9);
       if (!id || action === 0) await remind({ local }, { name: `R${random(3)}`, hour: 8 + random(3) });
       else if (action === 1) await local.saveReminder({ id, hour: random(24), enabled: !!random(2) });
-      else if (action === 2) await local.setDose(id, !!random(2), new Date(`${day}T12:00:00`));
+      else if (action === 2) await local.markDose(id, random(2) ? 'taken' : null, new Date(`${day}T12:00:00`));
       else if (action === 3) await local.setStreakPause(day, !!random(2));
       else if (action === 4) await local.setProfileName(`N${random(4)}`);
-      else if (action === 5) { if (random(2)) await local.deleteReminder(id); }
+      else if (action === 5) {
+        const choice = random(5);
+        if (choice === 0) await local.deleteReminder(id);
+        else if (choice === 1) await local.saveReminder({ id, plan: { weekdays: 1 + random(127), dose: random(2) ? 'meio' : null } });
+        else if (choice === 2) await local.saveReminder({ id, plan: { stock: random(30), alarm: !!random(2) } });
+        else if (choice === 3) await local.markDose(id, 'skipped', new Date(`${day}T13:00:00`), random(2) ? 'Enjoo' : null);
+        else await local.setAbout({ pregnant: [null, true, false][random(3)] });
+      }
       else if (action === 6) {
         const open = (await local.getWeeks()).find(week => !week.ended_on);
         if (open) await local.closeWeek(open.id, day);
@@ -222,7 +230,10 @@ describe('dois aparelhos', () => {
     expect(weeks.filter(week => !week.ended_on).length).toBeLessThanOrEqual(1);
     const doses = await devices[0].local.getDosesTaken();
     expect(server.liveItems('dose')).toHaveLength(doses);
-    expect(server.liveItems('reminder')).toHaveLength((await devices[0].local.getReminders()).length);
+    const reminders = await devices[0].local.getReminders();
+    expect(server.liveItems('reminder')).toHaveLength(reminders.length);
+    // Nenhum plano sobra sem lembrete.
+    expect(server.liveItems('plan').every(plan => reminders.some(({ key }) => key === plan.key))).toBe(true);
   });
 });
 
@@ -233,8 +244,8 @@ describe('duplicatas criadas antes de sincronizar', () => {
     const onA = await remind(a, { name: 'Ácido fólico' });
     const onB = await remind(b, { name: ' ACIDO  FOLICO' });
     await remind(b, { name: 'Ácido fólico', hour: 20 });
-    await a.local.setDose(onA.id, true, new Date(2026, 11, 20, 9));
-    await b.local.setDose(onB.id, true, new Date(2026, 11, 21, 9));
+    await a.local.markDose(onA.id, 'taken', new Date(2026, 11, 20, 9));
+    await b.local.markDose(onB.id, 'taken', new Date(2026, 11, 21, 9));
     for (const name of order) await sync(devices[name]);
     const { doses, taken } = await expectSame(a, b);
     expect(doses.map(dose => dose.hour)).toEqual([8, 20]);
@@ -246,8 +257,8 @@ describe('duplicatas criadas antes de sincronizar', () => {
 
   test('a mesma dose marcada nos dois conta uma vez, e juntar não cala um aviso ligado', async () => {
     const [a, b] = [openDevice(), openDevice()];
-    await a.local.setDose((await remind(a, { enabled: false })).id, true, NOW);
-    await b.local.setDose((await remind(b)).id, true, new Date(NOW.getTime() + 60_000));
+    await a.local.markDose((await remind(a, { enabled: false })).id, 'taken', NOW);
+    await b.local.markDose((await remind(b)).id, 'taken', new Date(NOW.getTime() + 60_000));
     await sync(a, b, a);
     expect(await expectSame(a, b)).toMatchObject({ taken: 1, doses: [{ enabled: true, takenAt: NOW.toISOString() }] });
   });
@@ -304,13 +315,13 @@ describe('interrupções', () => {
     const a = openDevice();
     const one = await remind(a, { name: 'R1' });
     const two = await remind(a, { name: 'R2' });
-    await a.local.setDose(one.id, true, NOW);
+    await a.local.markDose(one.id, 'taken', NOW);
     server.after = async ({ method }) => {
       if (method !== 'POST') return;
       server.after = null;
       await a.local.saveReminder({ id: one.id, hour: 10 });
       await a.local.deleteReminder(two.id);
-      await a.local.setDose(one.id, false, NOW);
+      await a.local.markDose(one.id, null, NOW);
     };
     await sync(a);
     expect(server.liveItems('reminder').map(item => item.data)).toEqual([{ name: 'R1', hour: 10, minute: 0, enabled: true }]);
@@ -321,11 +332,11 @@ describe('interrupções', () => {
     const a = openDevice();
     const one = await remind(a, { name: 'R1' });
     const two = await remind(a, { name: 'R2' });
-    await a.local.setDose(one.id, true, NOW);
+    await a.local.markDose(one.id, 'taken', NOW);
     server.after = ({ method }) => { if (method === 'POST') { server.after = null; throw new TypeError('Network request failed'); } };
     expect((await a.sync.fullSync()).status).toBe('offline');
     expect(server.liveItems('dose')).toHaveLength(1);
-    await a.local.setDose(one.id, false, NOW);
+    await a.local.markDose(one.id, null, NOW);
     await a.local.deleteReminder(two.id);
     const again = openDevice(a.database);
     await sync(again);
@@ -396,7 +407,7 @@ describe('servidor', () => {
     const backup = server.snapshot();
     await later();
     await a.local.saveReminder({ id, hour: 10 });
-    await a.local.setDose(id, true, NOW);
+    await a.local.markDose(id, 'taken', NOW);
     await a.local.setProfileName('');
     await sync(a, b);
     const before = await expectSame(a, b);
@@ -406,12 +417,43 @@ describe('servidor', () => {
     expect(server.liveItems('reminder')[0].data.hour).toBe(10);
   });
 
+  test('restaurar uma cópia traz de volta o que foi excluído depois dela, também no servidor', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a);
+    await a.local.markDose(id, 'taken', NOW);
+    await sync(a);
+    const copy = await a.local.exportData();
+    await later();
+    await a.local.deleteReminder(id);
+    await sync(a);
+    expect(server.liveItems('reminder')).toHaveLength(0);
+    await b.local.importData(copy);
+    await sync(b, b, a);
+    expect([server.liveItems('reminder').length, server.liveItems('plan').length, server.liveItems('dose').length]).toEqual([1, 1, 1]);
+    await expectSame(a, b);
+  });
+
+  test('medição restaurada enquanto a exclusão dela está sendo enviada não se perde', async () => {
+    const a = openDevice();
+    const { id } = await a.local.saveReading({ systolic: 120, diastolic: 80 });
+    await sync(a);
+    const copy = await a.local.exportData();
+    await a.local.deleteReading(id);
+    server.before = async ({ method }) => {
+      if (method !== 'POST') return;
+      server.before = null;
+      await a.local.importData(copy);
+    };
+    await sync(a, a);
+    expect([(await a.local.exportData()).readings.length, server.live().length, await a.local.getPendingCount()]).toEqual([1, 1, 0]);
+  });
+
   test('banco trocado, inclusive entre baixar e enviar: reenvia tudo uma vez', async () => {
     const a = openDevice();
     await a.local.saveReading({ systolic: 120, diastolic: 80 });
     const { id } = await remind(a);
     await sync(a);
-    await a.local.setDose(id, true, NOW);
+    await a.local.markDose(id, 'taken', NOW);
     server.before = ({ method }) => {
       if (method !== 'POST') return;
       server.before = null;
@@ -454,3 +496,142 @@ test('5 mil doses: contar o que falta e sincronizar em tempo aceitável', async 
   expect(await b.local.getDosesTaken()).toBe(5000);
   expect([upload < 15_000, count < 200, download < 5000]).toEqual([true, true, true]);
 }, 40_000);
+
+describe('planos, pulos e dados da pessoa', () => {
+  const plan = { dose: '1 comprimido', weekdays: 42, endsOn: '2027-01-10', alarm: false, stock: 30, units: 2 };
+  const [KEY] = ['33333333-3333-4333-8333-333333333333'];
+
+  /** Um banco como o app 2.1.1 deixa: já sincronizado, com o cursor à frente dos tipos que ele pulou. */
+  function version2(database) {
+    database.exec(`DROP TABLE reminder_plans; DROP TABLE medication_skips; DROP TABLE about;
+      DELETE FROM item_base WHERE kind IN ('plan', 'skip', 'about'); PRAGMA user_version = 2`);
+    return database;
+  }
+
+  test('migração 2 para 3: nada se perde, o lembrete antigo ganha o padrão, e o que o app antigo pulou é baixado', async () => {
+    const old = openDevice();
+    const { id, key } = await remind(old);
+    await old.local.markDose(id, 'taken', NOW);
+    await old.local.setProfileName('Ana');
+    await sync(old);
+    server.setItem('about', 'about', { birth_date: '1990-01-02', purpose: null, pregnant: null });
+    server.setItem('skip', `${key}|2026-12-21`, { name: 'Losartana', reason: 'Enjoo', skipped_at: '2026-12-21T12:00:00.000Z' });
+    server.items.delete(`plan:${key}`);
+    old.database.exec(`UPDATE meta SET value = '${server.revision}' WHERE key = 'items_cursor'`);
+    const device = openDevice(version2(old.database));
+    expect(await device.local.getReminders()).toEqual([{
+      id, key, name: 'Losartana', hour: 8, minute: 0, enabled: true,
+      plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 },
+    }]);
+    expect([await device.local.getDosesTaken(), await device.local.getProfileName(), await device.local.getPendingCount()]).toEqual([1, 'Ana', 0]);
+    server.requests = [];
+    await sync(device);
+    expect(await device.local.getAbout()).toEqual({ birthDate: '1990-01-02', purpose: null, pregnant: null });
+    expect((await device.local.getDoseMarks()).map(({ status, reason }) => [status, reason])).toEqual([['skipped', 'Enjoo'], ['taken', null]]);
+    expect(server.count('POST', '/api/items')).toBe(0);
+    // Mexer só na hora não inventa um plano; mexer no plano cria.
+    await device.local.saveReminder({ id, hour: 9 });
+    await sync(device);
+    expect(server.liveItems('plan')).toEqual([]);
+    await device.local.saveReminder({ id, plan: { dose: 'meio' } });
+    await sync(device);
+    expect(server.liveItems('plan').map(item => item.data)).toEqual([
+      { dose: 'meio', weekdays: 127, since: null, ends_on: null, alarm: true, stock: null, stock_at: null, units: 1 }]);
+  });
+
+  test('chegam ao outro aparelho, mudam e somem; a dose desconta o estoque nos dois', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id, key, plan: saved } = await a.local.saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true, plan }, new Date(2026, 11, 1, 7));
+    await a.local.markDose(id, 'skipped', new Date(2026, 11, 21, 9), 'Enjoo');
+    await a.local.setAbout({ birthDate: '1990-01-02', purpose: 'medication', pregnant: true });
+    await sync(a, b);
+    expect(await expectSame(a, b)).toMatchObject({
+      reminders: [{ plan: { ...plan, since: '2026-12-01', stockAt: saved.stockAt } }], marks: [{ status: 'skipped', reason: 'Enjoo' }], about: { pregnant: true },
+    });
+    expect(Object.keys(server.liveItems('plan')[0].data)).toEqual(['dose', 'weekdays', 'since', 'ends_on', 'alarm', 'stock', 'stock_at', 'units']);
+    const [onB] = await b.local.getReminders();
+    await b.local.markDose(onB.id, 'taken', new Date(2026, 11, 21, 10));
+    await sync(b, a);
+    expect(await a.local.getDoseMarks()).toEqual([expect.objectContaining({ reminderKey: key, status: 'taken' })]);
+    expect((await a.local.getDoses(new Date(2026, 11, 21, 12)))[0].left).toBe(28);
+    expect(server.liveItems('skip')).toEqual([]);
+    await b.local.deleteReminder(onB.id);
+    await sync(b, a);
+    expect([server.liveItems('reminder'), server.liveItems('plan'), (await expectSame(a, b)).marks.length]).toEqual([[], [], 1]);
+  });
+
+  test('tomada em um aparelho e pulada no outro: vale a tomada nos dois', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a);
+    await sync(a, b);
+    await a.local.markDose(id, 'taken', NOW);
+    await b.local.markDose((await b.local.getReminders())[0].id, 'skipped', NOW, 'Acabou');
+    await sync(a, b, a);
+    expect((await expectSame(a, b)).marks).toEqual([expect.objectContaining({ status: 'taken' })]);
+    await a.local.markDose(id, null, NOW);
+    await sync(a, b);
+    expect((await expectSame(a, b)).marks).toEqual([]);
+  });
+
+  test('lembrete editado aqui e excluído lá volta com o plano; excluído por um app antigo leva o plano', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id, key } = await remind(a, { plan });
+    await sync(a, b);
+    await a.local.deleteReminder(id);
+    await b.local.saveReminder({ id: (await b.local.getReminders())[0].id, hour: 10 });
+    await sync(a, b, a);
+    expect((await expectSame(a, b)).reminders).toEqual([expect.objectContaining({ hour: 10, plan: expect.objectContaining({ weekdays: 42 }) })]);
+    server.setItem('reminder', key, null);
+    await sync(a, b);
+    expect([(await expectSame(a, b)).reminders, server.liveItems('plan')]).toEqual([[], []]);
+  });
+
+  test('unir repetidos leva plano e pulos, e não cala dia nem alarme', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await remind(a, { plan: { weekdays: 0b0111110, alarm: false, endsOn: '2027-01-10' } });
+    const onB = await remind(b, { name: 'losartana', plan: { dose: 'meio', weekdays: 0b1000010, stock: 12 } });
+    await b.local.markDose(onB.id, 'skipped', new Date(2026, 11, 21, 9), 'Enjoo');
+    await sync(a, b, a);
+    const { reminders, marks } = await expectSame(a, b);
+    expect(reminders).toEqual([expect.objectContaining({
+      name: 'Losartana', plan: expect.objectContaining({ dose: 'meio', weekdays: 0b1111110, alarm: true, endsOn: null, stock: 12 }),
+    })]);
+    expect(marks).toEqual([expect.objectContaining({ status: 'skipped', reason: 'Enjoo', reminderKey: reminders[0].key })]);
+    expect([server.liveItems('reminder').length, server.liveItems('plan').length, server.liveItems('skip').length]).toEqual([1, 1, 1]);
+  });
+
+  test('mesma hora com dose diferente, ou em dias que não se cruzam, não é repetição', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await remind(a, { name: 'Varfarina', plan: { dose: '1 comprimido', weekdays: 0b0101010 } });
+    await remind(b, { name: 'Varfarina', plan: { dose: 'meio', weekdays: 0b0101010 } });
+    await remind(b, { name: 'Varfarina', plan: { dose: '1 comprimido', weekdays: 0b1010101 } });
+    await sync(a, b, a);
+    expect((await expectSame(a, b)).reminders).toHaveLength(3);
+  });
+
+  test('servidor antigo recusa só os tipos novos, sem erro, e eles sobem quando ele for atualizado', async () => {
+    server.knowsPlans = false;
+    const a = openDevice();
+    const { id } = await remind(a, { plan });
+    await a.local.markDose(id, 'skipped', NOW);
+    await a.local.setAbout({ pregnant: false });
+    await a.local.setProfileName('Ana');
+    expect(await a.sync.fullSync()).toMatchObject({ status: 'ok', message: null, rejected: 0 });
+    expect([server.liveItems('reminder').length, server.liveItems('profile').length]).toEqual([1, 1]);
+    server.knowsPlans = true;
+    await sync(a);
+    expect([server.liveItems('plan').length, server.liveItems('skip').length, server.liveItems('about').length, await a.local.getPendingCount()]).toEqual([1, 1, 1, 0]);
+  });
+
+  test.each([
+    ['plan', KEY, { dose: null, weekdays: 0, since: null, ends_on: null, alarm: true, stock: null, stock_at: null, units: 1 }],
+    ['plan', KEY, { dose: null, weekdays: 1, since: null, ends_on: null, alarm: true, stock: 3, stock_at: null, units: 1 }],
+    ['skip', `${KEY}|2026-02-30`, { name: 'X', reason: null, skipped_at: '2026-12-21T12:00:00.000Z' }],
+    ['about', 'about', { birth_date: 'ontem', purpose: null, pregnant: null }],
+  ])('%s malformado do servidor não entra', async (kind, key, data) => {
+    const a = openDevice();
+    server.setItem(kind, key, data);
+    expect((await a.sync.fullSync()).status).toBe('error');
+    expect([await a.local.getDoseMarks(), await a.local.getAbout()]).toEqual([[], { birthDate: null, purpose: null, pregnant: null }]);
+  });
+});

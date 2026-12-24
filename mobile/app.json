@@ -2,7 +2,7 @@
   "expo": {
     "name": "PressãoViva",
     "slug": "pressao-arterial",
-    "version": "2.1.1",
+    "version": "2.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
@@ -16,7 +16,7 @@
         "backgroundColor": "#2EC4B6"
       },
       "package": "com.pressaoarterial.app",
-      "versionCode": 3,
+      "versionCode": 4,
       "permissions": [
         "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.USE_EXACT_ALARM",
@@ -59,7 +59,14 @@
           "background": false
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "O PressãoViva usa o Face ID para abrir o app quando você liga o bloqueio."
+        }
+      ],
+      "expo-background-task"
     ],
     "scheme": "pressaoarterial",
     "ios": {

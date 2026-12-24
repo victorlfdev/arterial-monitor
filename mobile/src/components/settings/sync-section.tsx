@@ -7,6 +7,7 @@ import { SyncStatus } from "@/components/ui/sync-status";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
 import { AccountBlock } from "./account-block";
+import { DeleteAccount } from "./delete-account";
 import { formatWhen, plural } from "./format";
 import { LinkRow } from "./link-row";
 import { ServerSettings } from "./server-settings";
@@ -22,6 +23,7 @@ export function SyncSection() {
   const readings = useAppStore(state => state.readings);
   const fetchReadings = useAppStore(state => state.fetchReadings);
   const [serverOpen, setServerOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const rejected = useMemo(() => readings.filter(reading => reading.sync_error), [readings]);
   const last = formatWhen(lastSync);
@@ -67,6 +69,10 @@ export function SyncSection() {
         onPress={() => setServerOpen(open => !open)}
       />
       {serverOpen && <ServerSettings />}
+      {account && (
+        <LinkRow quiet title="Excluir conta" detail="Apaga seus dados do servidor e deste aparelho." expanded={deleteOpen} onPress={() => setDeleteOpen(open => !open)} />
+      )}
+      {account && deleteOpen && <DeleteAccount key={account.id} account={account} />}
     </Section>
   );
 }

@@ -43,9 +43,8 @@ beforeEach(() => {
   url = `http://servidor-${++testNumber}`;
   serve({ [url]: server });
   notifications = {
-    configureNotifications: jest.fn(async () => {}), restoreMedicationReminders: jest.fn(async () => {}),
-    getReminderState: jest.fn(async () => ({ morning: false, evening: false, permission: true })),
-    scheduleMedicationReminder: jest.fn(async () => {}), cancelMedicationReminders: jest.fn(async () => {}), cancelMedicationReminder: jest.fn(async () => {}),
+    configureNotifications: jest.fn(async () => {}), requirePermission: jest.fn(async () => {}),
+    updateAlerts: jest.fn(async () => {}), cancelAlerts: jest.fn(async () => {}), watchAlarm: jest.fn(),
   };
 });
 afterEach(() => { global.fetch = originalFetch; jest.useRealTimers(); });
@@ -142,7 +141,7 @@ test('na virada do dia a sequência, as doses e o dia são refeitos sem mediçã
   await app.state().init();
   await app.state().addReading({ systolic: 120, diastolic: 80, created_at: new Date(2026, 9, 27, 9).toISOString() });
   await app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
-  await app.state().toggleDose(app.state().reminders[0].id);
+  await app.state().markDose(app.state().reminders[0].id, 'taken');
   const before = app.state();
   expect(before).toMatchObject({ today: '2026-10-28', dosesTaken: 1, doses: [{ takenAt: expect.any(String) }] });
   expect(readingStreaks(before.readings).current).toBe(1);
@@ -160,16 +159,15 @@ test('na virada do dia a sequência, as doses e o dia são refeitos sem mediçã
 test('lembrete que não pôde ser agendado não fica salvo, nem perde o anterior', async () => {
   const app = openApp();
   await app.state().init();
-  notifications.scheduleMedicationReminder.mockRejectedValueOnce(new Error('denied'));
+  notifications.updateAlerts.mockRejectedValueOnce(new Error('denied'));
   await expect(app.state().saveReminder({ name: 'X', hour: 8, minute: 0, enabled: true })).rejects.toThrow('Não foi possível salvar o lembrete');
   expect(await app.local.getReminders()).toEqual([]);
   await app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true });
   const [saved] = app.state().reminders;
-  notifications.scheduleMedicationReminder.mockRejectedValueOnce(new Error('denied'));
+  notifications.updateAlerts.mockRejectedValueOnce(new Error('denied'));
   await expect(app.state().saveReminder({ ...saved, hour: 9 })).rejects.toThrow();
   expect(await app.local.getReminders()).toEqual([saved]);
   await app.state().deleteReminder(saved.id);
-  expect(notifications.cancelMedicationReminder).toHaveBeenCalledWith(saved.id);
   expect(app.state().doses).toEqual([]);
 });
 
@@ -193,4 +191,122 @@ test('Retry-After agenda a nova tentativa sozinho', async () => {
   server.before = null;
   await new Promise(resolve => setTimeout(resolve, 1700));
   await waitFor(() => app.state().syncStatus === 'ok');
+});
+
+describe('primeira abertura', () => {
+  const guest = previous => {
+    const device = openDevice(undefined, { previous, url, guest: true });
+    jest.doMock('../../services/notifications', () => notifications);
+    jest.spyOn(require('react-native').AppState, 'addEventListener').mockReturnValue({ remove() {} });
+    device.store = require('../useAppStore').default;
+    device.state = () => device.store.getState();
+    return device;
+  };
+
+  test('aparece em aparelho novo, não some enquanto a pessoa a preenche, e termina uma vez', async () => {
+    let app = guest();
+    expect(app.state().onboarded).toBeNull();
+    await app.state().init();
+    expect(app.state().onboarded).toBe(false);
+    await app.state().setAbout({ birthDate: '1990-01-02', purpose: 'pressure' });
+    await app.state().setAbout({ pregnant: false });
+    await app.state().setName('Ana');
+    expect(app.state()).toMatchObject({ onboarded: false, about: { birthDate: '1990-01-02', purpose: 'pressure', pregnant: false } });
+    await expect(app.state().setAbout({ birthDate: '2999-01-01' })).rejects.toThrow('Data de nascimento inválida');
+    await app.state().finishOnboarding();
+    app = guest(app);
+    await app.state().init();
+    expect(app.state()).toMatchObject({ onboarded: true, about: { purpose: 'pressure' } });
+  });
+
+  test('quem já usava o app não a vê', async () => {
+    const withReading = guest();
+    await withReading.local.saveReading({ systolic: 120, diastolic: 80 });
+    await withReading.state().init();
+    expect(withReading.state().onboarded).toBe(true);
+    const withAccount = openApp();
+    await withAccount.state().init();
+    expect(withAccount.state().onboarded).toBe(true);
+  });
+});
+
+test('cada mudança que decide o que toca atualiza os avisos', async () => {
+  const app = openApp();
+  await app.state().init();
+  await settled(app);
+  await waitFor(() => notifications.updateAlerts.mock.calls.length >= 2);
+  const updates = async task => {
+    notifications.updateAlerts.mockClear();
+    await task();
+    await waitFor(() => notifications.updateAlerts.mock.calls.length > 0);
+  };
+  await updates(() => app.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: { dose: 'meio' } }));
+  const [{ id }] = app.state().reminders;
+  await updates(() => app.state().markDose(id, 'skipped', 'Enjoo'));
+  expect(app.state().doses[0]).toMatchObject({ skipReason: 'Enjoo', takenAt: null, left: null });
+  expect(await app.state().loadDoseMarks()).toEqual([expect.objectContaining({ status: 'skipped', reason: 'Enjoo' })]);
+  await updates(() => app.state().addReading({ systolic: 120, diastolic: 80 }));
+  await updates(() => app.state().deleteReminder(id));
+});
+
+test('cópia: leva tudo a outro aparelho, sem repetir nem sobrescrever, e sobe', async () => {
+  const a = openApp();
+  await a.state().addReading({ systolic: 120, diastolic: 80, notes: 'cópia "1"' });
+  await a.state().saveReminder({ name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: { dose: 'meio', stock: 9 } });
+  await a.state().markDose(1, 'taken');
+  await a.state().setAbout({ pregnant: false });
+  await a.state().addMedication('Captopril');
+  const content = await require('../../services/backup').createBackup();
+  expect(JSON.parse(content)).toMatchObject({ app: 'pressaoviva', format: 1, exported_at: expect.any(String), data: { readings: [{ systolic: 120 }], medications: ['Captopril'] } });
+  expect(await a.state().restoreFromBackup(content)).toEqual({ readings: 0, items: 0 });
+
+  server = new FakeServer();
+  serve({ [url]: server });
+  const b = openApp();
+  await b.state().init();
+  expect(await b.state().restoreFromBackup(content)).toEqual({ readings: 1, items: 4 });
+  expect(b.state()).toMatchObject({
+    readings: [{ systolic: 120, notes: 'cópia "1"' }], reminders: [{ plan: { dose: 'meio', stock: 9 } }], doses: [{ takenAt: expect.any(String), left: 8 }],
+    about: { pregnant: false }, medications: expect.arrayContaining(['Captopril']),
+  });
+  await waitFor(() => server.live().length === 1 && server.liveItems('plan').length === 1 && b.state().pendingCount === 0);
+  await b.state().updateReading(b.state().readings[0].id, { systolic: 150 });
+  expect(await b.state().restoreFromBackup(content)).toEqual({ readings: 0, items: 0 });
+  expect(b.state().readings[0].systolic).toBe(150);
+});
+
+test('cópia: traz de volta uma medição excluída, até no servidor, mas não desfaz a correção que ele tem', async () => {
+  const app = openApp();
+  await app.state().init();
+  const deleted = await app.state().addReading({ systolic: 111, diastolic: 70 });
+  await app.state().addReading({ systolic: 122, diastolic: 70 });
+  await app.state().fetchReadings();
+  const content = await require('../../services/backup').createBackup();
+  await app.state().deleteReading(deleted);
+  await app.state().fetchReadings();
+  server.edit(server.rows.find(row => row.systolic === 122).client_id, { systolic: 133 });
+  expect(await app.state().restoreFromBackup(content)).toEqual({ readings: 1, items: 0 });
+  await app.state().fetchReadings();
+  expect(server.live().map(row => row.systolic).sort()).toEqual([111, 133]);
+
+  const fresh = openApp();
+  await fresh.state().restoreFromBackup(content);
+  await fresh.state().fetchReadings();
+  expect(fresh.state().readings.map(reading => reading.systolic).sort()).toEqual([111, 133]);
+});
+
+test('cópia: arquivo errado explica e não muda nada; linhas ruins ficam de fora', async () => {
+  const app = openApp();
+  await app.state().init();
+  const file = (data, extra) => JSON.stringify({ app: 'pressaoviva', format: 1, data, ...extra });
+  const good = { client_id: 'x', systolic: 120, diastolic: 80, created_at: '2026-01-01T10:00:00.000Z' };
+  for (const [content, message] of [
+    ['oi', 'não é uma cópia'], ['{}', 'não é uma cópia'], ['null', 'não é uma cópia'], [file({ readings: [], items: [] }, { format: 2 }), 'versão mais nova'],
+    [file({ readings: 1 }), 'danificada'], [file({ readings: [{ ...good, systolic: '120' }], items: [] }), 'danificada'],
+  ]) await expect(app.state().restoreFromBackup(content)).rejects.toThrow(message);
+  expect(app.state().readings).toEqual([]);
+  expect(await app.state().restoreFromBackup(file({
+    readings: [good, good, null, { ...good, client_id: 'y', created_at: '2999-01-01T00:00:00Z' }, { ...good, client_id: 'z', notes: 5 }],
+    items: [{ kind: 'pause', key: '2026-01-01', data: {} }, { kind: 'pause', key: 'ontem', data: {} }, { kind: 'constructor', key: 'x', data: {} }],
+  }))).toEqual({ readings: 1, items: 1 });
 });

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mesmos valores de src/theme/colors.ts (darkColors). -->
+<resources>
+  <color name="alarme_label">#F4F6F6</color>
+  <color name="alarme_secondary_label">#CDD3D5</color>
+  <color name="alarme_background">#0F1112</color>
+  <color name="alarme_surface">#1C1F21</color>
+  <color name="alarme_neutral">#2C3133</color>
+  <color name="alarme_accent">#64D2FF</color>
+  <color name="alarme_on_accent">#1C1C1E</color>
+</resources>

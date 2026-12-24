@@ -30,6 +30,7 @@ function createAdapter(database) {
 function openDevice(database = new DatabaseSync(':memory:'), {
   storage = new Map(), secure = new Map(), files = new Map([[GUEST_FILE, database]]),
   url = 'http://servidor-a', token = 'token-ana', account = ANA, guest = false, previous = null,
+  alarm = null,
 } = {}) {
   if (previous) ({ storage, secure, files, database } = previous);
   const device = { database, storage, secure, files, adapter: createAdapter(database), failSecure: false };
@@ -51,7 +52,14 @@ function openDevice(database = new DatabaseSync(':memory:'), {
       if (!files.has(name)) files.set(name, new DatabaseSync(':memory:'));
       return name === GUEST_FILE && !device.adapter.closed ? device.adapter : createAdapter(files.get(name));
     }),
+    deleteDatabaseAsync: jest.fn(async name => {
+      if (device.failDelete) throw new Error('arquivo em uso');
+      if (!files.delete(name)) throw new Error('arquivo não encontrado');
+    }),
   }));
+  jest.doMock('../../alarm-module', () => ({ alarm }));
+  // O pacote real troca o fetch global, que aqui é o servidor de teste.
+  jest.doMock('expo', () => ({ requireOptionalNativeModule: () => null }));
   jest.doMock('expo-crypto', () => ({ getRandomValues: array => nodeCrypto.getRandomValues(array) }));
   jest.doMock('expo-constants', () => ({ __esModule: true, default: { deviceName: 'Celular de teste', expoConfig: {} } }));
   jest.doMock('@react-native-async-storage/async-storage', () => ({

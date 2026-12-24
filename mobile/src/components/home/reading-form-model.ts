@@ -1,5 +1,5 @@
 import { parseInstant } from "@/lib/dates";
-import { guidanceFor } from "@/lib/bpClassification";
+import { guidanceFor, type GuidanceContext } from "@/lib/bpClassification";
 import type { Reading, ReadingInput } from "@/types";
 
 /** Regras do formulário de medição, sem tela: tudo aqui é texto digitado entrando e dados saindo. */
@@ -61,10 +61,11 @@ export function severeSymptoms(text: string | null): string[] {
   return (text ?? "").split(",").map(part => part.trim()).filter(part => SEVERE.some(sign => sign.test(plain(part))));
 }
 
-export function needsEmergencyNotice(systolic: number, diastolic: number, symptoms: string | null): boolean {
+export function needsEmergencyNotice(systolic: number, diastolic: number, symptoms: string | null, context: GuidanceContext = {}): boolean {
   const found = severeSymptoms(symptoms).map(plain);
   if (found.some(symptom => ALWAYS_SEVERE.some(sign => sign.test(symptom)))) return true;
-  return found.length > 0 && guidanceFor(systolic, diastolic).level !== "info";
+  // O que a pessoa contou sobre si pode acrescentar um alerta, nunca tirar: antes dos 18, a pressão baixa vira só informação.
+  return found.length > 0 && [context, {}].some(who => guidanceFor(systolic, diastolic, who).level !== "info");
 }
 
 export function initialValues(original: Reading | null, lastArm: Reading["arm"]): FormValues {

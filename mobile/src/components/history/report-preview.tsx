@@ -3,9 +3,12 @@ import { StyleSheet, Text, View } from "react-native";
 import { format } from "date-fns";
 import { Card } from "@/components/ui/card";
 import { assessHomeAverage } from "@/lib/bpClassification";
-import { groupReminders, reportDays, type ReportRange, type summarizeReport } from "@/lib/report";
+import type { Adherence, AdherenceRow } from "@/lib/adherence";
+import { ageOn } from "@/lib/age";
+import { dayToDate } from "@/lib/dates";
+import { ageText, groupReminders, limitsNote, reportDays, skipReasons, takenText, type ReportRange, type summarizeReport } from "@/lib/report";
 import { maxScale, spacing, useAppColors, useType } from "@/theme";
-import type { MedicationReminder } from "@/types";
+import type { About, MedicationReminder } from "@/types";
 import { measures } from "./history-data";
 
 type Summary = ReturnType<typeof summarizeReport>;
@@ -16,15 +19,29 @@ interface ReportPreviewProps {
   now: Date;
   summary: Summary;
   reminders: readonly MedicationReminder[];
+  about: About;
+  /** null quando a pessoa escolheu não incluir */
+  doses: Adherence | null;
 }
 
 const date = (value: Date) => format(value, "dd/MM/yyyy");
 
-export function ReportPreview({ name, range, now, summary, reminders }: ReportPreviewProps) {
+const time = ({ hour, minute }: { hour: number; minute: number }) => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+
+function doseLine(row: AdherenceRow): string {
+  const parts = [`marcou ${takenText(row)}`];
+  if (row.skipped) parts.push(`pulou ${row.skipped} (${skipReasons(row.skips)})`);
+  if (row.unmarked) parts.push(`${row.unmarked} sem marcação`);
+  return `${row.name}, ${row.time ? time(row.time) : "lembrete excluído"}${row.before ? `, antes de ${date(dayToDate(row.before))}` : ""}: ${parts.join(", ")}`;
+}
+
+export function ReportPreview({ name, range, now, summary, reminders, about, doses }: ReportPreviewProps) {
   const colors = useAppColors();
   const type = useType();
   const { count, overall, morning, evening, outside } = summary;
   const { first, last } = reportDays(range, now);
+  const age = ageOn(about.birthDate, now);
+  const limits = limitsNote(about, now);
   const text = [type.body, { color: colors.label }];
   const quiet = [type.footnote, { color: colors.secondaryLabel }];
 
@@ -41,6 +58,7 @@ export function ReportPreview({ name, range, now, summary, reminders }: ReportPr
       <View style={[styles.heading, { borderBottomColor: colors.label }]}>
         <Text style={[type.headline, { color: colors.label }]}>Relatório de pressão arterial</Text>
         {name.trim() ? <Text style={text}>{name.trim()}</Text> : null}
+        {age !== null ? <Text style={quiet}>{ageText(age)}</Text> : null}
         <Text style={quiet}>{range.guidedWeek ? "Semana guiada, de" : "De"} {date(first)} a {date(last)}</Text>
       </View>
       {overall ? (
@@ -62,12 +80,24 @@ export function ReportPreview({ name, range, now, summary, reminders }: ReportPr
           {outside === 1 ? "1 medição da tarde vai na lista, mas não entra na média." : `${outside} medições da tarde vão na lista, mas não entram na média.`}
         </Text>
       ) : null}
+      {limits ? <Text style={text}>{limits}</Text> : null}
       <View style={styles.block}>
         <Text style={quiet}>Remédios cadastrados</Text>
         {reminders.length
-          ? groupReminders(reminders).map(item => <Text key={item.name} style={text}>{item.name}, às {item.times.join(" e ")}</Text>)
+          ? groupReminders(reminders).map(item => (
+            <Text key={`${item.name}|${item.dose}|${item.days}`} style={text}>
+              {[item.name, item.dose, `às ${item.times.join(" e ")}`].filter(Boolean).join(", ")}. {item.days}.
+            </Text>
+          ))
           : <Text style={text}>Nenhum. Os que você anotou nas medições aparecem na lista.</Text>}
       </View>
+      {doses?.rows.length ? (
+        <View style={styles.block}>
+          <Text style={quiet}>Doses marcadas no aplicativo</Text>
+          {doses.rows.map(row => <Text key={row.id} style={text}>{doseLine(row)}.</Text>)}
+          <Text style={quiet}>Sem marcação não quer dizer que você não tomou. O relatório explica isso ao médico.</Text>
+        </View>
+      ) : null}
       <View style={styles.block}>
         <Text style={quiet}>Também vai no arquivo</Text>
         <Text style={text}>

@@ -1,6 +1,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { AudienceNote } from "@/components/home/audience-note";
 import { BigPressure } from "@/components/home/display-text";
 import { Call192Button, SevereSymptomNotice } from "@/components/home/emergency";
 import { Page, WhenReady } from "@/components/home/page";
@@ -15,6 +16,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Section } from "@/components/ui/section";
 import { useOwnerChanged } from "@/components/use-owner-changed";
+import { ageOn } from "@/lib/age";
 import { REFERENCE_NOTE, classifyPressure, guidanceFor } from "@/lib/bpClassification";
 import { weekProgress } from "@/lib/measurementWeek";
 import { weeklyGoal } from "@/lib/readingStats";
@@ -60,8 +62,10 @@ function Found({ reading, justSaved, onFinish }: { reading: Reading; justSaved: 
 
   const { systolic, diastolic } = reading;
   const category = classifyPressure(systolic, diastolic);
-  const guidance = guidanceFor(systolic, diastolic);
-  const severe = needsEmergencyNotice(systolic, diastolic, reading.symptoms);
+  const { birthDate, pregnant } = useAppStore(state => state.about);
+  const context = { pregnant, age: ageOn(birthDate, now) };
+  const guidance = guidanceFor(systolic, diastolic, context);
+  const severe = needsEmergencyNotice(systolic, diastolic, reading.symptoms, context);
   const urgent = guidance.level === "urgent";
   // Com alerta na tela, nada de metas: a pessoa precisa ler o alerta.
   const showProgress = justSaved && !urgent && !severe;
@@ -97,6 +101,7 @@ function Found({ reading, justSaved, onFinish }: { reading: Reading; justSaved: 
           {repeat && !nextIsNow && <Button title="Medir de novo" variant="secondary" style={outlined} onPress={measure} />}
         </Banner>
         <Text style={[type.footnote, { color: colors.secondaryLabel }]}>{REFERENCE_NOTE}</Text>
+        <AudienceNote />
       </View>
 
       {showProgress && (guided && step ? (

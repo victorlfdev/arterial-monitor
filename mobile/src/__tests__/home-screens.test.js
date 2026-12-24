@@ -55,12 +55,12 @@ beforeEach(() => {
   getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
   store.setState({
     readings: [], medications: ['Losartana', 'Outro'], loadError: null, syncStatus: 'ok', lastSync: null, pendingCount: 0,
-    reminders: [], doses: [], week: null, profile: { name: '' }, streakPauses: [], today: '2026-12-22',
+    reminders: [], doses: [], week: null, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, streakPauses: [], today: '2026-12-22',
     addReading: jest.fn(async input => {
       store.setState(state => ({ readings: [reading({ ...input, id: 50 }), ...state.readings] }));
       return 50;
     }),
-    updateReading: jest.fn(async () => {}), toggleDose: jest.fn(async () => {}), togglePauseToday: jest.fn(async () => {}),
+    updateReading: jest.fn(async () => {}), markDose: jest.fn(async () => {}), togglePauseToday: jest.fn(async () => {}),
     startWeek: jest.fn(async () => {}), endWeek: jest.fn(async () => {}), fetchReadings: jest.fn(async () => {}), addMedication: jest.fn(async () => {}),
   });
 });
@@ -77,18 +77,18 @@ describe('Início', () => {
 
   test('lembretes ligados sem permissão neste aparelho: o Início avisa', async () => {
     getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
-    store.setState({ doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null }] });
+    store.setState({ doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null, skippedAt: null, plan: { dose: null } }] });
     await render(h(Home));
     await act(async () => {});
     expect(rntl.screen.getByText('Os avisos estão bloqueados')).toBeTruthy();
-    await act(async () => store.setState({ doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: false, takenAt: null }] }));
+    await act(async () => store.setState({ doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: false, takenAt: null, skippedAt: null, plan: { dose: null } }] }));
     expect(rntl.screen.queryByText('Os avisos estão bloqueados')).toBeNull();
   });
 
   test('mostra hoje, a última medição, os remédios e a semana', async () => {
     store.setState({
       readings: [reading()], profile: { name: 'Ana' },
-      doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null }],
+      doses: [{ id: 3, key: 'k3', name: 'Losartana', hour: 8, minute: 0, enabled: true, takenAt: null, skippedAt: null, plan: { dose: null } }],
     });
     await render(h(Home));
     expect(rntl.screen.getByText('Bom dia, Ana')).toBeTruthy();
@@ -96,9 +96,23 @@ describe('Início', () => {
     expect(rntl.screen.getByText('1 de 5 dias nesta semana.')).toBeTruthy();
     expect(rntl.screen.queryByText('Pausar hoje')).toBeNull();
     await press(button('Tomei: Losartana das 08:00'));
-    expect(store.getState().toggleDose).toHaveBeenCalledWith(3);
+    expect(store.getState().markDose).toHaveBeenCalledWith(3, 'taken', null);
     await press(button(/^Pressão 118 por 76/));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/result', params: { id: '1' } });
+  });
+
+  test.each([
+    ['pressure', ['Última medição', 'Remédios de hoje', 'Esta semana', 'Semana de medição']],
+    ['medication', ['Remédios de hoje', 'Última medição', 'Esta semana', 'Semana de medição']],
+    ['appointment', ['Semana de medição', 'Última medição', 'Remédios de hoje', 'Esta semana']],
+  ])('o objetivo %s muda a ordem', async (purpose, order) => {
+    store.setState({
+      readings: [reading()], about: { birthDate: null, pregnant: null, purpose },
+      doses: [{ id: 3, name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: { dose: null, weekdays: 127 }, takenAt: null, skippedAt: null, skipReason: null, left: null }],
+    });
+    await render(h(Home));
+    const titles = rntl.screen.getAllByRole('header').map(node => [node.props.children].flat().join(''));
+    expect(titles.filter(title => order.includes(title))).toEqual(order);
   });
 
   test('oferece pausa quando há sequência e hoje ainda não teve medição', async () => {
@@ -257,6 +271,14 @@ describe('Resultado', () => {
     await press(button('Ligar 192'));
     expect(openURL).toHaveBeenCalledWith('tel:192');
     expect(rntl.screen.getByText(/Disque 192/)).toBeTruthy();
+  });
+
+  test('na gravidez, 160/100 já é urgente e as faixas trazem a ressalva', async () => {
+    store.setState({ about: { birthDate: null, purpose: null, pregnant: true } });
+    await open({ systolic: 160, diastolic: 100 });
+    expect(rntl.screen.getByText('Procure atendimento agora')).toBeTruthy();
+    expect(button('Ligar 192')).toBeTruthy();
+    expect(rntl.screen.getByText(/^Na gravidez, os limites são outros/)).toBeTruthy();
   });
 
   test('comum: progresso da semana e concluir', async () => {

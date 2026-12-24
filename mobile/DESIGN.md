@@ -74,6 +74,14 @@ Em `src/components/ui`, salvo o gráfico. Todo alvo de toque tem 48 ou mais.
 - Datas na posição real do tempo. O eixo Y parte dos dados, com folga, e não do zero.
 - A referência residencial (130/80) é tracejada e tem o valor em destaque no eixo.
 
+### Telas fora do app
+
+A tela do alarme e o widget são nativos (`mobile/modules/alarme`), com as mesmas cores em `res/values/alarme_colors.xml` e na versão `values-night`. Mudou um token usado lá, mude os dois. No alarme, "Tomei" é o único botão de destaque e "Parar o som" fica fixo no rodapé, fora da rolagem.
+
+### Primeira abertura
+
+Uma ação principal por passo, com "Voltar", "Passo 2 de 6" escrito e "Agora não" no que é opcional. Em Ajustes, dado sensível (gravidez, nascimento) não aparece no resumo: só dentro da tela.
+
 ## Movimento
 
 Curto e funcional (`motion`). `useReduceMotion()` desliga a entrada do aviso e troca a transição de tela por fade.

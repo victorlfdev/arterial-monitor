@@ -23,6 +23,8 @@ class FakeServer {
     this.after = null;
     this.hasSync = true;
     this.hasItems = true;
+    /** Um servidor anterior a planos, pulos e dados da pessoa. */
+    this.knowsPlans = true;
     this.items = new Map();
   }
 
@@ -84,6 +86,7 @@ class FakeServer {
 
   applyItem({ op, kind, key, data }) {
     const existing = this.items.get(`${kind}:${key}`);
+    if (!this.knowsPlans && ['about', 'plan', 'skip'].includes(kind)) return { kind, key, status: 'invalid', error: 'Tipo de item desconhecido.' };
     if (data?.name === 'RECUSAR') return { kind, key, status: 'invalid', error: 'Nome recusado' };
     if (op === 'delete' && !existing) return { kind, key, status: 'ok' };
     const content = op === 'delete' ? null : data;
@@ -177,6 +180,12 @@ class FamilyServer {
     if (!person) return reply(401, { success: false, code: 'unauthorized', error: 'Sua sessão terminou.' });
     if (pathname === '/api/auth/logout') {
       this.sessions.delete(token);
+      return reply(200, { success: true });
+    }
+    if (pathname === '/api/account' && options.method === 'DELETE') {
+      if (body.email !== person.account.email) return reply(400, { success: false, code: 'email_mismatch', error: 'O e-mail não é o desta conta.' });
+      this.people.delete(person.account.email);
+      for (const [key, value] of this.sessions) if (value === person) this.sessions.delete(key);
       return reply(200, { success: true });
     }
     return person.data.handle(href, options);

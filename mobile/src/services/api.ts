@@ -1,4 +1,5 @@
-import type { Account } from '../types';
+import { isRealDay } from '../lib/age';
+import type { Account, DeviceSession, Family, FamilyLink, FamilyReminder, FamilySummary } from '../types';
 import { ITEM_KINDS, type ItemData, type ItemKind, type ItemPushResult, type RemoteItem } from './local-items';
 import type { PushResult, RemoteReading, SyncFields } from './localDB';
 
@@ -40,7 +41,9 @@ function parseRetryAfter(value: string | null): number | null {
 
 type Json = Record<string, unknown>;
 
-async function request(connection: Connection, path: string, body?: unknown): Promise<Json> {
+async function request(
+  connection: Connection, path: string, body?: unknown, method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = body === undefined ? 'GET' : 'POST',
+): Promise<Json> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timeout = setTimeout(abort, TIMEOUT_MS);
@@ -51,7 +54,7 @@ async function request(connection: Connection, path: string, body?: unknown): Pr
     let text: string;
     try {
       response = await fetch(`${connection.url}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           Accept: 'application/json',
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -172,30 +175,56 @@ export async function pushChanges(connection: Connection, databaseId: string, ch
 
 const UUID = '[a-f\\d]{8}(?:-[a-f\\d]{4}){3}-[a-f\\d]{12}';
 const DAY = '\\d{4}-\\d{2}-\\d{2}';
-const isDay = (value: unknown) => typeof value === 'string' && new RegExp(`^${DAY}$`).test(value) && Number.isFinite(Date.parse(value));
 const isUpTo = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
-const isName = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+/** Os limites do servidor: acima deles o item nunca subiria. */
+const isText = (value: unknown, max: number) => typeof value === 'string' && value.trim() !== '' && value.length <= max;
+const isInstant = (value: unknown) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
+const orNull = (value: unknown, check: (value: unknown) => boolean) => value === null || check(value);
+const markKey = new RegExp(`^${UUID}\\|${DAY}$`);
 
 const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => boolean }> = {
-  profile: { key: /^profile$/, isData: data => typeof data.name === 'string' },
+  profile: { key: /^profile$/, isData: data => typeof data.name === 'string' && data.name.length <= 80 },
   reminder: {
     key: new RegExp(`^${UUID}$`),
-    isData: data => isName(data.name) && isUpTo(data.hour, 23) && isUpTo(data.minute, 59) && typeof data.enabled === 'boolean',
+    isData: data => isText(data.name, 100) && isUpTo(data.hour, 23) && isUpTo(data.minute, 59) && typeof data.enabled === 'boolean',
   },
   dose: {
-    key: new RegExp(`^${UUID}\\|${DAY}$`),
-    isData: data => isName(data.name) && typeof data.taken_at === 'string' && Number.isFinite(Date.parse(data.taken_at)),
+    key: markKey,
+    isData: data => isText(data.name, 100) && isInstant(data.taken_at),
   },
-  week: { key: new RegExp(`^${UUID}$`), isData: data => isDay(data.started_on) && (data.ended_on === null || isDay(data.ended_on)) },
+  week: { key: new RegExp(`^${UUID}$`), isData: data => isRealDay(data.started_on) && orNull(data.ended_on, isRealDay) },
   pause: { key: new RegExp(`^${DAY}$`), isData: () => true },
+  about: {
+    key: /^about$/,
+    isData: data => orNull(data.birth_date, isRealDay) && orNull(data.pregnant, value => typeof value === 'boolean')
+      && orNull(data.purpose, value => ['pressure', 'medication', 'appointment'].includes(value as string)),
+  },
+  plan: {
+    key: new RegExp(`^${UUID}$`),
+    isData: data => orNull(data.dose, value => isText(value, 60)) && isUpTo(data.weekdays, 127) && data.weekdays !== 0
+      && orNull(data.since, isRealDay) && orNull(data.ends_on, isRealDay) && typeof data.alarm === 'boolean'
+      && orNull(data.stock, value => isUpTo(value, 9999)) && orNull(data.stock_at, isInstant) && (data.stock === null) === (data.stock_at === null)
+      && isUpTo(data.units, 20) && data.units !== 0,
+  },
+  skip: {
+    key: markKey,
+    isData: data => isText(data.name, 100) && orNull(data.reason, value => isText(value, 200)) && isInstant(data.skipped_at),
+  },
 };
+
+/** O item está completo e dentro dos limites, venha do servidor ou de uma cópia de segurança? */
+export function isValidItem(kind: unknown, key: unknown, data: unknown): boolean {
+  const rules = (ITEM_KINDS as readonly unknown[]).includes(kind) ? ITEM_RULES[kind as ItemKind] : null;
+  return !!rules && typeof key === 'string' && rules.key.test(key) && (!key.includes('|') || isRealDay(key.slice(key.indexOf('|') + 1)))
+    && !!data && typeof data === 'object' && rules.isData(data as ItemData);
+}
 
 /** Um aviso com nome ou hora errados é pior do que nenhum: o que não for reconhecido não entra. */
 function checkRemoteItem(value: unknown): RemoteItem {
   const item = value as (RemoteItem & { deleted?: unknown }) | null;
   const rules = item && ITEM_RULES[item.kind];
   const valid = rules && typeof item.key === 'string' && rules.key.test(item.key) && Number.isSafeInteger(item.revision) &&
-    typeof item.updated_at === 'string' && (item.deleted === true || (!!item.data && typeof item.data === 'object' && rules.isData(item.data)));
+    typeof item.updated_at === 'string' && (item.deleted === true || isValidItem(item.kind, item.key, item.data));
   if (!valid) return invalidResponse();
   return { kind: item.kind, key: item.key, data: item.deleted ? null : item.data, updated_at: item.updated_at, revision: item.revision };
 }
@@ -240,4 +269,91 @@ export async function createMedication(connection: Connection, name: string): Pr
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 409)) throw error; // 409: o nome já existe lá.
   }
+}
+
+// ---------------------------------------------------------------- Conta, aparelhos e família
+
+/** Apaga a conta e tudo o que o servidor guarda dela. O e-mail confirma que é a conta certa. */
+export async function deleteAccount(connection: Connection, email: string): Promise<void> {
+  await request(connection, '/api/account', { email }, 'DELETE');
+}
+
+const isId = (value: unknown): value is string | number => (typeof value === 'string' && value !== '') || Number.isSafeInteger(value);
+const textOrNull = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
+const rowsOf = (value: unknown): Json[] => (Array.isArray(value) && value.every(row => row && typeof row === 'object') ? value : invalidResponse());
+
+export async function getSessions(connection: Connection): Promise<DeviceSession[]> {
+  const { sessions } = await request(connection, '/api/account/sessions');
+  return rowsOf(sessions).map(row => {
+    if (!isId(row.id) || typeof row.created_at !== 'string') return invalidResponse();
+    return {
+      id: String(row.id), deviceName: textOrNull(row.device_name), createdAt: row.created_at, lastUsedAt: textOrNull(row.last_used_at),
+      current: row.current === true,
+    };
+  });
+}
+
+export async function endSession(connection: Connection, id: string): Promise<void> {
+  await request(connection, `/api/account/sessions/${encodeURIComponent(id)}`, undefined, 'DELETE');
+}
+
+function toLink(value: unknown): FamilyLink {
+  const row = value as Json | null;
+  if (!row || !isId(row.id) || typeof row.email !== 'string' || (row.status !== 'pending' && row.status !== 'accepted')) return invalidResponse();
+  return {
+    id: String(row.id), email: row.email, name: textOrNull(row.name), status: row.status,
+    shareNames: row.share_names === true, shareReadings: row.share_readings === true,
+  };
+}
+
+export type FamilyShares = Pick<FamilyLink, 'shareNames' | 'shareReadings'>;
+const familyPath = (id: string, action = '') => `/api/family/${encodeURIComponent(id)}${action}`;
+
+export async function getFamily(connection: Connection): Promise<Family> {
+  const { sharing, following } = await request(connection, '/api/family');
+  return { sharing: rowsOf(sharing).map(toLink), following: rowsOf(following).map(toLink) };
+}
+
+export async function inviteFamily(connection: Connection, email: string, { shareNames, shareReadings }: FamilyShares): Promise<FamilyLink> {
+  return toLink((await request(connection, '/api/family', { email, share_names: shareNames, share_readings: shareReadings })).link);
+}
+
+export async function updateFamily(connection: Connection, id: string, { shareNames, shareReadings }: Partial<FamilyShares>): Promise<FamilyLink> {
+  return toLink((await request(connection, familyPath(id), { share_names: shareNames, share_readings: shareReadings }, 'PATCH')).link);
+}
+
+export async function acceptFamily(connection: Connection, id: string): Promise<FamilyLink> {
+  return toLink((await request(connection, familyPath(id, '/accept'), {})).link);
+}
+
+export async function removeFamily(connection: Connection, id: string): Promise<void> {
+  await request(connection, familyPath(id), undefined, 'DELETE');
+}
+
+export async function getFamilySummary(connection: Connection, id: string): Promise<FamilySummary> {
+  const data = await request(connection, familyPath(id, '/summary'));
+  const person = data.person as Json | null;
+  if (!person || typeof person.email !== 'string') return invalidResponse();
+  const reading = data.last_reading as Json | null;
+  return {
+    person: { name: textOrNull(person.name), email: person.email },
+    updatedAt: textOrNull(data.updated_at),
+    reminders: rowsOf(data.reminders).map((row): FamilyReminder => {
+      if (typeof row.key !== 'string' || !isUpTo(row.hour, 23) || !isUpTo(row.minute, 59) || !isUpTo(row.weekdays, 127)
+        || !orNull(row.since, isRealDay) || !orNull(row.ends_on, isRealDay)) return invalidResponse();
+      return {
+        key: row.key, name: textOrNull(row.name), hour: row.hour as number, minute: row.minute as number, weekdays: row.weekdays as number,
+        since: row.since as string | null, endsOn: row.ends_on as string | null,
+      };
+    }),
+    doses: rowsOf(data.doses).map(row => {
+      if (typeof row.reminder_key !== 'string' || !isRealDay(row.day) || (row.status !== 'taken' && row.status !== 'skipped')) return invalidResponse();
+      return { reminderKey: row.reminder_key, day: row.day, status: row.status, at: String(row.at) };
+    }),
+    lastReading: !reading || typeof reading.created_at !== 'string' ? null : {
+      createdAt: reading.created_at,
+      systolic: Number.isFinite(reading.systolic) ? reading.systolic as number : null,
+      diastolic: Number.isFinite(reading.diastolic) ? reading.diastolic as number : null,
+    },
+  };
 }
