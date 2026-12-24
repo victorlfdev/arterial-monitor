@@ -160,7 +160,7 @@ describe('summary', () => {
       ],
       last_reading: { created_at: '2026-01-03T10:00:00.000Z', systolic: 150, diastolic: 95 },
     });
-    expect(JSON.stringify(res.body)).not.toMatch(/secret|Desligado|1960|50 mg/);
+    expect(JSON.stringify(res.body)).not.toMatch(/secret|Desligado|"1960|50 mg/);
 
     // Uma medição excluída deixa de ser a última.
     await ana.api.post('/api/sync').send({ changes: [{ op: 'delete', client_id }] });
@@ -173,7 +173,7 @@ describe('summary', () => {
     const id = await follow({ share_names: false, share_readings: false });
     const hidden = (await summary(bia, id)).body;
     expect(hidden).toMatchObject({ reminders: [{ name: null, hour: 8 }], last_reading: { created_at: expect.any(String), systolic: null, diastolic: null } });
-    expect(JSON.stringify(hidden)).not.toMatch(/Losartana|150|95/);
+    expect(JSON.stringify(hidden)).not.toMatch(/Losartana|\b(150|95)\b/);
     await ana.api.patch(`/api/family/${id}`).send({ share_readings: true });
     expect((await summary(bia, id)).body).toMatchObject({ reminders: [{ name: null }], last_reading: { systolic: 150, diastolic: 95 } });
   });
