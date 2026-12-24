@@ -6,14 +6,14 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "backgroundColor": "#2EC4B6",
-      "resizeMode": "contain",
-      "image": "./assets/images/splash-icon.png"
+    "web": {
+      "favicon": "./assets/images/favicon.png"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#2EC4B6"
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png",
+        "backgroundColor": "#F4F6F6"
       },
       "package": "com.pressaoarterial.app",
       "versionCode": 4,
@@ -30,9 +30,26 @@
     "plugins": [
       "expo-router",
       "expo-sqlite",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#2EC4B6"
+        }
+      ],
       "expo-system-ui",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 180,
+          "backgroundColor": "#F4F6F6",
+          "dark": {
+            "image": "./assets/images/splash-icon.png",
+            "backgroundColor": "#0F1112"
+          }
+        }
+      ],
       [
         "expo-build-properties",
         {

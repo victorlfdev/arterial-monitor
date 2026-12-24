@@ -30,6 +30,10 @@ Pessoas com hipertensão, muitas delas idosas. A tela precisa ser entendida de r
 - **Nenhum estado só por cor.** Sempre há símbolo, forma ou palavra junto: ✓ no chip e no dia medido, disco com símbolo no selo, círculo e quadrado no gráfico.
 - O gradiente coral, pêssego e teal aparece uma vez por tela, no `GradientButton`. O pêssego evita o cinza que surge ao misturar coral com teal.
 
+## Ícone do app
+
+Um braço com a braçadeira do aparelho: mostra o que o app faz, sem o coração com batimento que domina a categoria. O desenho fica em `assets/marca/gerar.py`, que gera todas as imagens (`python3 assets/marca/gerar.py`). Não edite os PNG à mão.
+
 ## Tipografia
 
 Fonte do sistema. Use `useType()`: `<Text style={[type.body, { color: colors.label }]}>`.
