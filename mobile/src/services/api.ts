@@ -87,7 +87,7 @@ async function request(
         retryAfterMs: parseRetryAfter(response.headers.get('Retry-After')),
       });
     }
-    if (!data || data.success === false) throw new ApiError('protocol', 'Resposta inesperada do servidor. Confira o endereço nos Ajustes.');
+    if (!data || data.success === false) throw new ApiError('protocol', 'Resposta inesperada do servidor. Confira o endereço em Ajustes, Mais opções, Conta.');
     return data;
   } finally {
     clearTimeout(timeout);

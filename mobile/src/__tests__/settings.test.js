@@ -12,8 +12,10 @@ jest.mock('expo-router', () => {
   const { useEffect } = require('react');
   const router = { push: jest.fn(), dismissTo: jest.fn() };
   const params = {};
-  return { router, params, useRouter: () => router, useLocalSearchParams: () => params, useFocusEffect: effect => useEffect(effect, [effect]) };
+  return { router, params, useRouter: () => router, useNavigation: () => ({ dispatch: jest.fn() }), useLocalSearchParams: () => params, useFocusEffect: effect => useEffect(effect, [effect]) };
 });
+jest.mock('expo-router/react-navigation', () => ({ usePreventRemove: () => {} }));
+jest.mock('@/services/family', () => ({ listFamily: jest.fn(async () => ({ sharing: [], following: [] })) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true), choose: jest.fn(async () => null) }));
 jest.mock('@/components/ui/snackbar', () => ({ showToast: jest.fn() }));
@@ -47,9 +49,12 @@ const notifications = require('@/services/notifications');
 const useAppStore = require('@/store/useAppStore').default;
 const { formatWhen } = require('@/components/settings/format');
 const SettingsScreen = require('../app/(profile)/ajustes').default;
+const MoreScreen = require('../app/(profile)/mais-opcoes').default;
+const AccountScreen = require('../app/(profile)/conta').default;
+const HealthScreen = require('../app/(profile)/saude').default;
 const AboutYouScreen = require('../app/(profile)/voce').default;
-const MedicationsScreen = require('../app/(profile)/medications').default;
-const ReminderScreen = require('../app/(profile)/reminder').default;
+const MedicationsScreen = require('../app/(remedios)/remedios').default;
+const ReminderScreen = require('../app/(remedios)/remedio').default;
 
 const URL_KEY = '@pressao_arterial_server_url';
 const ANA = { id: 'a', email: 'ana@example.com', name: 'Ana' };
@@ -58,7 +63,7 @@ const ACTIVE = 'http://192.168.0.10:3001';
 const button = name => rntl.screen.getByRole('button', { name });
 const press = name => fireEvent.press(button(name));
 const type = (label, text) => fireEvent.changeText(rntl.screen.getByLabelText(label), text);
-const toggle = name => rntl.screen.getByRole('switch', { name });
+const link = name => fireEvent.press(rntl.screen.getByRole('link', { name }));
 const seen = text => rntl.screen.queryByText(text) !== null;
 const open = async Screen => {
   await render(React.createElement(Screen));
@@ -110,36 +115,50 @@ test('o nome salvo aparece mesmo se chegar depois da tela, e pode ser trocado', 
 test('Ajustes resume quem é a pessoa sem mostrar gravidez nem idade', async () => {
   useAppStore.setState({ profile: { name: 'Maria' }, about: { birthDate: '1990-05-01', purpose: 'medication', pregnant: true } });
   await open(SettingsScreen);
-  await fireEvent.press(rntl.screen.getByRole('link', { name: 'Maria. Lembrar dos remédios' }));
+  await link('Meus dados. Maria');
   expect(router.push).toHaveBeenCalledWith('/(profile)/voce');
-  expect(seen('gravidez')).toBe(false);
+  expect(seen(/gravidez|1990|anos/i)).toBe(false);
 });
 
-describe('resumo dos lembretes', () => {
-  test('usa os horários reais e abre as telas', async () => {
+describe('Ajustes', () => {
+  test('poucos destinos, com o que é técnico em Mais opções', async () => {
     notifications.getAlertSettings.mockResolvedValueOnce({ morning: { enabled: true, hour: 7, minute: 30 }, evening: { enabled: true, hour: 21, minute: 0 } });
-    useAppStore.setState({ reminders: [losartana], doses: [{ ...losartana, takenAt: '2026-01-02T11:00:00Z' }] });
     await open(SettingsScreen);
-    expect(seen('1 lembrete. 1 marcado como tomado hoje.')).toBe(true);
-    await fireEvent.press(rntl.screen.getByRole('link', { name: 'Alarmes e avisos. Medir às 07:30 e às 21:00.' }));
-    expect(router.push).toHaveBeenCalledWith('/(profile)/alertas');
+    expect(rntl.screen.getAllByRole('link').map(node => node.props.accessibilityLabel.split('.')[0]))
+      .toEqual(['Meus dados', 'Horários de medir', 'Família', 'Como medir direito', 'Mais opções']);
+    await link('Horários de medir. 07:30 e 21:00');
+    expect(router.push).toHaveBeenLastCalledWith('/(profile)/horarios');
+    await link(/^Mais opções/);
+    expect(router.push).toHaveBeenLastCalledWith('/(profile)/mais-opcoes');
+    await open(MoreScreen);
+    await link('Conta e sincronização. Você usa o app sem conta');
+    expect(router.push).toHaveBeenLastCalledWith('/(profile)/conta');
   });
 
   test('permissão retirada fora do app aparece ao voltar', async () => {
     await open(SettingsScreen);
-    expect(seen('Os avisos estão bloqueados')).toBe(false);
+    expect(seen('08:00')).toBe(true);
     notifications.getReminderState.mockResolvedValue({ morning: true, evening: false, permission: false });
     await act(async () => appStateListeners.forEach(listener => listener('active')));
-    expect(seen('Os avisos estão bloqueados')).toBe(true);
-    await press('Permitir avisos');
-    expect(Linking.openSettings).toHaveBeenCalled();
+    expect(seen('Avisos bloqueados neste aparelho')).toBe(true);
+  });
+
+  test.each([
+    ['sessão vencida', { syncStatus: 'unauthorized' }, 'Entre de novo na sua conta'],
+    ['medição recusada', { readings: [{ id: 5, sync_error: 'Data inválida.' }] }, 'Corrija 1 medição para enviar'],
+  ])('%s aparece no caminho até onde se resolve', async (_, state, message) => {
+    useAppStore.setState({ account: ANA, ...state });
+    await open(SettingsScreen);
+    expect(rntl.screen.getByRole('link', { name: `Mais opções. ${message}` })).toBeTruthy();
+    await open(MoreScreen);
+    expect(rntl.screen.getByRole('link', { name: `Conta e sincronização. ${message}` })).toBeTruthy();
   });
 });
 
 describe('app de saúde', () => {
   test.each([['unavailable', /não está disponível neste aparelho/], ['needs-update', /precisa ser instalado ou atualizado/]])('%s', async (state, text) => {
     health.healthAvailability.mockResolvedValue(state);
-    await open(SettingsScreen);
+    await open(HealthScreen);
     expect(seen(text)).toBe(true);
     expect(rntl.screen.queryByRole('button', { name: /^Conectar/ })).toBeNull();
   });
@@ -147,7 +166,7 @@ describe('app de saúde', () => {
   test('importa, conta e atualiza a lista; desconectar pede confirmação', async () => {
     health.isHealthConnected.mockResolvedValue(true);
     health.importReadings.mockResolvedValueOnce(1);
-    await open(SettingsScreen);
+    await open(HealthScreen);
     await press('Importar medições');
     expect(seen('1 medição importada.')).toBe(true);
     expect(useAppStore.getState().fetchReadings).toHaveBeenCalled();
@@ -160,7 +179,7 @@ describe('app de saúde', () => {
 
   test('acesso negado não parece conectado', async () => {
     health.connectHealth.mockResolvedValue(false);
-    await open(SettingsScreen);
+    await open(HealthScreen);
     await fireEvent.press(rntl.screen.getByRole('button', { name: /^Conectar/ }));
     expect(seen(/O acesso não foi permitido/)).toBe(true);
   });
@@ -174,7 +193,7 @@ test('medição recusada mostra o motivo e abre a edição', async () => {
       { id: 6, systolic: 120, diastolic: 80, created_at: '2026-01-02T11:00:00Z', sync_error: null },
     ],
   });
-  await open(SettingsScreen);
+  await open(AccountScreen);
   expect(seen(/recusou 1 medição\./)).toBe(true);
   await fireEvent.press(rntl.screen.getByRole('link', { name: /^130\/85.*Data inválida\./ }));
   expect(router.push).toHaveBeenCalledWith({ pathname: '/(home)/new-reading', params: { id: '5' } }, { withAnchor: true });
@@ -182,7 +201,7 @@ test('medição recusada mostra o motivo e abre a edição', async () => {
 
 describe('conta', () => {
   test('sem conta, convida sem parecer erro nem oferecer sincronizar', async () => {
-    await open(SettingsScreen);
+    await open(AccountScreen);
     expect(seen('Dados guardados neste aparelho') && seen(/^Entrar é opcional/)).toBe(true);
     expect(rntl.screen.queryByRole('button', { name: 'Sincronizar agora' })).toBeNull();
     expect(rntl.screen.queryByRole('button', { name: 'Sair da conta' })).toBeNull();
@@ -193,7 +212,7 @@ describe('conta', () => {
 
   test('a falha fica escrita na tela', async () => {
     useAppStore.setState({ signIn: jest.fn(async () => { throw new Error('O e-mail não está autorizado.'); }) });
-    await open(SettingsScreen);
+    await open(AccountScreen);
     await press('Entrar com Google');
     expect(seen('Você não entrou na conta') && seen('O e-mail não está autorizado.')).toBe(true);
   });
@@ -201,7 +220,7 @@ describe('conta', () => {
   test('a pergunta diz quantas medições vão e para qual conta', async () => {
     let ask;
     useAppStore.setState({ signIn: jest.fn(async asking => { ask = asking; return { account: ANA, guestReadings: 1 }; }) });
-    await open(SettingsScreen);
+    await open(AccountScreen);
     await press('Entrar com Google');
     expect(seen('Há 1 medição fora da conta')).toBe(true);
     choose.mockResolvedValue('mine');
@@ -215,7 +234,7 @@ describe('conta', () => {
 
   test('sair confirma, conta o que falta enviar e diz que nada é apagado', async () => {
     useAppStore.setState({ account: ANA, syncStatus: 'ok', countUnsent: jest.fn(async () => 2) });
-    await open(SettingsScreen);
+    await open(AccountScreen);
     expect(seen('ana@example.com')).toBe(true);
     confirm.mockResolvedValueOnce(false);
     await press('Sair da conta');
@@ -227,7 +246,7 @@ describe('conta', () => {
 
   test('sessão vencida oferece entrar de novo', async () => {
     useAppStore.setState({ account: ANA, syncStatus: 'unauthorized' });
-    await open(SettingsScreen);
+    await open(AccountScreen);
     expect(seen('Entre de novo na sua conta')).toBe(true);
     await press('Entrar de novo com Google');
     expect(useAppStore.getState().signIn).toHaveBeenCalled();
@@ -235,7 +254,7 @@ describe('conta', () => {
 
   test('onde o login não existe, explica em vez de mostrar um botão que falha', async () => {
     isGoogleSignInSupported.mockReturnValue(false);
-    await open(SettingsScreen);
+    await open(AccountScreen);
     expect(rntl.screen.queryByRole('button', { name: 'Entrar com Google' })).toBeNull();
     expect(seen(/funciona só no aplicativo para Android/)).toBe(true);
   });
@@ -243,7 +262,7 @@ describe('conta', () => {
 
 describe('servidor', () => {
   const openServer = async () => {
-    await open(SettingsScreen);
+    await open(AccountScreen);
     await fireEvent.press(rntl.screen.getByRole('button', { name: /^Servidor \(avançado\)/ }));
   };
   const edit = async () => {
@@ -307,39 +326,36 @@ describe('servidor', () => {
 });
 
 describe('remédios', () => {
-  test('marca a dose de hoje e desliga o aviso', async () => {
-    useAppStore.setState({ reminders: [losartana], doses: [{ ...losartana, takenAt: null }] });
-    await open(MedicationsScreen);
-    await fireEvent.press(button('Tomei: Losartana das 08:00'));
-    expect(useAppStore.getState().markDose).toHaveBeenCalledWith(7, 'taken', null);
-    await fireEvent.press(toggle('Losartana'));
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, enabled: false });
-  });
+  const choose = async (name, time) => {
+    await press(name);
+    await press('Continuar');
+    await fireEvent.press(rntl.screen.getByRole('checkbox', { name: time }));
+    await press('Continuar');
+  };
 
-  test('valida nome e horário e cria com o atalho', async () => {
+  test('valida o horário digitado, em cada passo', async () => {
     await open(ReminderScreen);
-    await press('Salvar');
-    expect(seen('Escolha o remédio.')).toBe(true);
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Outro' }));
-    await type('Nome do remédio', '  Metformina ');
+    await type('Escreva o nome', '  Metformina ');
+    await press('Continuar');
+    await press('Outro horário');
     await type('Hora', '24');
     await type('Minutos', '60');
-    await press('Salvar');
+    await press('Continuar');
     expect(seen('De 0 a 23.') && seen('De 0 a 59.')).toBe(true);
-    expect(useAppStore.getState().saveReminder).not.toHaveBeenCalled();
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: '20h' }));
+    await type('Hora', '21');
+    await type('Minutos', '5');
+    await press('Continuar');
     await press('Salvar');
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ name: 'Metformina', hour: 20, minute: 0, enabled: true });
-    expect(router.dismissTo).toHaveBeenCalledWith('/(profile)/medications');
+    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ name: 'Metformina', hour: 21, minute: 5, enabled: true });
+    expect(router.dismissTo).toHaveBeenCalledWith('/(remedios)/remedios');
   });
 
   test('não repete o mesmo remédio no mesmo horário', async () => {
     useAppStore.setState({ reminders: [losartana] });
     await open(ReminderScreen);
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Losartana' }));
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: '8h' }));
+    await choose('Losartana', 'De manhã, 08:00');
     await press('Salvar');
-    expect(seen('Já existe um lembrete de Losartana às 08:00.')).toBe(true);
+    expect(seen('Losartana das 08:00 já está na sua lista.')).toBe(true);
     expect(useAppStore.getState().saveReminder).not.toHaveBeenCalled();
   });
 
@@ -348,8 +364,7 @@ describe('remédios', () => {
     const saveReminder = jest.fn(async reminder => { if (reminder.enabled) throw new Error('negada'); });
     useAppStore.setState({ saveReminder });
     await open(ReminderScreen);
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Losartana' }));
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: '12h' }));
+    await choose('Losartana', 'No almoço, 12:00');
     await press('Salvar');
     expect(router.dismissTo).not.toHaveBeenCalled();
     await press('Salvar sem aviso');
@@ -362,17 +377,16 @@ describe('remédios', () => {
     useAppStore.setState({ reminders: [losartana] });
     await open(ReminderScreen);
     await act(async () => useAppStore.setState({ dataOwner: 1, reminders: [{ ...losartana, name: 'Remédio da Bia' }] }));
-    expect(seen('Lembrete não encontrado')).toBe(true);
+    expect(seen('Remédio não encontrado')).toBe(true);
   });
 
   test('mudado em outro aparelho com o formulário aberto: avisa, mostra o novo e salva só o que a pessoa mexeu', async () => {
     params.id = '7';
     useAppStore.setState({ account: ANA, reminders: [losartana] });
     await open(ReminderScreen);
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: 'Outro' }));
     await type('Nome do remédio', 'Losartana 50');
     await act(async () => useAppStore.setState({ reminders: [{ ...losartana, hour: 9 }] }));
-    expect(seen('Este lembrete mudou em outro aparelho')).toBe(true);
+    expect(seen('Este remédio mudou em outro aparelho')).toBe(true);
     expect(rntl.screen.getByLabelText('Hora').props.value).toBe('09');
     await press('Salvar');
     expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, name: 'Losartana 50' });
@@ -383,7 +397,7 @@ describe('remédios', () => {
     useAppStore.setState({ reminders: [losartana, { ...losartana, id: 8, name: 'Outro' }] });
     await open(ReminderScreen);
     await act(async () => useAppStore.setState({ reminders: [{ ...losartana, id: 8, name: 'Outro' }] }));
-    expect(seen('Lembrete não encontrado')).toBe(true);
+    expect(seen('Remédio não encontrado')).toBe(true);
     expect(rntl.screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
   });
 
@@ -392,24 +406,24 @@ describe('remédios', () => {
     notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
     useAppStore.setState({ account: ANA, reminders: [losartana] });
     await open(ReminderScreen);
-    await fireEvent.press(rntl.screen.getByRole('radio', { name: '12h' }));
+    await type('Hora', '12');
     await press('Salvar');
     expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, hour: 12, minute: 0 });
-    expect(showToast).toHaveBeenCalledWith({ message: 'Lembrete salvo, mas os avisos estão bloqueados neste aparelho.' });
+    expect(showToast).toHaveBeenCalledWith({ message: 'Remédio salvo, mas os avisos estão bloqueados neste aparelho.' });
   });
 
-  test('celular novo sem permissão: a tela avisa, e permitir agenda o que faltava', async () => {
+  test('celular novo sem permissão: a lista avisa, e permitir agenda o que faltava', async () => {
     notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
     useAppStore.setState({ account: ANA, reminders: [losartana], doses: [{ ...losartana, takenAt: null }] });
     await open(MedicationsScreen);
-    expect(seen('Os avisos estão bloqueados') && seen(/vale em todos os aparelhos em que você usa esta conta/)).toBe(true);
+    expect(seen('Sem isso, nenhum aviso aparece neste aparelho.')).toBe(true);
     notifications.askPermission.mockResolvedValueOnce('granted');
     notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
-    await press('Permitir avisos');
+    await press('Permitir notificações');
     await act(async () => {});
     expect(Linking.openSettings).not.toHaveBeenCalled();
     expect(useAppStore.getState().restoreReminders).toHaveBeenCalled();
-    expect(seen('Os avisos estão bloqueados')).toBe(false);
+    expect(seen('Os avisos estão funcionando')).toBe(true);
   });
 
   test('editar preenche o formulário; excluir só com confirmação', async () => {
@@ -418,11 +432,11 @@ describe('remédios', () => {
     await open(ReminderScreen);
     expect(rntl.screen.getByLabelText('Hora').props.value).toBe('08');
     confirm.mockResolvedValueOnce(false);
-    await press('Excluir lembrete');
+    await press('Excluir Losartana');
     expect(useAppStore.getState().deleteReminder).not.toHaveBeenCalled();
-    await press('Excluir lembrete');
+    await press('Excluir Losartana');
     expect(useAppStore.getState().deleteReminder).toHaveBeenCalledWith(7);
-    expect(showToast).toHaveBeenCalledWith({ message: 'Lembrete excluído.' });
+    expect(showToast).toHaveBeenCalledWith({ message: 'Remédio excluído.' });
   });
 });
 

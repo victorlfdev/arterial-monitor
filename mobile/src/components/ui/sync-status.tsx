@@ -29,7 +29,7 @@ export function SyncStatus() {
     syncing: { icon: "sync", color: colors.accent, title: "Sincronizando…", detail: "", retry: false },
     ok: { icon: "cloud-done", color: colors.success.text, title: last ? `Sincronizado ${last}` : "Sincronizado", detail: waiting, retry: false },
     offline: { icon: "cloud-off", color: colors.warning.text, title: "Sem conexão com o servidor", detail: waiting || "Seus dados estão guardados neste aparelho.", retry: true },
-    unauthorized: { icon: "lock", color: colors.warning.text, title: "Entre de novo na sua conta", detail: "Seus dados continuam neste aparelho. Para voltar a enviar, abra Ajustes e toque em Entrar de novo com Google.", retry: false },
+    unauthorized: { icon: "lock", color: colors.warning.text, title: "Entre de novo na sua conta", detail: "Seus dados continuam neste aparelho. Para voltar a enviar, abra Ajustes, Mais opções, Conta, e toque em Entrar de novo com Google.", retry: false },
     error: { icon: "alert", color: colors.danger.text, title: "Não foi possível sincronizar", detail: waiting || "Seus dados estão guardados neste aparelho.", retry: true },
   };
   const look = looks[status] ?? looks.idle;

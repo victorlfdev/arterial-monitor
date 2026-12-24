@@ -24,7 +24,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 
 ## Operating Context
 
-- Celular ou tablet em retrato, pt-BR, com internet intermitente
+- Celular em pé; tablet em pé ou deitado; pt-BR, com internet intermitente
 - Medições de manhã e à noite; lembretes opcionais, nos horários que a pessoa escolher
 - Tudo é gravado primeiro no aparelho e sincronizado depois, se a pessoa entrar em uma conta, com o servidor da família (Express e SQLite em Docker)
 
@@ -47,7 +47,9 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Apple Saúde e Health Connect, opcionais
 - Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses tomadas e puladas, semanas, pausas, nome e dados da pessoa
 - Dados separados por conta no mesmo aparelho
-- 4 abas: Início, Histórico, Conquistas, Ajustes
+- 4 abas: Hoje, Remédios, Histórico, Ajustes. Conquistas fica dentro do Histórico
+- Hoje muda com a hora: o remédio do horário, com "Tomei" em um toque, ou medir; a última medição está sempre à vista
+- Cadastro de remédio em três passos: nome, horários e conferência; o resto é opcional
 
 **Constraints:**
 - Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa só vê dados de outra se for convidada por ela, e só o que ela permitir
@@ -75,7 +77,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 3. **Informar sem diagnosticar.** Nada de sugerir remédio, dose ou mudança de tratamento. Em valores muito altos, dizer com clareza quando procurar atendimento.
 4. **O aparelho basta.** Registrar, consultar e gerar o relatório funcionam sem rede e sem servidor.
 5. **Só o que é verdade.** Sem dados fictícios, sem "em breve" e sem promessa de proteção que não existe.
-6. **Calma e clareza.** Uma ação principal por tela; o que é técnico fica em segundo plano.
+6. **Calma e clareza.** Uma ação principal por tela; o que é técnico fica em "Mais opções". Quem nunca usou o app precisa achar os remédios sem ajuda.
 
 ## Accessibility & Inclusion
 

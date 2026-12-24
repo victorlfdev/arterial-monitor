@@ -20,8 +20,8 @@ interface Step {
   resolve: () => Promise<void>;
 }
 
-/** Confere o que falta liberar no aparelho para os avisos tocarem e deixa testar. */
-export function AlarmCheck() {
+/** Confere o que falta liberar no aparelho para os avisos tocarem e deixa testar. `brief`: sem o que é só recomendado. */
+export function AlarmCheck({ brief = false }: { brief?: boolean }) {
   const colors = useAppColors();
   const type = useType();
   const { state, refresh } = useReminderState();
@@ -60,7 +60,7 @@ export function AlarmCheck() {
     });
   }
   const ready = !!state && steps.length === 0;
-  if (alarm && state && !state.batteryFree) {
+  if (!brief && alarm && state && !state.batteryFree) {
     steps.push({
       id: "battery", title: "Recomendado: bateria sem restrição", button: "Liberar bateria", optional: true,
       message: "Alguns celulares fecham os aplicativos para economizar bateria, e isso pode atrasar um aviso.",
@@ -82,12 +82,12 @@ export function AlarmCheck() {
   };
 
   return (
-    <View style={styles.list}>
+    <View style={brief ? styles.brief : styles.list}>
       {ready && (
         <View style={styles.line} accessible accessibilityLiveRegion="polite">
           <Icon name="check-circle" size={24} color={colors.success.text} />
           <Text style={[type.body, styles.text, { color: colors.label }]}>
-            {alarm ? "Tudo certo: os alarmes podem tocar neste aparelho." : "Tudo certo: as notificações estão permitidas neste aparelho."}
+            {alarm ? "Os alarmes estão funcionando" : "Os avisos estão funcionando"}
           </Text>
         </View>
       )}
@@ -108,7 +108,7 @@ export function AlarmCheck() {
       ))}
       <View style={styles.step}>
         <Button
-          title={alarm ? "Testar alarme" : "Testar notificação"} icon="bell" variant="secondary"
+          title={"Ouvir um teste"} icon="bell" variant="secondary"
           loading={busy === "test"} disabled={!!busy && busy !== "test"}
           onPress={() => run("test", async () => {
             await testAlarm();
@@ -117,7 +117,7 @@ export function AlarmCheck() {
         />
         {alarm && (
           <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
-            Toca em 5 segundos. Depois de tocar no botão, bloqueie a tela para ver como o alarme aparece.
+            Toca em 5 segundos. Se quiser, bloqueie a tela para ver como o alarme aparece.
           </Text>
         )}
       </View>
@@ -127,6 +127,7 @@ export function AlarmCheck() {
 
 const styles = StyleSheet.create({
   list: { gap: spacing.xl },
+  brief: { gap: spacing.md },
   step: { gap: spacing.sm },
   line: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
   text: { flex: 1, gap: 2 },

@@ -50,7 +50,7 @@ export function LockScreen() {
           </Text>
           <Text style={[type.body, styles.text, { color: colors.secondaryLabel }]}>
             {impossible
-              ? "Este aparelho não tem mais bloqueio de tela, e sem ele não há como pedir a digital, o rosto ou a senha. Se você criar um de novo, pode ligar o bloqueio do app em Ajustes, Privacidade."
+              ? "Este aparelho não tem mais bloqueio de tela, e sem ele não há como pedir a digital, o rosto ou a senha. Se você criar um de novo, pode ligar o bloqueio do app em Ajustes, Mais opções, Privacidade."
               : "Use a digital, o rosto ou a senha deste aparelho para ver suas medições."}
           </Text>
           {message && (

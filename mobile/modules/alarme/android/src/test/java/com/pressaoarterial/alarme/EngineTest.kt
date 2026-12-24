@@ -341,4 +341,31 @@ class EngineTest {
     assertFalse(edit(entry(alarm = false)).live.single().alarm)
     assertEquals(snoozed.live, edit(entry()).live)
   }
+
+  // "Lembrar em 10 min" de dentro do app
+
+  @Test fun `lembrar de novo pelo app toca depois da soneca, mesmo sem aviso na barra`() {
+    val quiet = Engine.silence(start(entry()).tick("2026-03-02T08:00").state, setOf("a|$monday"), at("2026-03-02T08:00:10"))
+    val dismissed = Engine.dismiss(quiet, setOf("a|$monday"), at("2026-03-02T08:01"))
+    assertTrue(dismissed.live.isEmpty())
+    val again = Engine.remind(dismissed, setOf("a"), monday, at("2026-03-02T11:00"))
+    assertEquals(at("2026-03-02T11:10"), Engine.nextWakes(again, at("2026-03-02T11:00"), zone).clock)
+    val rung = again.tick("2026-03-02T11:10").state
+    assertEquals(mapOf("a" to Phase.RINGING), rung.phases())
+    assertEquals(monday, Engine.take(rung, setOf("a|$monday"), at("2026-03-02T11:10:05")).actions.single().day)
+  }
+
+  @Test fun `lembrar de novo cala o que toca e ignora o que ja foi marcado, desligado ou nao vale no dia`() {
+    val ringing = start(entry(), entry("b", done = setOf(monday)), entry("c", weekdays = 1), entry("m", kind = Kind.MEASUREMENT)).tick("2026-03-02T08:00").state
+    val state = Engine.remind(ringing, setOf("a", "b", "c", "m", "x"), monday, at("2026-03-02T08:00:20"))
+    assertEquals(listOf("a"), state.live.filter { it.phase == Phase.WAITING }.map { it.id })
+    assertEquals(State(), Engine.remind(State(), setOf("a"), monday, at("2026-03-02T08:00")))
+  }
+
+  @Test fun `lembrar de novo na hora exata nao avisa em dobro`() {
+    val state = Engine.remind(start(entry()), setOf("a"), monday, at("2026-03-02T08:00"))
+    val tick = state.tick("2026-03-02T08:00:01")
+    assertTrue(tick.fired.isEmpty())
+    assertEquals(1, tick.state.live.size)
+  }
 }

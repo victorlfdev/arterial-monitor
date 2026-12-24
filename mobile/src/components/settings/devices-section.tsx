@@ -68,7 +68,7 @@ export function DevicesSection() {
           </Card>
         );
       })}
-      {devices && <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Para sair neste aparelho, volte a Ajustes e toque em Sair.</Text>}
+      {devices && <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Para sair neste aparelho, volte à tela da conta e toque em Sair.</Text>}
     </View>
   );
 }

@@ -109,7 +109,7 @@ export function PurposeChips({ form }: { form: AboutForm }) {
           <Chip key={value} label={title} selected={form.values.purpose === value} onPress={() => form.update({ purpose: value })} />
         ))}
       </View>
-      <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Muda a ordem do que aparece no Início.</Text>
+      <Text style={[type.footnote, { color: colors.secondaryLabel }]}>Muda só o que o app destaca para você.</Text>
     </View>
   );
 }

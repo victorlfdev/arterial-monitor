@@ -1,7 +1,7 @@
 // O fuso não pode mudar dentro do Jest: este arquivo se executa de novo em outros fusos (ver o último teste).
 const { spawnSync } = require('node:child_process');
 const {
-  readingStreaks, summarizeReadings, periodOf, filterByDays, periodAverages, weeklyGoal, todayStatus,
+  readingStreaks, summarizeReadings, periodOf, filterByDays, periodAverages, weeklyGoal,
 } = require('../readingStats');
 const { weekProgress, countCompletedWeeks } = require('../measurementWeek');
 const { achievements } = require('../achievements');
@@ -17,11 +17,6 @@ describe('períodos', () => {
     [28, 0, 0, 'evening', '2026-10-27'], [28, 3, 59, 'evening', '2026-10-27'], [1, 1, 0, 'evening', '2026-09-30'],
   ])('dia %i às %i:%i', (day, hour, minute, period, expected) => {
     expect(periodOf(new Date(2026, 9, day, hour, minute))).toEqual({ period, day: expected });
-  });
-
-  test('situação de hoje, inclusive de madrugada', () => {
-    expect(todayStatus([at(28), at(27, 20)], today)).toEqual({ morning: true, evening: false });
-    expect(todayStatus([at(27, 8), at(28, 0, 10)], new Date(2026, 9, 28, 0, 30))).toEqual({ morning: true, evening: true });
   });
 
   test('médias por período ignoram a tarde e valem null sem medições', () => {

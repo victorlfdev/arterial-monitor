@@ -1,9 +1,12 @@
-const mockRouter = { push: jest.fn() };
+const mockRouter = { push: jest.fn(), dismissTo: jest.fn() };
 const mockConfirm = jest.fn();
 const mockToast = jest.fn();
 const mockShare = jest.fn();
 const mockWeeks = jest.fn(async () => []);
-jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
+let mockParams = {};
+jest.mock('expo-router', () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => mockParams, useFocusEffect: effect => require('react').useEffect(effect, [effect]) }));
+jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 0 }));
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('@/lib/confirm', () => ({ confirm: (...args) => mockConfirm(...args) }));
 jest.mock('@/components/ui/snackbar', () => ({ showToast: (...args) => mockToast(...args) }));
 jest.mock('@/services/report', () => ({ shareReport: (...args) => mockShare(...args) }));
@@ -17,6 +20,7 @@ const useAppStore = require('@/store/useAppStore').default;
 const { dayKey } = require('@/lib/dates');
 const { historySections, noFilters } = require('@/components/history/history-data');
 const HistoryScreen = require('../app/(graficos)/historico').default;
+const ReadingScreen = require('../app/(graficos)/medicao').default;
 const ReportScreen = require('../app/(graficos)/report').default;
 
 const h = React.createElement;
@@ -33,7 +37,7 @@ beforeEach(() => {
   mockWeeks.mockResolvedValue([]);
   useAppStore.setState({
     readings: some, loading: false, loadError: null, today: dayKey(now), syncStatus: 'ok', lastSync: null, pendingCount: 0,
-    reminders: [], doses: [], about: { birthDate: null, purpose: null, pregnant: null }, loadDoseMarks: jest.fn(async () => []), week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
+    medications: ['Outro'], dataOwner: 0, reminders: [], doses: [], about: { birthDate: null, purpose: null, pregnant: null }, loadDoseMarks: jest.fn(async () => []), week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
   });
 });
 afterEach(() => jest.useRealTimers());
@@ -88,27 +92,41 @@ describe('lista', () => {
     expect(useAppStore.getState().fetchReadings).toHaveBeenCalled();
   });
 
-  test('editar abre o formulário; excluir só depois de confirmar', async () => {
+  test('tocar em uma medição abre, e ali se edita ou exclui, só depois de confirmar', async () => {
     const { deleteReading } = useAppStore.getState();
     await render(h(HistoryScreen));
-    await press(/^Editar medição/);
-    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/new-reading', params: { id: '1', from: 'history' } });
+    await press(/^Pressão 118 por 76/);
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/medicao', params: { id: '1' } });
+    mockParams = { id: '1' };
+    await render(h(ReadingScreen));
+    await press('Editar');
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/new-reading', params: { id: '1', from: 'history' } });
     mockConfirm.mockResolvedValueOnce(false);
-    await press(/^Excluir medição/);
+    await press('Excluir');
     expect(deleteReading).not.toHaveBeenCalled();
     mockConfirm.mockResolvedValue(true);
-    await press(/^Excluir medição/);
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ message: 'Medição excluída.', type: 'success' }));
-    expect(deleteReading).toHaveBeenCalledWith(1);
-    deleteReading.mockRejectedValue(new Error('Não foi possível excluir.'));
-    await press(/^Excluir medição/);
+    deleteReading.mockRejectedValueOnce(new Error('Não foi possível excluir.'));
+    await press('Excluir');
     await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ message: 'Não foi possível excluir.', type: 'error' }));
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+    await press('Excluir');
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ message: 'Medição excluída.', type: 'success' }));
+    expect(deleteReading).toHaveBeenLastCalledWith(1);
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith('/historico');
+  });
+
+  test('conquistas e semana de medição continuam ao alcance', async () => {
+    await render(h(HistoryScreen));
+    await fireEvent.press(rntl.screen.getByRole('link', { name: /^Conquistas/ }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith('/conquistas');
+    await fireEvent.press(rntl.screen.getByRole('link', { name: /^Semana de medição/ }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith('/week');
   });
 
   test('5 mil medições não desenham 5 mil cartões', async () => {
     useAppStore.setState({ readings: Array.from({ length: 5000 }, (_, index) => reading(index + 1, Math.floor(index / 3), 130, 80)) });
     await render(h(HistoryScreen));
-    expect(rntl.screen.getAllByRole('button', { name: /^Editar/ }).length).toBeLessThan(60);
+    expect(rntl.screen.getAllByRole('button', { name: /^Pressão/ }).length).toBeLessThan(60);
   });
 });
 

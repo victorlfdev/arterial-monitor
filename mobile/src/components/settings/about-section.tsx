@@ -1,10 +1,8 @@
-import React, { useState } from "react";
+import React from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import Constants from "expo-constants";
-import { HowToSteps } from "@/components/home/how-to";
 import { Section } from "@/components/ui/section";
 import { spacing, useAppColors, useType } from "@/theme";
-import { LinkRow } from "./link-row";
 
 const topics = [
   {
@@ -17,7 +15,7 @@ const topics = [
   },
   {
     title: "Onde ficam seus dados",
-    text: "Tudo o que você registra fica neste aparelho. Se você entrar com uma conta Google, uma cópia também vai para o servidor da família e aparece nos seus outros aparelhos: medições, remédios com seus horários, dias e estoque, doses marcadas ou puladas, semanas de medição, pausas, seu nome e o que você contou em Sobre você. Os lembretes de medir, os ajustes dos avisos e o bloqueio do app valem só neste aparelho. Sair da conta não apaga nada: os dados dela continuam guardados aqui.",
+    text: "Tudo o que você registra fica neste aparelho. Se você entrar com uma conta Google, uma cópia também vai para o servidor da família e aparece nos seus outros aparelhos: medições, remédios com seus horários, dias e estoque, doses marcadas ou puladas, semanas de medição, pausas, seu nome e o que você contou em Meus dados. Os lembretes de medir, os ajustes dos avisos e o bloqueio do app valem só neste aparelho. Sair da conta não apaga nada: os dados dela continuam guardados aqui.",
   },
   {
     title: "Se trocar ou perder o celular",
@@ -34,12 +32,9 @@ const topics = [
 export function AboutSection() {
   const colors = useAppColors();
   const type = useType();
-  const [open, setOpen] = useState(false);
   const version = Constants.expoConfig?.version;
   return (
-    <Section title="Sobre">
-      <LinkRow title="Rever como medir" icon="help" expanded={open} onPress={() => setOpen(value => !value)} />
-      {open && <HowToSteps />}
+    <Section title="Sobre o PressãoViva">
       <View style={styles.list}>
         {topics.map(topic => (
           <View key={topic.title} style={styles.topic}>

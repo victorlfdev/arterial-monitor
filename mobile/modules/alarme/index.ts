@@ -60,6 +60,8 @@ export declare class AlarmModule extends NativeModule<AlarmEvents> {
   getActions(): Promise<AlarmAction[]>;
   /** Apaga da fila todas as ações até `upToSeq`, inclusive. */
   ackActions(upToSeq: number): Promise<void>;
+  /** Avisa de novo daqui a `snoozeMinutes` os remédios (keys) deste dia (yyyy-MM-dd) ainda sem marcação. */
+  remindAgain(ids: string[], day: string): Promise<void>;
   getStatus(): Promise<AlarmStatus>;
   openFullScreenSettings(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;

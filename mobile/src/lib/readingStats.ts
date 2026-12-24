@@ -164,12 +164,3 @@ export function weeklyGoal(
   const measuredDays = days.filter(day => day.any).length;
   return { days, measuredDays, goal: WEEKLY_GOAL, reached: measuredDays >= WEEKLY_GOAL };
 }
-
-export function todayStatus(readings: readonly Timed[], now: Date = new Date()): { morning: boolean; evening: boolean } {
-  const today = periodOf(now).day;
-  const status = { morning: false, evening: false };
-  for (const { day, period } of measuredPeriods(readings, now)) {
-    if (day === today && period) status[period] = true;
-  }
-  return status;
-}

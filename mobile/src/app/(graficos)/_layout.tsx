@@ -1,14 +1,16 @@
 import { Stack } from "expo-router/stack";
 import { useStackOptions } from "@/components/use-stack-options";
 
-// Quem chega direto ao relatório ainda encontra o Histórico ao voltar.
+// Quem chega direto a uma tela interna ainda encontra o Histórico ao voltar.
 export const unstable_settings = { initialRouteName: "historico" };
 
 export default function HistoricoLayout() {
   return (
     <Stack screenOptions={useStackOptions()}>
-      <Stack.Screen name="historico" options={{ title: "Histórico" }} />
+      <Stack.Screen name="historico" options={{ title: "Histórico", headerShown: false }} />
+      <Stack.Screen name="medicao" options={{ title: "Medição" }} />
       <Stack.Screen name="report" options={{ title: "Relatório" }} />
+      <Stack.Screen name="conquistas" options={{ title: "Conquistas" }} />
     </Stack>
   );
 }

@@ -34,7 +34,7 @@ const useAppStore = require('@/store/useAppStore').default;
 const { dayKey } = require('@/lib/dates');
 const { AccountOverlay } = require('@/components/account-overlay');
 const { BackupSection } = require('@/components/settings/backup-section');
-const { FamilySection } = require('@/components/settings/family-section');
+const { FamilyRow } = require('@/components/settings/family-row');
 const { SyncSection } = require('@/components/settings/sync-section');
 const FamilyScreen = require('../app/(profile)/familia').default;
 const DevicesScreen = require('../app/(profile)/aparelhos').default;
@@ -73,10 +73,10 @@ beforeEach(() => {
 });
 
 describe('família', () => {
-  test('sem conta: Ajustes não mostra a seção, e a tela explica e deixa entrar', async () => {
+  test('sem conta: a linha não pergunta ao servidor, e a tela explica e deixa entrar', async () => {
     useAppStore.setState({ account: null });
-    await open(FamilySection);
-    expect(rntl.screen.toJSON()).toBeNull();
+    await open(FamilyRow);
+    expect(rntl.screen.getByRole('link', { name: /^Família\. Quem acompanha você/ })).toBeTruthy();
     await open(FamilyScreen);
     await press('Entrar com Google');
     expect(useAppStore.getState().signIn).toHaveBeenCalled();
@@ -85,7 +85,7 @@ describe('família', () => {
 
   test('Ajustes conta os convites e abre a tela', async () => {
     family.listFamily.mockResolvedValue({ sharing: [], following: [link({ status: 'pending' })] });
-    await open(FamilySection);
+    await open(FamilyRow);
     await fireEvent.press(rntl.screen.getByRole('link', { name: /Você tem 1 convite para responder/ }));
     expect(router.push).toHaveBeenCalledWith('/(profile)/familia');
   });

@@ -1,19 +1,21 @@
 import React, { memo, useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChipGroup } from "@/components/history/chip-group";
 import { formatCount, historySections, measures, noFilters, periods, type Filters, type HistorySection, type PeriodDays } from "@/components/history/history-data";
 import { HistoryFilters } from "@/components/history/history-filters";
 import { PeriodSummary } from "@/components/history/period-summary";
 import { SyncNotice } from "@/components/history/sync-notice";
+import { DisplayText } from "@/components/home/display-text";
+import { LinkRow } from "@/components/settings/link-row";
+import { useTwoColumns } from "@/components/use-layout";
 import { PressureTrendChart } from "@/components/pressure-trend-chart";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { ReadingCard } from "@/components/ui/reading-card";
-import { showToast } from "@/components/ui/snackbar";
-import { confirm } from "@/lib/confirm";
 import { filterByDays } from "@/lib/readingStats";
 import { reportRange, summarizeReport } from "@/lib/report";
 import useAppStore from "@/store/useAppStore";
@@ -24,13 +26,12 @@ const periodOptions = periods.map(value => ({ value, label: `${value} dias` }));
 
 interface RowProps {
   reading: Reading;
-  onEdit: (id: number) => void;
-  onDelete: (reading: Reading) => void;
+  onOpen: (id: number) => void;
 }
-const Row = memo(function Row({ reading, onEdit, onDelete }: RowProps) {
+const Row = memo(function Row({ reading, onOpen }: RowProps) {
   return (
     <View style={styles.row}>
-      <ReadingCard reading={reading} onEdit={() => onEdit(reading.id)} onDelete={() => onDelete(reading)} />
+      <ReadingCard reading={reading} onPress={() => onOpen(reading.id)} />
     </View>
   );
 });
@@ -47,12 +48,12 @@ const Overview = memo(function Overview({ readings, today, onReport }: { reading
 
   return (
     <View style={styles.overview}>
+      <Button title="Relatório para o médico" icon="document" onPress={onReport} style={styles.report} />
       <ChipGroup label="Período do gráfico" options={periodOptions} value={days} onChange={setDays} />
       {visible.length > 0
         ? <Card><PressureTrendChart readings={visible} days={days} /></Card>
         : <PressureTrendChart readings={visible} days={days} />}
       <PeriodSummary title={`Média de ${days} dias`} summary={summary} />
-      <Button title="Relatório para o médico" icon="document" onPress={onReport} />
     </View>
   );
 });
@@ -66,7 +67,8 @@ export default function HistoryScreen() {
   const loadError = useAppStore(state => state.loadError);
   const today = useAppStore(state => state.today);
   const fetchReadings = useAppStore(state => state.fetchReadings);
-  const deleteReading = useAppStore(state => state.deleteReading);
+  const insets = useSafeAreaInsets();
+  const wide = useTwoColumns();
   const [filters, setFilters] = useState<Filters>(noFilters);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -84,26 +86,11 @@ export default function HistoryScreen() {
   const clear = useCallback(() => setFilters(current => ({ ...noFilters, order: current.order })), []);
   const add = useCallback(() => router.push("/new-reading"), [router]);
   const report = useCallback(() => router.push("/report"), [router]);
-  const edit = useCallback((id: number) => router.push({ pathname: "/new-reading", params: { id: String(id), from: "history" } }), [router]);
-  const remove = useCallback(async (reading: Reading) => {
-    const sure = await confirm({
-      title: "Excluir esta medição?",
-      message: `A medição ${reading.systolic}/${reading.diastolic} sai do seu histórico e não pode ser recuperada.`,
-      confirmLabel: "Excluir",
-      destructive: true,
-    });
-    if (!sure) return;
-    try {
-      await deleteReading(reading.id);
-      showToast({ message: "Medição excluída.", type: "success" });
-    } catch (error) {
-      showToast({ message: (error as Error).message, type: "error" });
-    }
-  }, [deleteReading]);
+  const open = useCallback((id: number) => router.push({ pathname: "/medicao", params: { id: String(id) } }), [router]);
 
   const renderItem = useCallback(
-    ({ item }: { item: Reading }) => <Row reading={item} onEdit={edit} onDelete={remove} />,
-    [edit, remove],
+    ({ item }: { item: Reading }) => <Row reading={item} onOpen={open} />,
+    [open],
   );
   const renderSectionHeader = useCallback(
     ({ section }: { section: HistorySection }) => (
@@ -112,16 +99,20 @@ export default function HistoryScreen() {
     [colors, type],
   );
 
+  const title = <DisplayText name="largeTitle" accessibilityRole="header">Histórico</DisplayText>;
+  const top = { paddingTop: insets.top + spacing.lg };
   if (loadError) {
-    return <View style={styles.message}><ErrorState message={loadError} onRetry={() => { void reload(); }} /></View>;
+    return <View style={[styles.message, top]}>{title}<ErrorState message={loadError} onRetry={() => { void reload(); }} /></View>;
   }
   if (!readings.length) {
     return loading ? (
-      <View style={styles.message}>
+      <View style={[styles.message, top]}>
+        {title}
         <ActivityIndicator size="large" color={colors.accent} accessibilityLabel="Carregando medições" />
       </View>
     ) : (
-      <View style={styles.message}>
+      <View style={[styles.message, top]}>
+        {title}
         <SyncNotice />
         <EmptyState
           icon="chart"
@@ -134,26 +125,36 @@ export default function HistoryScreen() {
   }
 
   const filtered = found !== readings.length;
-  return (
+  const overview = (
+    <>
+      {title}
+      <SyncNotice />
+      <Overview readings={readings} today={today} onReport={report} />
+      <View>
+        <LinkRow title="Conquistas" icon="trophy" detail="Sua constância, dias seguidos e pausa" onPress={() => router.push("/conquistas")} />
+        <LinkRow title="Semana de medição" icon="calendar" detail="Descubra sua média em casa, para levar à consulta" onPress={() => router.push("/week")} />
+      </View>
+    </>
+  );
+  const list = (
     <SectionList
+      style={styles.list}
       sections={sections}
       keyExtractor={keyOf}
       renderItem={renderItem}
       renderSectionHeader={renderSectionHeader}
-      contentInsetAdjustmentBehavior="automatic"
       stickySectionHeadersEnabled={false}
       initialNumToRender={6}
       maxToRenderPerBatch={8}
       windowSize={9}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={colors.accent} />}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, top]}
       ListHeaderComponent={
         <View style={[styles.row, styles.header]}>
-          <SyncNotice />
-          <Overview readings={readings} today={today} onReport={report} />
-          <View style={styles.listIntro}>
-            <Text accessibilityRole="header" style={[type.title, { color: colors.label }]}>Todas as medições</Text>
-            <Text accessibilityLiveRegion="polite" style={[type.body, { color: colors.secondaryLabel }]}>
+          {!wide && overview}
+          <View style={!wide && styles.listIntro}>
+            <Text accessibilityRole="header" style={[type.title, { color: colors.label }]}>Medições</Text>
+            <Text accessibilityLiveRegion="polite" style={[type.body, styles.count, { color: colors.secondaryLabel }]}>
               {filtered
                 ? `${measures(found)} de ${formatCount(readings.length)}, em todo o histórico.`
                 : `${measures(found)} em todo o histórico, não só no período do gráfico.`}
@@ -172,6 +173,12 @@ export default function HistoryScreen() {
       }
     />
   );
+  return (
+    <View style={styles.columns}>
+      {wide && <ScrollView style={styles.list} contentContainerStyle={[styles.content, styles.header, top]}>{overview}</ScrollView>}
+      {list}
+    </View>
+  );
 }
 
 const keyOf = (reading: Reading) => String(reading.id);
@@ -180,8 +187,12 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
   row: { width: "100%", maxWidth: 640, alignSelf: "center", marginBottom: spacing.md },
   day: { marginTop: spacing.md, marginBottom: spacing.sm },
-  header: { gap: spacing.lg, paddingTop: spacing.sm },
+  header: { gap: spacing.lg },
+  columns: { flex: 1, flexDirection: "row", width: "100%", maxWidth: 1240, alignSelf: "center" },
+  list: { flex: 1 },
+  count: { marginVertical: spacing.sm },
+  report: { minHeight: 60 },
   overview: { gap: spacing.xl },
-  listIntro: { gap: spacing.sm, marginTop: spacing.xl },
-  message: { flex: 1, width: "100%", maxWidth: 672, alignSelf: "center", padding: spacing.lg },
+  listIntro: { marginTop: spacing.md },
+  message: { flex: 1, width: "100%", maxWidth: 672, alignSelf: "center", padding: spacing.lg, gap: spacing.lg },
 });
