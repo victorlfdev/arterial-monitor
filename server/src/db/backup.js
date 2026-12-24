@@ -28,7 +28,7 @@ function listBackups(dir, kind, name = 'readings') {
 /**
  * Confere a cópia e troca o database_id dela. Se um dia for restaurada, os
  * celulares percebem que o banco mudou e reenviam o que foi medido depois dela.
- * A cópia das contas fica sem sessões, para não reviver as que foram encerradas.
+ * A cópia das contas fica sem sessões nem vínculos de família, para não reviver um acesso já encerrado.
  */
 async function finishCopy(file) {
   const copy = await openDatabase(file, sqlite3.OPEN_READWRITE);
@@ -37,7 +37,14 @@ async function finishCopy(file) {
     if (quick_check !== 'ok') throw new Error(`A cópia de segurança está corrompida: ${quick_check}`);
     const has = table => getSingle(copy, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [table]);
     if (await has('sync_state')) await run(copy, 'UPDATE sync_state SET database_id = ?', [randomUUID()]);
-    if (await has('sessions')) await run(copy, 'DELETE FROM sessions');
+    let emptied = false;
+    for (const table of ['sessions', 'family_links']) {
+      if (!await has(table)) continue;
+      await run(copy, `DELETE FROM ${table}`);
+      emptied = true;
+    }
+    // Sem isto, as linhas apagadas continuam legíveis nas páginas livres do arquivo.
+    if (emptied) await run(copy, 'VACUUM');
   } finally {
     await closeDatabase(copy);
   }

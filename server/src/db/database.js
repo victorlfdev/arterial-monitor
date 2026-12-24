@@ -2,11 +2,19 @@ const path = require('path');
 const fs = require('fs');
 const sqlite3 = require('sqlite3');
 const { run, getSingle } = require('../utils/db-helpers');
+const { HttpError } = require('../utils/http');
 const { MIGRATIONS, ACCOUNT_MIGRATIONS, hasData } = require('./migrations');
 const { createBackup, listBackups, openDatabase, closeDatabase } = require('./backup');
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.resolve(__dirname, '..', '..', '..', 'data'));
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+
+/** A conta foi excluída enquanto o pedido estava em andamento. */
+class AccountRemovedError extends HttpError {
+  constructor() {
+    super(401, 'Esta conta foi excluída.', 'unauthorized');
+  }
+}
 
 async function runTransaction(db, task) {
   await run(db, 'BEGIN IMMEDIATE');
@@ -71,9 +79,16 @@ function assertWritable(file, backupDir) {
 function createDatabase({ name, file, backupDir, migrations, mainTables }) {
   let opening = null;
   let queue = Promise.resolve();
+  // Continua preenchida depois da exclusão: um pedido atrasado não pode recriar a pasta.
+  let removing = null;
+
+  function assertPresent() {
+    if (removing) throw new AccountRemovedError();
+  }
 
   // A promessa é guardada antes de abrir: pedidos simultâneos recebem a mesma conexão.
-  function getDb() {
+  async function getDb() {
+    assertPresent();
     opening ??= (async () => {
       assertWritable(file, backupDir);
       const db = await openDatabase(file, sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE);
@@ -100,6 +115,15 @@ function createDatabase({ name, file, backupDir, migrations, mainTables }) {
     return result;
   }
 
+  async function use(task) {
+    const db = await getDb();
+    return withLock(() => {
+      // A exclusão pode ter começado enquanto o pedido esperava na fila.
+      assertPresent();
+      return task(db);
+    });
+  }
+
   return {
     name,
     file,
@@ -108,22 +132,17 @@ function createDatabase({ name, file, backupDir, migrations, mainTables }) {
     getDb,
 
     /** Uso da conexão sem abrir transação (leituras e backup), nunca no meio da transação de outra requisição. */
-    async read(task) {
-      const db = await getDb();
-      return withLock(() => task(db));
-    },
+    read: use,
 
     /** Escrita atômica. Responda ao cliente só depois que a promessa resolver (após o COMMIT). */
-    async write(task) {
-      const db = await getDb();
-      return withLock(() => runTransaction(db, task));
-    },
+    write: task => use(db => runTransaction(db, task)),
 
     /** Espera a fila terminar, grava o WAL no arquivo principal e fecha. */
     async close() {
       const db = await opening?.catch(() => null);
       if (!db) return;
       await withLock(async () => {
+        if (!opening) return;
         try {
           await run(db, 'PRAGMA wal_checkpoint(TRUNCATE)');
         } finally {
@@ -131,6 +150,29 @@ function createDatabase({ name, file, backupDir, migrations, mainTables }) {
           opening = null;
         }
       });
+    },
+
+    isRemoved: () => removing !== null,
+
+    /**
+     * Recusa pedidos novos, espera o que está em curso, fecha e apaga `folders`; só então roda `afterwards`.
+     * Se algo falhar, o banco volta a atender e a exclusão pode ser repetida.
+     */
+    remove(folders, afterwards) {
+      removing ??= (async () => {
+        const db = await opening?.catch(() => null);
+        await withLock(async () => {
+          // Um banco danificado não pode impedir a exclusão.
+          if (db) await closeDatabase(db).catch(error => console.error(`Não foi possível fechar ${file}:`, error));
+          opening = null;
+          for (const folder of folders) await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 });
+          await afterwards();
+        });
+      })().catch(error => {
+        removing = null;
+        throw error;
+      });
+      return removing;
     },
   };
 }
@@ -163,6 +205,14 @@ function personDb(accountId) {
   return people.get(accountId);
 }
 
+/** Apaga o banco e as cópias de uma conta e, por último, chama `afterwards` para apagar a conta. */
+function removePerson(accountId, afterwards) {
+  // personDb confere o id antes de ele virar caminho.
+  const database = personDb(accountId);
+  // Nesta ordem: o script de backup, em outro processo, desfaz a cópia se o banco sumir.
+  return database.remove([path.join(DATA_DIR, 'pessoas', accountId), path.join(BACKUP_DIR, accountId)], afterwards);
+}
+
 /** Fecha todos os bancos, mesmo que algum falhe. */
 async function closeAll() {
   const results = await Promise.allSettled([...people.values(), accountsDb].map(database => database.close()));
@@ -170,4 +220,4 @@ async function closeAll() {
   if (errors.length) throw new AggregateError(errors, `${errors.length} banco(s) não fecharam corretamente.`);
 }
 
-module.exports = { initDb, accountsDb, personDb, closeAll };
+module.exports = { initDb, accountsDb, personDb, removePerson, closeAll, AccountRemovedError };

@@ -15,6 +15,7 @@ const { DAY_MS } = require('./utils/dates');
 const { HttpError } = require('./utils/http');
 const { createAuthRoutes } = require('./routes/auth');
 const accountRoutes = require('./routes/account');
+const { createFamilyRoutes } = require('./routes/family');
 const readingsRoutes = require('./routes/readings');
 const medicationsRoutes = require('./routes/medications');
 const syncRoutes = require('./routes/sync');
@@ -71,12 +72,14 @@ app.get('/health', async (req, res) => {
 app.use(createRateLimiter({ windowMs: config.rateLimitWindowMs, maxRequests: config.rateLimitMaxRequests }));
 app.use('/api/auth', createAuthRoutes({ googleClientId: config.googleClientId, isAllowed }));
 // Tudo o que vem depois em /api exige sessão e só enxerga o banco da conta dela.
+// A única exceção é o resumo de /api/family, que confere o vínculo.
 app.use('/api', requireSession(isAllowed));
 // Um lote cheio (100 medições com textos no limite) passa de 1 MB.
 app.use('/api/sync', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 app.use('/api', accountRoutes);
+app.use('/api/family', createFamilyRoutes(isAllowed));
 app.use('/api/readings', readingsRoutes);
 app.use('/api/medications', medicationsRoutes);
 app.use('/api/sync', syncRoutes);

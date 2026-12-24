@@ -3,7 +3,7 @@ const path = require('path');
 const sqlite3 = require('sqlite3');
 const { loadApp, signIn, cleanup, tempDir } = require('../../test/helpers');
 const { initDb } = require('./database');
-const { MIGRATIONS, decodeEntities } = require('./migrations');
+const { MIGRATIONS, ACCOUNT_MIGRATIONS, decodeEntities } = require('./migrations');
 const { listBackups, openDatabase, closeDatabase } = require('./backup');
 const { run, runQuery, getSingle } = require('../utils/db-helpers');
 
@@ -123,6 +123,45 @@ describe('from version 1 to 2', () => {
     expect(await tables()).toEqual(before);
     expect(await getSingle(db, "SELECT name FROM sqlite_master WHERE name = 'items'")).toBeUndefined();
     expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+  });
+});
+
+describe('contas.db from version 1 to 2', () => {
+  const options = { name: 'contas', migrations: ACCOUNT_MIGRATIONS };
+  const copies = () => listBackups(path.join(dir, 'backups'), 'antes-da-migracao-v1', 'contas');
+  beforeEach(async () => {
+    await migrate({ ...options, migrations: ACCOUNT_MIGRATIONS.slice(0, 1) });
+    await run(db, "INSERT INTO accounts VALUES ('conta', 'sub', 'ana@example.com', 'Ana', '2026-01-01', '2026-01-01')");
+    await run(db, "INSERT INTO sessions VALUES ('h1', 'conta', 'Celular', '2026-01-01', '2026-01-02'), ('h2', 'conta', NULL, '2026-01-01', '2026-01-02')");
+  });
+
+  test('keeps accounts and sessions, gives each session an id and copies the database first', async () => {
+    const accounts = await runQuery(db, 'SELECT * FROM accounts');
+    await migrate(options);
+    expect(await runQuery(db, 'SELECT * FROM accounts')).toEqual(accounts);
+    const sessions = await runQuery(db, 'SELECT * FROM sessions ORDER BY token_hash');
+    const id = expect.stringMatching(/^[a-f\d-]{36}$/);
+    expect(sessions).toEqual([
+      { id, token_hash: 'h1', account_id: 'conta', device_name: 'Celular', created_at: '2026-01-01', last_used_at: '2026-01-02' },
+      { id, token_hash: 'h2', account_id: 'conta', device_name: null, created_at: '2026-01-01', last_used_at: '2026-01-02' },
+    ]);
+    expect(sessions[0].id).not.toBe(sessions[1].id);
+    expect(copies()).toHaveLength(1);
+    const copy = await openDatabase(copies()[0], sqlite3.OPEN_READONLY);
+    expect(await getSingle(copy, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+    expect(await runQuery(copy, 'SELECT * FROM accounts')).toEqual(accounts);
+    expect(await runQuery(copy, 'SELECT * FROM sessions')).toEqual([]);
+    await closeDatabase(copy);
+  });
+
+  test('a failure leaves the database in version 1', async () => {
+    const failing = async connection => {
+      await ACCOUNT_MIGRATIONS[1](connection);
+      throw new Error('falha simulada');
+    };
+    await expect(migrate({ ...options, migrations: [ACCOUNT_MIGRATIONS[0], failing] })).rejects.toThrow('falha simulada');
+    expect(await getSingle(db, 'PRAGMA user_version')).toEqual({ user_version: 1 });
+    expect(Object.keys((await runQuery(db, 'SELECT * FROM sessions'))[0])).not.toContain('id');
   });
 });
 

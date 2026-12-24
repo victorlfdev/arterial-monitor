@@ -150,8 +150,24 @@ async function accountsToVersion1(db) {
     device_name TEXT, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL)`);
 }
 
+/** Versão 2: um id público para cada sessão (o hash do token nunca sai do servidor) e os vínculos de família. */
+async function accountsToVersion2(db) {
+  await run(db, 'ALTER TABLE sessions ADD COLUMN id TEXT');
+  for (const { token_hash: hash } of await runQuery(db, 'SELECT token_hash FROM sessions')) {
+    await run(db, 'UPDATE sessions SET id = ? WHERE token_hash = ?', [randomUUID(), hash]);
+  }
+  await run(db, 'CREATE UNIQUE INDEX idx_sessions_id ON sessions(id)');
+  // O convite é para um e-mail. Ao aceitar, guest_id prende o vínculo àquela conta: um e-mail pode mudar de dono.
+  await run(db, `CREATE TABLE family_links (
+    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    guest_email TEXT NOT NULL, guest_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+    share_names INTEGER NOT NULL, share_readings INTEGER NOT NULL, created_at TEXT NOT NULL,
+    UNIQUE (owner_id, guest_email))`);
+  await run(db, 'CREATE INDEX idx_family_guest ON family_links(guest_email)');
+}
+
 // Versões de contas.db, com a mesma regra.
-const ACCOUNT_MIGRATIONS = [accountsToVersion1];
+const ACCOUNT_MIGRATIONS = [accountsToVersion1, accountsToVersion2];
 
 async function hasData(db) {
   for (const table of ['readings', 'medications', 'items', 'accounts']) {

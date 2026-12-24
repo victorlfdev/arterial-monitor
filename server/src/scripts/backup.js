@@ -27,8 +27,18 @@ async function backup(database, keep) {
   try {
     const { name, backupDir } = database;
     const file = await withConnection(database, db => createBackup(db, backupDir, { name, kind: 'manual', keep }));
+    // A conta pode ter sido excluída durante a cópia, que não pode sobrar. As outras cópias quem apaga é o servidor.
+    if (database !== accountsDb && !fs.existsSync(database.file)) {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+      console.log(`${database.file} foi excluído durante a cópia, que foi descartada.`);
+      return;
+    }
     console.log(`Backup concluído: ${file}`);
   } catch (error) {
+    if (database !== accountsDb && !fs.existsSync(database.file)) {
+      console.log(`${database.file} foi excluído antes da cópia.`);
+      return;
+    }
     fail(database, error);
   }
 }
