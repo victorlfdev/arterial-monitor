@@ -4,6 +4,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { AsNeededToday } from "@/components/home/as-needed-today";
 import { BigPressure, DisplayText } from "@/components/home/display-text";
 import { NowCard } from "@/components/home/now-card";
 import { LoadError, Page, WhenReady } from "@/components/home/page";
@@ -77,7 +78,8 @@ function Today() {
     </Text>
   );
   const measure = <GradientButton title="Medir a pressão" icon="heart" onPress={() => router.push("/new-reading")} style={styles.measure} />;
-  const others = <TodayDoses due={due} />;
+  const others = <TodayDoses due={due} now={now} />;
+  const asNeeded = <AsNeededToday now={now} />;
   // Quem está na semana guiada, ou usa o app para a consulta, vê o próximo passo dela.
   const guided = (week || purpose === "appointment") && <GuidedWeek readings={readings} now={now} />;
   const thisWeek = readings.length > 0 && <ThisWeek readings={readings} now={now} />;
@@ -94,10 +96,10 @@ function Today() {
             {heading}
             {loadError && <LoadError message={loadError} />}
             <BlockedDoses />
-            {card ? <>{card}{others}</> : <>{measure}{last}{thisWeek}</>}
+            {card ? <>{card}{others}{asNeeded}</> : <>{measure}{last}{thisWeek}</>}
           </View>
           <View style={styles.column}>
-            {card ? <>{measure}{last}{guided}{thisWeek}</> : <>{others}{guided}</>}
+            {card ? <>{measure}{last}{guided}{thisWeek}</> : <>{others}{asNeeded}{guided}</>}
             <SyncStatus />
           </View>
         </View>
@@ -110,6 +112,7 @@ function Today() {
             {card ? <>{card}{last}{measure}</> : <>{measure}{last}</>}
           </View>
           {others}
+          {asNeeded}
           {guided}
           {thisWeek}
           <SyncStatus />

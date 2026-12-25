@@ -94,8 +94,9 @@ function recentDays(now = Date.now()) {
 
 /** Só as colunas do resumo: motivo, sintomas e notas nem saem do banco da pessoa. */
 async function readSummary(db) {
-  const reminders = await runQuery(db, `SELECT reminder.key, reminder.data, plan.data AS plan FROM items AS reminder
+  const reminders = await runQuery(db, `SELECT reminder.key, reminder.data, plan.data AS plan, cycle.data AS cycle FROM items AS reminder
     LEFT JOIN items AS plan ON plan.kind = 'plan' AND plan.key = reminder.key
+    LEFT JOIN items AS cycle ON cycle.kind = 'cycle' AND cycle.key = reminder.key
     WHERE reminder.kind = 'reminder' AND reminder.data IS NOT NULL`);
   // A chave é uuid|dia: o dia começa no caractere 38.
   const marks = await runQuery(db, `SELECT kind, substr(key, 1, 36) AS reminder_key, substr(key, 38) AS day,
@@ -103,8 +104,9 @@ async function readSummary(db) {
     FROM items WHERE kind IN ('dose', 'skip') AND data IS NOT NULL AND substr(key, 38) BETWEEN ? AND ? ORDER BY day, reminder_key, kind`, recentDays());
   const reading = await getSingle(db, `SELECT created_at, systolic, diastolic FROM readings
     WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`);
+  // Os remédios "se necessário" não são compartilhados: nem a hora em que um deles foi tomado pode aparecer aqui.
   const { updated_at: updatedAt } = await getSingle(db, `SELECT MAX(updated_at) AS updated_at FROM
-    (SELECT updated_at FROM items UNION ALL SELECT updated_at FROM readings)`);
+    (SELECT updated_at FROM items WHERE kind NOT IN ('as_needed', 'intake') UNION ALL SELECT updated_at FROM readings)`);
   return { reminders, marks, reading, updatedAt };
 }
 
@@ -129,7 +131,9 @@ async function getSummary(account, id, isAllowed) {
   // Confere de novo: a dona pode ter mudado ou desfeito o vínculo durante a leitura.
   const link = await findAccepted(account, id, isAllowed);
 
-  const active = reminders.map(row => ({ key: row.key, ...JSON.parse(row.data), plan: row.plan && JSON.parse(row.plan) })).filter(row => row.enabled);
+  const active = reminders.map(row => ({
+    key: row.key, ...JSON.parse(row.data), plan: row.plan && JSON.parse(row.plan), cycle: row.cycle && JSON.parse(row.cycle),
+  })).filter(row => row.enabled);
   const keys = new Set(active.map(row => row.key));
   // Na ordem da consulta, 'dose' vem antes de 'skip': se houver as duas, vale a dose.
   const doses = new Map();
@@ -140,9 +144,10 @@ async function getSummary(account, id, isAllowed) {
   return {
     person: { name: link.owner_name, email: link.owner_email },
     updated_at: updatedAt,
-    reminders: active.map(({ key, name, hour, minute, plan }) => ({
+    reminders: active.map(({ key, name, hour, minute, plan, cycle }) => ({
       key, name: link.share_names ? name : null, hour, minute,
       weekdays: plan?.weekdays ?? 127, since: plan?.since ?? null, ends_on: plan?.ends_on ?? null,
+      every_days: cycle?.every_days ?? null, cycle_start: cycle?.start ?? null,
     })).sort((a, b) => a.hour - b.hour || a.minute - b.minute || (a.key < b.key ? -1 : 1)),
     doses: [...doses.values()],
     last_reading: reading ? {

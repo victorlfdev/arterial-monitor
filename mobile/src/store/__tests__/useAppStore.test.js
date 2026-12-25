@@ -310,3 +310,76 @@ test('cópia: arquivo errado explica e não muda nada; linhas ruins ficam de for
     items: [{ kind: 'pause', key: '2026-01-01', data: {} }, { kind: 'pause', key: 'ontem', data: {} }, { kind: 'constructor', key: 'x', data: {} }],
   }))).toEqual({ readings: 1, items: 1 });
 });
+
+describe('tratamento', () => {
+  const times = [{ hour: 8, minute: 0 }, { hour: 20, minute: 0 }];
+  const ready = async () => { const app = openApp(); await app.state().init(); await settled(app); return app; };
+
+  test('se os avisos falham, volta tudo como era, com as mesmas keys, e nada some do servidor', async () => {
+    const app = await ready();
+    notifications.updateAlerts.mockRejectedValueOnce(new Error('denied'));
+    await expect(app.state().saveTreatment({ reminders: [], name: 'X', times })).rejects.toThrow('Não foi possível salvar o remédio');
+    expect(app.state().reminders).toEqual([]);
+    await app.state().saveTreatment({ reminders: [], name: 'Amoxicilina', times, days: 7, plan: { stock: 14, everyDays: 2, cycleStart: '2026-12-21' } });
+    await app.state().fetchReadings();
+    const before = app.state().reminders;
+    expect([before.length, server.liveItems('cycle').length, app.state().pendingCount]).toEqual([2, 2, 0]);
+    notifications.updateAlerts.mockRejectedValueOnce(new Error('denied'));
+    await expect(app.state().saveTreatment({
+      reminders: before.map(({ id }) => id), name: 'Outro', times: [{ id: before[1].id, hour: 9, minute: 0 }, { hour: 10, minute: 0 }], plan: { everyDays: null, cycleStart: null },
+    })).rejects.toThrow('Não foi possível salvar o remédio');
+    expect(app.state().reminders).toEqual(before);
+    await app.state().fetchReadings();
+    expect(await app.local.getReminders()).toEqual(before);
+    expect(server.liveItems('reminder').map(({ key }) => key).sort()).toEqual(before.map(({ key }) => key).sort());
+    expect([server.liveItems('cycle').length, server.liveItems('plan').length, await app.local.getPendingCount()]).toEqual([2, 2, 0]);
+    await app.state().deleteTreatment(before.map(({ id }) => id));
+    expect([app.state().reminders, app.state().doses]).toEqual([[], []]);
+  });
+
+  test('só pede permissão para ligar: ao criar, ou quando a pessoa pede', async () => {
+    const app = await ready();
+    notifications.requirePermission.mockRejectedValue(new Error('negada'));
+    await expect(app.state().saveTreatment({ reminders: [], name: 'X', times })).rejects.toThrow();
+    await app.state().saveTreatment({ reminders: [], name: 'X', times, enabled: false });
+    const reminders = app.state().reminders.map(({ id }) => id);
+    await app.state().saveTreatment({ reminders, plan: { dose: 'meio' } });
+    await expect(app.state().saveTreatment({ reminders, enabled: true })).rejects.toThrow();
+    expect(app.state().reminders).toMatchObject([{ enabled: false, plan: { dose: 'meio' } }, { enabled: false }]);
+  });
+
+  test('corrigir um dia que passou aparece na lista e na conta', async () => {
+    jest.useFakeTimers({ now: new Date(2026, 11, 20, 7), doNotFake: ['setImmediate', 'performance', 'setTimeout', 'clearTimeout'] });
+    const app = await ready();
+    await app.state().saveTreatment({ reminders: [], name: 'X', times, plan: { stock: 10 } });
+    jest.setSystemTime(new Date(2026, 11, 22, 12));
+    const [morning] = app.state().reminders;
+    await app.state().markDose(morning.id, 'taken', null, { day: '2026-12-20', at: new Date(2026, 11, 20, 8, 30) });
+    expect(app.state()).toMatchObject({ dosesTaken: 1, doses: [{ left: 9, takenAt: null }, { left: 9 }] });
+    expect((await app.state().loadPastDoses()).map(({ day, hour, takenAt }) => [day.slice(-2), hour, !!takenAt])).toEqual([
+      ['22', 8, false], ['21', 20, false], ['21', 8, false], ['20', 20, false], ['20', 8, true]]);
+    await expect(app.state().markDose(morning.id, 'taken', null, { day: '2026-12-01' })).rejects.toThrow('últimos 7 dias');
+  });
+});
+
+test('se necessário: fica na tela, sobe, e some dela na troca de conta', async () => {
+  const app = openApp();
+  await app.state().init();
+  await app.state().saveAsNeeded({ name: 'Dipirona', dose: null, minHours: 6 });
+  const [{ key }] = app.state().asNeeded;
+  const hours = count => new Date(Date.now() - count * 3_600_000);
+  await app.state().addIntake(key, hours(24 * 30));
+  await app.state().addIntake(key, hours(5));
+  await app.state().addIntake(key);
+  expect(app.state().intakes).toHaveLength(2);
+  expect(app.state().intakes[0].takenAt > app.state().intakes[1].takenAt).toBe(true);
+  expect(await app.state().loadIntakes()).toHaveLength(3);
+  await app.state().deleteIntake(app.state().intakes[0].key);
+  await app.state().deleteAsNeeded(key);
+  expect([app.state().asNeeded, app.state().intakes.length, app.state().dosesTaken]).toEqual([[], 1, 0]);
+  await waitFor(() => server.liveItems('intake').length === 2 && server.liveItems('as_needed').length === 0);
+  await expect(app.state().addIntake(key)).rejects.toThrow('Remédio não encontrado.');
+  await app.state().saveAsNeeded({ name: 'Dipirona', dose: null, minHours: null });
+  await app.state().signOut();
+  expect(app.state()).toMatchObject({ account: null, asNeeded: [], intakes: [] });
+});

@@ -37,7 +37,7 @@ beforeEach(() => {
   mockWeeks.mockResolvedValue([]);
   useAppStore.setState({
     readings: some, loading: false, loadError: null, today: dayKey(now), syncStatus: 'ok', lastSync: null, pendingCount: 0,
-    medications: ['Outro'], dataOwner: 0, reminders: [], doses: [], about: { birthDate: null, purpose: null, pregnant: null }, loadDoseMarks: jest.fn(async () => []), week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
+    medications: ['Outro'], dataOwner: 0, reminders: [], doses: [], asNeeded: [], intakes: [], loadIntakes: jest.fn(async () => []), about: { birthDate: null, purpose: null, pregnant: null }, loadDoseMarks: jest.fn(async () => []), week: null, profile: { name: 'Maria' }, fetchReadings: jest.fn(async () => {}), deleteReading: jest.fn(async () => {}),
   });
 });
 afterEach(() => jest.useRealTimers());
@@ -162,6 +162,35 @@ describe('relatório', () => {
     expect(text(/marcou 1 de 7 doses/)).toBeNull();
     await press('Compartilhar PDF');
     expect(mockShare).toHaveBeenCalledWith({ days: 7, name: 'Maria', includeDoses: false });
+  });
+
+  test('os remédios se necessário entram na prévia com o período inteiro, e saem com as doses', async () => {
+    const intake = (key, day, hour) => ({ key, medicationKey: 'n', name: 'Dipirona', dose: '1 comprimido', takenAt: new Date(2026, 11, day, hour, 20).toISOString() });
+    useAppStore.setState({
+      asNeeded: [{ key: 'n', name: 'Dipirona', dose: '1 comprimido', minHours: 6 }, { key: 'm', name: 'Paracetamol', dose: null, minHours: null }],
+      loadIntakes: jest.fn(async () => [intake('a', 21, 14), intake('b', 20, 9), intake('c', 1, 9)]),
+      reminders: [6, 14, 22].map((hour, id) => ({ id, key: `k${id}`, name: 'Amoxicilina', hour, minute: 0, enabled: true, plan: { dose: null, weekdays: 127, since: null, endsOn: null, everyDays: 2, cycleStart: '2026-12-01' } })),
+    });
+    await render(h(ReportScreen));
+    await waitFor(() => expect(text('Dipirona, 1 comprimido: marcou 2 vezes (20/12 às 09:20 e 21/12 às 14:20).')).toBeTruthy());
+    expect(text('Paracetamol: nenhuma vez marcada.') && text('Amoxicilina, às 06:00, 14:00 e 22:00. Dia sim, dia não.')).toBeTruthy();
+    await fireEvent.press(rntl.screen.getByRole('switch', { name: 'Incluir as doses de remédio' }));
+    expect(text(/^Dipirona/)).toBeNull();
+    // Trocou de conta: as tomadas da outra não ficam na tela enquanto as novas são lidas.
+    await fireEvent.press(rntl.screen.getByRole('switch', { name: 'Incluir as doses de remédio' }));
+    await act(async () => useAppStore.setState({ dataOwner: 1, asNeeded: [], loadIntakes: jest.fn(() => new Promise(() => {})) }));
+    expect(text(/^Dipirona/)).toBeNull();
+  });
+
+  test('a tomada marcada em outra aba, com o relatório aberto, entra na prévia', async () => {
+    const opened = Date.now();
+    useAppStore.setState({ asNeeded: [{ key: 'n', name: 'Dipirona', dose: null, minHours: null }] });
+    await render(h(ReportScreen));
+    await waitFor(() => expect(text('Dipirona: nenhuma vez marcada.')).toBeTruthy());
+    const taken = { key: 'a', medicationKey: 'n', name: 'Dipirona', dose: null, takenAt: new Date(opened + 10 * 60_000).toISOString() };
+    jest.setSystemTime(opened + 10 * 60_000);
+    await act(async () => useAppStore.setState({ intakes: [taken], loadIntakes: jest.fn(async () => [taken]) }));
+    await waitFor(() => expect(text(/^Dipirona: marcou 1 vez/)).toBeTruthy());
   });
 
   test('mostra o erro e deixa tentar de novo', async () => {

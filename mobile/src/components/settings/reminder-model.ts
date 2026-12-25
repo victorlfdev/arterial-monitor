@@ -1,5 +1,7 @@
 import { isRealDay } from "@/lib/age";
-import { describeWeekdays } from "@/lib/schedule";
+import { ALL_WEEKDAYS, describeSchedule, detectInterval } from "@/lib/schedule";
+import type { ReminderPlan } from "@/types";
+import { formatTime } from "./format";
 
 export interface TimeText { hour: string; minute: string }
 export interface TimeErrors { hour?: string; minute?: string }
@@ -36,12 +38,23 @@ export function parseDate(text: string): string | null {
 
 export const formatDay = (day: string) => day.split("-").reverse().join("/");
 
-/** describeWeekdays para o meio de uma frase. */
-export function weekdaysInline(weekdays: number): string {
-  const text = describeWeekdays(weekdays);
+type Days = Pick<ReminderPlan, "weekdays" | "everyDays">;
+
+/** describeSchedule para o meio de uma frase. */
+export function scheduleInline(plan: Days): string {
+  const text = describeSchedule(plan);
   return text[0].toLowerCase() + text.slice(1);
 }
 
 /** "08:00", "08:00 e 20:00" ou "08:00, 12:00 e 20:00" */
 export const joinList = (items: string[]) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
+
+/** "Todos os dias, às 08:00", ou "De 8 em 8 horas: 06:00, 14:00 e 22:00" quando os horários dividem o dia. */
+export function describeTimes(times: { hour: number; minute: number }[], plan: Days): string[] {
+  const at = joinList(times.map(formatTime));
+  const hours = detectInterval(times);
+  const days = describeSchedule(plan);
+  if (!hours) return [`${days}, às ${at}`];
+  return [`De ${hours} em ${hours} horas: ${at}`, ...(plan.everyDays || plan.weekdays !== ALL_WEEKDAYS ? [days] : [])];
+}

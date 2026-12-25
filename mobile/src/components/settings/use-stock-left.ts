@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { stockLeft } from "@/lib/stock";
 import useAppStore from "@/store/useAppStore";
 import type { DoseMark } from "@/types";
 
 /**
- * Quantos comprimidos restam de cada lembrete (pela key), inclusive dos que não valem hoje, que não
- * estão em `doses`. Só traz os que a pessoa controla, e só depois de ler as marcações.
+ * As doses marcadas, de onde sai o que resta de cada remédio. null enquanto não foram lidas, ou se
+ * a pessoa não controla o estoque de nenhum.
  */
-export function useStockLeft(): ReadonlyMap<string, number> {
+export function useStockMarks(): readonly DoseMark[] | null {
   const reminders = useAppStore(state => state.reminders);
   const doses = useAppStore(state => state.doses);
   const owner = useAppStore(state => state.dataOwner);
@@ -23,13 +22,5 @@ export function useStockLeft(): ReadonlyMap<string, number> {
     return () => { current = false; };
   }, [needed, doses, reminders, owner, loadDoseMarks]);
 
-  const left = new Map<string, number>();
-  if (read?.owner !== owner) return left;
-  for (const { key, plan } of reminders) {
-    const taken = plan.stockAt === null ? 0
-      : read.marks.filter(mark => mark.reminderKey === key && mark.status === "taken" && mark.at >= plan.stockAt!).length;
-    const count = stockLeft(plan, taken);
-    if (count !== null) left.set(key, count);
-  }
-  return left;
+  return needed && read?.owner === owner ? read.marks : null;
 }

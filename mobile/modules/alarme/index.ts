@@ -10,8 +10,12 @@ export interface AlarmEntry {
   detail: string | null;
   hour: number;
   minute: number;
-  /** Bit 0 = domingo … bit 6 = sábado. */
+  /** Bit 0 = domingo … bit 6 = sábado. Com ciclo, é ignorado. */
   weekdays: number;
+  /** A cada quantos dias (2 a 90), a contar de `cycleStart`. Os dois nulos ou os dois preenchidos. */
+  everyDays: number | null;
+  /** Primeiro dia do ciclo (yyyy-MM-dd). */
+  cycleStart: string | null;
   /** Último dia, inclusive (yyyy-MM-dd). */
   endsOn: string | null;
   mode: 'alarm' | 'notification';

@@ -37,7 +37,9 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Histórico, gráfico e relatório em PDF
 - Primeira abertura guiada: entrar ou usar sem conta, nome, nascimento, sexo, gravidez (só se fizer sentido), objetivo, lembretes e como medir
 - Lembretes de medição e de remédios. No Android, o remédio toca como alarme em tela cheia, mesmo com o aparelho bloqueado, com "Tomei", "Lembrar em 10 min" e "Parar o som"; a medição avisa por notificação, ou alarme se a pessoa quiser
-- Lembrete com dose em texto livre, dias da semana, último dia e estoque; dose tomada, pulada com motivo ou sem marcação
+- Remédio com dose em texto livre, horários escolhidos ou de tantas em tantas horas, dias da semana ou a cada N dias, duração ou último dia, e um estoque para todos os horários; dose tomada, pulada com motivo ou sem marcação
+- Correção das doses de hoje e dos 7 dias anteriores, com a hora em que a pessoa tomou
+- Remédios "se necessário", sem horário: marcar que tomou, ver a última vez e, se a pessoa anotou o intervalo da receita, uma confirmação antes dele. Vão no relatório
 - Widget com o próximo aviso do dia, sem valores de pressão nem nomes de remédio
 - Doses marcadas no relatório, como a pessoa as marcou
 - Família: outra pessoa com conta acompanha as doses, com convite e consentimento, que pode ser retirado
@@ -45,7 +47,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Exportar e restaurar uma cópia dos dados; ver aparelhos conectados; excluir a conta
 - Meta semanal, sequência com pausa e conquistas de constância
 - Apple Saúde e Health Connect, opcionais
-- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses tomadas e puladas, semanas, pausas, nome e dados da pessoa
+- Login opcional com conta Google, só no Android; sincronização por revisão com o servidor da família: medições, lembretes de remédio, doses tomadas e puladas, remédios se necessário, semanas, pausas, nome e dados da pessoa
 - Dados separados por conta no mesmo aparelho
 - 4 abas: Hoje, Remédios, Histórico, Ajustes. Conquistas fica dentro do Histórico
 - Hoje muda com a hora: o remédio do horário, com "Tomei" em um toque, ou medir; a última medição está sempre à vista
@@ -58,6 +60,8 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app é aberto aqui, com internet
 - Alarme em tela cheia e widget só existem no Android; no iPhone, os avisos são notificações
 - "Sem marcação" nunca é apresentado como "não tomou"
+- Os remédios "se necessário" não tocam e não são mostrados à família
+- O intervalo de um remédio "se necessário" é o que a pessoa anotou: o app mostra os fatos, não aconselha nem impede
 - O aviso à família depende da internet dos dois aparelhos e pode atrasar: não é serviço de emergência
 - A gravidez e a idade só acrescentam alertas, nunca retiram um
 - Leitura por foto e apps de saúde não existem no navegador nem no Expo Go; lembretes não existem no navegador

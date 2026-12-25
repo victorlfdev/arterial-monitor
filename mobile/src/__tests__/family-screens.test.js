@@ -31,7 +31,7 @@ const family = require('@/services/family');
 const watch = require('@/services/family-watch');
 const { getReminderState } = require('@/services/notifications');
 const useAppStore = require('@/store/useAppStore').default;
-const { dayKey } = require('@/lib/dates');
+const { addDays, dayKey } = require('@/lib/dates');
 const { AccountOverlay } = require('@/components/account-overlay');
 const { BackupSection } = require('@/components/settings/backup-section');
 const { FamilyRow } = require('@/components/settings/family-row');
@@ -103,6 +103,7 @@ describe('família', () => {
     confirm.mockResolvedValueOnce(false);
     await press('Convidar');
     expect(confirm.mock.lastCall[0].message).toMatch(/bia@example\.com vai ver.*doses.*quando foi sua última medição\. Também vai ver o nome dos remédios\./);
+    expect(confirm.mock.lastCall[0].message).toMatch(/os remédios que você toma só se necessário nunca são mostrados/);
     expect(family.inviteToFollowMe).not.toHaveBeenCalled();
     await press('Convidar');
     expect(family.inviteToFollowMe).toHaveBeenCalledWith('bia@example.com', { shareNames: true, shareReadings: false });
@@ -157,6 +158,17 @@ describe('família', () => {
     family.getFamilySummary.mockRejectedValue(new Error('Sem conexão com o servidor.'));
     await press('Atualizar os dados de Bia');
     expect(seen(/^Sem conexão com o servidor\. O que está abaixo pode ter mudado/) && seen(/^128\/82/)).toBe(true);
+  });
+
+  test('resumo respeita o ciclo e diz que os se necessário não são compartilhados', async () => {
+    family.listFamily.mockResolvedValue({ sharing: [], following: [link()] });
+    const cycle = days => [{ ...summary().reminders[0], everyDays: 2, cycleStart: addDays(dayKey(new Date()), days) }];
+    family.getFamilySummary.mockResolvedValue(summary({ reminders: cycle(-1) }));
+    await open(FamilyScreen);
+    expect(seen('Nenhuma dose prevista para hoje.') && seen(/só se necessário não são compartilhados nem contam nesta data/)).toBe(true);
+    family.getFamilySummary.mockResolvedValue(summary({ reminders: cycle(-2) }));
+    await press('Atualizar os dados de Bia');
+    expect(seen('00:00, Remédio')).toBe(true);
   });
 
   test('avisar neste aparelho: diz os limites, liga, e explica a permissão negada', async () => {

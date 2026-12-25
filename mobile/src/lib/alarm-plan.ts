@@ -35,6 +35,10 @@ export interface PlannedAlert {
   minute: number;
   weekdays: number;
   endsOn: string | null;
+  /** Os dois nulos sem ciclo */
+  everyDays: number | null;
+  /** yyyy-MM-dd */
+  cycleStart: string | null;
   mode: 'alarm' | 'notification';
   doneDays: string[];
   openUrl: string;
@@ -67,6 +71,7 @@ export function planAlerts(data: AlertData, settings: AlertSettings, link: (path
   const since = doneSince(now);
   const medications = data.reminders.filter(reminder => reminder.enabled).map(({ key, name, hour, minute, plan }): PlannedAlert => ({
     id: key, kind: 'medication', title: name, detail: plan.dose, hour, minute, weekdays: plan.weekdays, endsOn: plan.endsOn,
+    everyDays: plan.everyDays, cycleStart: plan.cycleStart,
     mode: plan.alarm ? 'alarm' : 'notification',
     doneDays: data.marks.filter(mark => mark.reminderKey === key && mark.day >= since).map(mark => mark.day).sort(),
     openUrl: link(''),
@@ -74,6 +79,7 @@ export function planAlerts(data: AlertData, settings: AlertSettings, link: (path
   const measurements = (['morning', 'evening'] as const satisfies readonly Period[]).filter(period => settings[period].enabled).map((period): PlannedAlert => ({
     id: `measure-${period}`, kind: 'measurement', title: MEASUREMENT_TITLE, detail: MEASUREMENT_DETAIL,
     hour: settings[period].hour, minute: settings[period].minute, weekdays: ALL_WEEKDAYS, endsOn: null,
+    everyDays: null, cycleStart: null,
     mode: settings.measurementAlarm ? 'alarm' : 'notification',
     doneDays: measuredDays(settings[period], data.readings, now),
     openUrl: link('new-reading'),

@@ -181,18 +181,20 @@ const isText = (value: unknown, max: number) => typeof value === 'string' && val
 const isInstant = (value: unknown) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 const orNull = (value: unknown, check: (value: unknown) => boolean) => value === null || check(value);
 const markKey = new RegExp(`^${UUID}\\|${DAY}$`);
+const uuidKey = new RegExp(`^${UUID}$`);
+const isBetween = (value: unknown, min: number, max: number) => isUpTo(value, max) && (value as number) >= min;
 
 const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => boolean }> = {
   profile: { key: /^profile$/, isData: data => typeof data.name === 'string' && data.name.length <= 80 },
   reminder: {
-    key: new RegExp(`^${UUID}$`),
+    key: uuidKey,
     isData: data => isText(data.name, 100) && isUpTo(data.hour, 23) && isUpTo(data.minute, 59) && typeof data.enabled === 'boolean',
   },
   dose: {
     key: markKey,
     isData: data => isText(data.name, 100) && isInstant(data.taken_at),
   },
-  week: { key: new RegExp(`^${UUID}$`), isData: data => isRealDay(data.started_on) && orNull(data.ended_on, isRealDay) },
+  week: { key: uuidKey, isData: data => isRealDay(data.started_on) && orNull(data.ended_on, isRealDay) },
   pause: { key: new RegExp(`^${DAY}$`), isData: () => true },
   about: {
     key: /^about$/,
@@ -201,7 +203,7 @@ const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => bo
   },
   sex: { key: /^sex$/, isData: data => ['female', 'male', 'undisclosed'].includes(data.sex as string) },
   plan: {
-    key: new RegExp(`^${UUID}$`),
+    key: uuidKey,
     isData: data => orNull(data.dose, value => isText(value, 60)) && isUpTo(data.weekdays, 127) && data.weekdays !== 0
       && orNull(data.since, isRealDay) && orNull(data.ends_on, isRealDay) && typeof data.alarm === 'boolean'
       && orNull(data.stock, value => isUpTo(value, 9999)) && orNull(data.stock_at, isInstant) && (data.stock === null) === (data.stock_at === null)
@@ -210,6 +212,16 @@ const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => bo
   skip: {
     key: markKey,
     isData: data => isText(data.name, 100) && orNull(data.reason, value => isText(value, 200)) && isInstant(data.skipped_at),
+  },
+  cycle: { key: uuidKey, isData: data => isBetween(data.every_days, 2, 90) && isRealDay(data.start) },
+  as_needed: {
+    key: uuidKey,
+    isData: data => isText(data.name, 100) && orNull(data.dose, value => isText(value, 60)) && orNull(data.min_hours, value => isBetween(value, 1, 72)),
+  },
+  intake: {
+    key: uuidKey,
+    isData: data => typeof data.medication_key === 'string' && uuidKey.test(data.medication_key) && isText(data.name, 100)
+      && orNull(data.dose, value => isText(value, 60)) && isInstant(data.taken_at),
   },
 };
 
@@ -340,11 +352,15 @@ export async function getFamilySummary(connection: Connection, id: string): Prom
     person: { name: textOrNull(person.name), email: person.email },
     updatedAt: textOrNull(data.updated_at),
     reminders: rowsOf(data.reminders).map((row): FamilyReminder => {
+      // Um servidor anterior ao 2.4.0 não manda os dois.
+      const { every_days: everyDays = null, cycle_start: cycleStart = null } = row;
       if (typeof row.key !== 'string' || !isUpTo(row.hour, 23) || !isUpTo(row.minute, 59) || !isUpTo(row.weekdays, 127)
-        || !orNull(row.since, isRealDay) || !orNull(row.ends_on, isRealDay)) return invalidResponse();
+        || !orNull(row.since, isRealDay) || !orNull(row.ends_on, isRealDay)
+        || !orNull(everyDays, value => isBetween(value, 2, 90)) || !orNull(cycleStart, isRealDay) || (everyDays === null) !== (cycleStart === null)) return invalidResponse();
       return {
         key: row.key, name: textOrNull(row.name), hour: row.hour as number, minute: row.minute as number, weekdays: row.weekdays as number,
         since: row.since as string | null, endsOn: row.ends_on as string | null,
+        everyDays: everyDays as number | null, cycleStart: cycleStart as string | null,
       };
     }),
     doses: rowsOf(data.doses).map(row => {

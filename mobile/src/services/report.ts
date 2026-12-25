@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { UserError, toUserError } from '../lib/errors';
 import { buildReportHtml, reportRange, summarizeReport, type ReportPeriod } from '../lib/report';
 import { usingData } from './data-gate';
-import { getAbout, getAllReadings, getDoseMarks, getReminders } from './localDB';
+import { getAbout, getAllReadings, getAsNeeded, getDoseMarks, getIntakes, getReminders } from './localDB';
 
 /** Imprime em um quadro à parte: window.print() imprimiria a tela do app, não o relatório. */
 function printOnWeb(html: string): Promise<void> {
@@ -31,11 +31,12 @@ export async function shareReport({ name, includeDoses = false, ...period }: Rep
   try {
     const now = new Date();
     const range = reportRange(period, now);
-    const [readings, reminders, about, marks] = await usingData(() => Promise.all([
+    const [readings, reminders, about, marks, medications, intakes] = await usingData(() => Promise.all([
       getAllReadings(), getReminders(), getAbout(), includeDoses ? getDoseMarks() : undefined,
+      includeDoses ? getAsNeeded() : [], includeDoses ? getIntakes() : [],
     ]));
     if (!summarizeReport({ ...range, readings }).count) throw new UserError('Não há medições neste período para gerar o relatório.');
-    const html = buildReportHtml({ ...range, readings, name, reminders, about, marks, now });
+    const html = buildReportHtml({ ...range, readings, name, reminders, about, marks, asNeeded: { medications, intakes }, now });
     if (Platform.OS === 'web') return await printOnWeb(html);
 
     const Print = await import('expo-print');

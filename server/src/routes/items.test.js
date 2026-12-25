@@ -12,6 +12,10 @@ const reminder = (data, key = randomUUID()) => put('reminder', key, { name: 'Los
 const plan = (data, key = randomUUID()) => put('plan', key,
   { dose: null, weekdays: 127, since: null, ends_on: null, alarm: true, stock: null, stock_at: null, units: 1, ...data });
 const about = data => put('about', 'about', { birth_date: null, purpose: null, pregnant: null, ...data });
+const cycle = (data, key = randomUUID()) => put('cycle', key, { every_days: 2, start: '2026-01-02', ...data });
+const asNeeded = (data, key = randomUUID()) => put('as_needed', key, { name: 'Dipirona', dose: null, min_hours: null, ...data });
+const intake = (data, key = randomUUID()) => put('intake', key,
+  { medication_key: randomUUID(), name: 'Dipirona', dose: null, taken_at: '2026-01-02T10:00:00.000Z', ...data });
 const push = (changes, database_id = null) => api.post('/api/items').send({ database_id, changes });
 const pushOne = async change => (await push([change])).body.results[0];
 const pull = async query => (await api.get('/api/items').query(query)).body;
@@ -31,6 +35,9 @@ test('saves every kind and returns the items in the order sent', async () => {
     plan({ dose: '50 mg', weekdays: 62, since: '2026-02-01', ends_on: '2026-03-01', alarm: false, stock: 30, stock_at: '2026-02-01T10:00:00.000Z', units: 2 }, id),
     put('skip', `${id}|2026-02-27`, { name: 'Ômega', reason: 'Acabou "tudo"', skipped_at: '2026-02-27T10:00:00.000Z' }),
     put('sex', 'sex', { sex: 'undisclosed' }),
+    cycle({ every_days: 3, start: '2026-02-28' }, id),
+    asNeeded({ name: 'Dipirona "gotas"', dose: '40 gotas', min_hours: 6 }, id),
+    intake({ medication_key: id, dose: '40 gotas' }),
   ];
   const res = await push(changes);
   expect(res.status).toBe(200);
@@ -39,7 +46,7 @@ test('saves every kind and returns the items in the order sent', async () => {
     success: true, database_id: expect.any(String),
     results: items.map(item => ({ kind: item.kind, key: item.key, status: 'ok', item })),
   });
-  expect(await pull()).toEqual({ success: true, database_id: res.body.database_id, latest_revision: 10, data: items, next: 10, has_more: false });
+  expect(await pull()).toEqual({ success: true, database_id: res.body.database_id, latest_revision: 13, data: items, next: 13, has_more: false });
 });
 
 test('the last write replaces the whole item, and an identical one writes nothing', async () => {
@@ -59,12 +66,13 @@ test('the last write replaces the whole item, and an identical one writes nothin
   expect(await pushOne(dose('2026-01-02T10:00:00Z'))).toEqual(taken);
 });
 
-test('plans and skipped doses are normalized, so a resend writes nothing', async () => {
+test('plans, skipped doses, cycles and medicines taken as needed are normalized, so a resend writes nothing', async () => {
   const key = randomUUID();
   for (const [change, field] of [[plan({ stock: 0, stock_at: '2026-01-02T10:00:00Z' }, key), 'stock_at'],
-    [put('skip', `${key}|2026-01-02`, { name: 'a', reason: null, skipped_at: '2026-01-02T10:00:00Z' }), 'skipped_at']]) {
+    [put('skip', `${key}|2026-01-02`, { name: 'a', reason: null, skipped_at: '2026-01-02T10:00:00Z' }), 'skipped_at'],
+    [intake({ taken_at: '2026-01-02T10:00:00Z' }, key), 'taken_at'], [cycle({}, key)], [asNeeded({}, key)]]) {
     const first = await pushOne(change);
-    expect(first.item.data).toEqual({ ...change.data, [field]: '2026-01-02T10:00:00.000Z' });
+    expect(first.item.data).toEqual({ ...change.data, ...(field && { [field]: '2026-01-02T10:00:00.000Z' }) });
     expect(Object.keys(first.item.data)).toEqual(Object.keys(change.data));
     expect(await pushOne(change)).toEqual(first);
   }
@@ -89,6 +97,25 @@ test('a deletion keeps only the mark, can be repeated and is undone by an upsert
   expect(await pushOne(remove('week', unknown))).toEqual({ kind: 'week', key: unknown, status: 'ok' });
   expect((await pull()).latest_revision).toBe(2);
   expect(await pushOne(change)).toMatchObject({ status: 'ok', item: { deleted: false, data: change.data, revision: 3 } });
+});
+
+test.each([['cycle', cycle], ['as_needed', asNeeded], ['intake', intake]])('%s: a new write replaces it, and a deletion leaves only the mark', async (kind, build) => {
+  const change = build();
+  await pushOne(change);
+  const other = { ...change, data: { ...change.data, ...(kind === 'cycle' ? { every_days: 5 } : { name: 'Segredo' }) } };
+  expect(await pushOne(other)).toMatchObject({ status: 'ok', item: { data: other.data, revision: 2 } });
+  const removed = await pushOne(remove(kind, change.key));
+  expect(removed.item).toEqual({ kind, key: change.key, data: null, deleted: true, updated_at: expect.any(String), revision: 3 });
+  expect(await pushOne(remove(kind, change.key))).toEqual(removed);
+  expect((await pull()).data).toEqual([removed.item]);
+  expect(await pushOne(change)).toMatchObject({ item: { deleted: false, data: change.data, revision: 4 } });
+});
+
+test('deleting a medicine taken as needed keeps what was taken', async () => {
+  const medication = asNeeded();
+  const taken = intake({ medication_key: medication.key });
+  await push([medication, taken, remove('as_needed', medication.key)]);
+  expect((await pull()).data).toMatchObject([{ kind: 'intake', data: taken.data, deleted: false }, { kind: 'as_needed', deleted: true }]);
 });
 
 test('a pause, whose content is empty, is not taken for a deleted item', async () => {
@@ -118,6 +145,9 @@ describe('validation', () => {
       about(), about({ purpose: 'pressure', pregnant: true }), about({ purpose: 'appointment' }),
       plan(), plan({ dose: 'ã'.repeat(60), weekdays: 1, stock: 0, stock_at: stockAt, units: 20 }), plan({ stock: 9999, stock_at: stockAt }),
       skip(), skip({ reason: 'ã'.repeat(200) }),
+      cycle(), cycle({ every_days: 90, start: '2024-02-29' }),
+      asNeeded({ name: 'a', dose: 'a', min_hours: 1 }), asNeeded({ name: 'ã'.repeat(100), dose: 'ã'.repeat(60), min_hours: 72 }),
+      intake({ name: 'a', dose: 'a' }), intake({ name: 'ã'.repeat(100), dose: 'ã'.repeat(60) }),
       put('profile', 'profile', { name: '' }), put('profile', 'profile', { name: 'ã'.repeat(80) }),
       reminder({ name: 'ã'.repeat(100), hour: 0, minute: 0 }), reminder({ name: 'a', hour: 23, minute: 59 }),
     ];
@@ -159,7 +189,18 @@ describe('validation', () => {
     ['chave de dose pulada', [id, `${id}|2026-02-30`, `${id}|`].map(key => ({ ...skip(), key }))],
     ['dose pulada', [...['', ' ', 'a'.repeat(201), 1, undefined].map(reason => skip({ reason })), skip({ name: '' }), skip({ taken_at: stockAt }),
       ...['2026-01-02', '2026-01-02T10:00:00', null, undefined].map(skipped_at => skip({ skipped_at }))]],
-    ['campos novos em tipos já publicados', [reminder({ weekdays: 127 }), dose({ reason: null }), put('profile', 'profile', { name: 'a', birth_date: null })]],
+    ['chave de ciclo', ['x', `${id}|2026-01-02`, id.toUpperCase(), [id], null].map(key => ({ ...cycle(), key }))],
+    ['intervalo do ciclo', [0, 1, 91, -2, 2.5, '2', null, undefined].map(every_days => cycle({ every_days }))],
+    ['início do ciclo', ['2026-02-30', '2026-1-2', '2026-01-02T00:00:00Z', '', 20260102, null, undefined].map(start => cycle({ start }))],
+    ['chave de se necessário', ['x', `${id}|2026-01-02`, id.toUpperCase(), [id], null].flatMap(key => [{ ...asNeeded(), key }, { ...intake(), key }])],
+    ['nome de se necessário', ['', '   ', 'a'.repeat(101), null, 1, undefined].flatMap(name => [asNeeded({ name }), intake({ name })])],
+    ['dose de se necessário', ['', ' ', 'a'.repeat(61), 5, undefined].flatMap(value => [asNeeded({ dose: value }), intake({ dose: value })])],
+    ['intervalo mínimo', [0, 73, -1, 1.5, '6', undefined].map(min_hours => asNeeded({ min_hours }))],
+    ['remédio da tomada', ['', 'x', `${id} `, id.toUpperCase(), [id], 1, null, undefined].map(medication_key => intake({ medication_key }))],
+    ['horário da tomada', ['2026-02-30T10:00:00Z', '2026-01-02', '2026-01-02T10:00:00', '2026-01-02T10:00:00-03:00', 1, null, undefined]
+      .map(taken_at => intake({ taken_at }))],
+    ['campo desconhecido nos tipos novos', [cycle({ weekdays: 127 }), asNeeded({ stock: 1 }), intake({ reason: null })]],
+    ['campos novos em tipos já publicados', [reminder({ weekdays: 127 }), plan({ every_days: 2 }), dose({ reason: null }), put('profile', 'profile', { name: 'a', birth_date: null })]],
   ])('refuses what is wrong without affecting the others: %s', async (_, bad) => {
     const good = [reminder(), reminder()];
     const { results } = (await push([good[0], ...bad, good[1]])).body;

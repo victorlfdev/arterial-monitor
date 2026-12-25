@@ -17,7 +17,7 @@ const PRIVATE: FamilyShares = { shareNames: false, shareReadings: false };
 
 /** O horário da última medição vai sempre, mesmo sem os valores: a pessoa precisa saber antes de aceitar. */
 const ALWAYS = "os horários dos seus remédios, as doses que você marcou como tomadas ou puladas nos últimos dias e quando foi sua última medição";
-const NEVER = "Motivos, sintomas e observações nunca são mostrados.";
+const NEVER = "Motivos, sintomas, observações e os remédios que você toma só se necessário nunca são mostrados.";
 
 function ShareSwitches({ shares, disabled, onChange }: { shares: FamilyShares; disabled: boolean; onChange: (change: Partial<FamilyShares>) => void }) {
   return (

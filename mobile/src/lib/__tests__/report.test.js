@@ -88,6 +88,14 @@ test('junta os horários do mesmo remédio', () => {
     { name: 'B', dose: '1 comprimido', days: 'Seg. e qua., até 10/01/2027', times: ['08:00'] },
     { name: 'B', dose: 'meio comprimido', days: 'Todos os dias (lembrete desligado)', times: ['20:00'] },
   ]);
+  // Oito em oito horas por 7 dias, começando à tarde: um horário termina um dia depois, e é um remédio só.
+  expect(groupReminders([at('C', 7, { endsOn: '2026-10-08' }), at('C', 15, { endsOn: '2026-10-07' }), at('C', 23, { endsOn: '2026-10-07' })])).toEqual([
+    { name: 'C', dose: null, days: 'Todos os dias, até 08/10/2026', times: ['07:00', '15:00', '23:00'] }]);
+  expect(groupReminders([at('D', 8, { everyDays: 2, cycleStart: '2026-10-01' }), at('D', 20, { everyDays: 2, cycleStart: '2026-10-01', alarm: false })])).toEqual([
+    { name: 'D', dose: null, days: 'Dia sim, dia não', times: ['08:00', '20:00'] }]);
+  // Dias trocados: juntos, pareceriam duas doses no mesmo dia.
+  expect(groupReminders([at('E', 8, { everyDays: 2, cycleStart: '2026-10-01' }), at('E', 20, { everyDays: 2, cycleStart: '2026-10-02' })]).map(({ times }) => times))
+    .toEqual([['08:00'], ['20:00']]);
 });
 
 test('o "Não" que a versão antiga gravava sozinha vem com ressalva', () => {
@@ -140,4 +148,22 @@ test('idade e ressalva para gravidez e menores de 18', () => {
   expect(html(about({}))).not.toMatch(/Idade|Atenção/);
   expect(limitsNote(about({ birthDate: '2010-01-01', pregnant: true }), now)).toContain('está grávida e tem menos de 18 anos');
   expect(limitsNote(about({ pregnant: false }), now)).toBeNull();
+});
+
+describe('remédios se necessário', () => {
+  const intake = (day, hour, extra) => ({ key: `${day}${hour}`, medicationKey: 'd', name: 'Dipirona', dose: '1 comprimido', takenAt: new Date(2026, 9, day, hour).toISOString(), ...extra });
+  const medications = [{ key: 'd', name: 'Dipirona', dose: '1 comprimido', minHours: 6 }, { key: 'e', name: 'Antiácido', dose: null, minHours: null }];
+  const html = asNeeded => buildReportHtml({ ...range, readings: [reading(2, 8, 120, 80)], asNeeded });
+
+  test('lista as tomadas do período em ordem, inclusive as de um remédio excluído', () => {
+    const text = html({ medications, intakes: [intake(3, 15), intake(2, 9), intake(40, 9), intake(5, 10, { medicationKey: 'x', name: '<b>Antigo</b>', dose: null })] });
+    expect(text).toContain('<td>Dipirona</td><td>1 comprimido</td><td><b>2 vezes</b></td><td><span class="fixed">02/10/2026 09:00</span>, <span class="fixed">03/10/2026 15:00</span></td>');
+    expect(text).toContain('<td>&#60;b&#62;Antigo&#60;/b&#62;</td><td>–</td><td><b>1 vez</b></td>');
+    expect(text).toContain('<td>Antiácido</td><td>–</td><td>Nenhuma vez</td><td>–</td>');
+    expect(text).not.toMatch(/NaN|undefined|null/);
+  });
+
+  test('sem dados, a seção não aparece', () => {
+    for (const data of [undefined, { medications: [], intakes: [] }, { medications: [], intakes: [intake(40, 9)] }]) expect(html(data)).not.toContain('se necessário');
+  });
 });

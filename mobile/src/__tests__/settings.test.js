@@ -69,7 +69,7 @@ const open = async Screen => {
   await render(React.createElement(Screen));
   await act(async () => {});
 };
-const losartana = { id: 7, name: 'Losartana', hour: 8, minute: 0, enabled: true, key: 'k7', plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 } };
+const losartana = { id: 7, name: 'Losartana', hour: 8, minute: 0, enabled: true, key: 'k7', plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1, everyDays: null, cycleStart: null } };
 
 let appStateListeners;
 let appStateSpy;
@@ -95,10 +95,10 @@ beforeEach(() => {
   health.isHealthConnected.mockResolvedValue(false);
   useAppStore.setState({
     account: null, dataOwner: 0, accountWork: null, signIn: jest.fn(async () => null), signOut: jest.fn(async () => {}), countUnsent: jest.fn(async () => 0),
-    readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], loading: false, loadError: null,
+    readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], asNeeded: [], intakes: [], loading: false, loadError: null,
     syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null, sex: null }, setAbout: jest.fn(async () => {}),
-    fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveReminder: jest.fn(async () => {}),
-    deleteReminder: jest.fn(async () => {}), markDose: jest.fn(async () => {}), loadDoseMarks: jest.fn(async () => []), restoreReminders: jest.fn(async () => {}),
+    fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveTreatment: jest.fn(async () => {}),
+    deleteTreatment: jest.fn(async () => {}), markDose: jest.fn(async () => {}), loadDoseMarks: jest.fn(async () => []), restoreReminders: jest.fn(async () => {}),
   }, true);
 });
 afterEach(() => appStateSpy.mockRestore());
@@ -363,7 +363,7 @@ describe('remédios', () => {
     await type('Minutos', '5');
     await press('Continuar');
     await press('Salvar');
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ name: 'Metformina', hour: 21, minute: 5, enabled: true });
+    expect(useAppStore.getState().saveTreatment).toHaveBeenCalledWith({ reminders: [], name: 'Metformina', enabled: true, times: [{ hour: 21, minute: 5 }] });
     expect(router.dismissTo).toHaveBeenCalledWith('/(remedios)/remedios');
   });
 
@@ -373,19 +373,19 @@ describe('remédios', () => {
     await choose('Losartana', 'De manhã, 08:00');
     await press('Salvar');
     expect(seen('Losartana das 08:00 já está na sua lista.')).toBe(true);
-    expect(useAppStore.getState().saveReminder).not.toHaveBeenCalled();
+    expect(useAppStore.getState().saveTreatment).not.toHaveBeenCalled();
   });
 
   test('sem permissão, oferece salvar sem aviso', async () => {
     notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: false });
-    const saveReminder = jest.fn(async reminder => { if (reminder.enabled) throw new Error('negada'); });
-    useAppStore.setState({ saveReminder });
+    const saveTreatment = jest.fn(async treatment => { if (treatment.enabled) throw new Error('negada'); });
+    useAppStore.setState({ saveTreatment });
     await open(ReminderScreen);
     await choose('Losartana', 'No almoço, 12:00');
     await press('Salvar');
     expect(router.dismissTo).not.toHaveBeenCalled();
     await press('Salvar sem aviso');
-    expect(saveReminder).toHaveBeenLastCalledWith({ name: 'Losartana', hour: 12, minute: 0, enabled: false });
+    expect(saveTreatment).toHaveBeenLastCalledWith({ reminders: [], name: 'Losartana', enabled: false, times: [{ hour: 12, minute: 0 }] });
     expect(router.dismissTo).toHaveBeenCalled();
   });
 
@@ -406,14 +406,14 @@ describe('remédios', () => {
     expect(seen('Este remédio mudou em outro aparelho')).toBe(true);
     expect(rntl.screen.getByLabelText('Hora').props.value).toBe('09');
     await press('Salvar');
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, name: 'Losartana 50' });
+    expect(useAppStore.getState().saveTreatment).toHaveBeenCalledWith({ reminders: [7], name: 'Losartana 50' });
   });
 
   test('excluído em outro aparelho com o formulário aberto: explica, sem gravar em outro item', async () => {
     params.id = '7';
-    useAppStore.setState({ reminders: [losartana, { ...losartana, id: 8, name: 'Outro' }] });
+    useAppStore.setState({ reminders: [losartana, { ...losartana, id: 8, key: 'k8', name: 'Outro' }] });
     await open(ReminderScreen);
-    await act(async () => useAppStore.setState({ reminders: [{ ...losartana, id: 8, name: 'Outro' }] }));
+    await act(async () => useAppStore.setState({ reminders: [{ ...losartana, id: 8, key: 'k8', name: 'Outro' }] }));
     expect(seen('Remédio não encontrado')).toBe(true);
     expect(rntl.screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
   });
@@ -425,7 +425,7 @@ describe('remédios', () => {
     await open(ReminderScreen);
     await type('Hora', '12');
     await press('Salvar');
-    expect(useAppStore.getState().saveReminder).toHaveBeenCalledWith({ id: 7, hour: 12, minute: 0 });
+    expect(useAppStore.getState().saveTreatment).toHaveBeenCalledWith({ reminders: [7], times: [{ id: 7, hour: 12, minute: 0 }] });
     expect(showToast).toHaveBeenCalledWith({ message: 'Remédio salvo, mas os avisos estão bloqueados neste aparelho.' });
   });
 
@@ -450,9 +450,9 @@ describe('remédios', () => {
     expect(rntl.screen.getByLabelText('Hora').props.value).toBe('08');
     confirm.mockResolvedValueOnce(false);
     await press('Excluir Losartana');
-    expect(useAppStore.getState().deleteReminder).not.toHaveBeenCalled();
+    expect(useAppStore.getState().deleteTreatment).not.toHaveBeenCalled();
     await press('Excluir Losartana');
-    expect(useAppStore.getState().deleteReminder).toHaveBeenCalledWith(7);
+    expect(useAppStore.getState().deleteTreatment).toHaveBeenCalledWith([7]);
     expect(showToast).toHaveBeenCalledWith({ message: 'Remédio excluído.' });
   });
 });

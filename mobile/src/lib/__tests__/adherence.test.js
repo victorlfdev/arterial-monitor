@@ -58,3 +58,8 @@ test('mudar o lembrete no meio do período não some com o que foi marcado antes
   ]);
   expect(total.planned).toBe(3);
 });
+
+test('a cada 3 dias: só os dias do ciclo eram previstos', () => {
+  const [row] = period([reminder('a', {}, { since: '2026-12-01', everyDays: 3, cycleStart: '2026-12-01' })], [mark('a', '19')]).rows;
+  expect(row).toMatchObject({ planned: 2, taken: 1, unmarked: 1 }); // 19 e 22
+});

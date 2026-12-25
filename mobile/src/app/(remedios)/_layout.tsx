@@ -12,6 +12,11 @@ export default function RemediosLayout() {
         name="remedio"
         options={({ route }) => ({ title: (route.params as { id?: string } | undefined)?.id ? "Editar remédio" : "Novo remédio" })}
       />
+      <Stack.Screen name="doses" options={{ title: "Doses dos últimos dias" }} />
+      <Stack.Screen
+        name="se-necessario"
+        options={({ route }) => ({ title: (route.params as { id?: string } | undefined)?.id ? "Editar remédio" : "Novo remédio se necessário" })}
+      />
     </Stack>
   );
 }

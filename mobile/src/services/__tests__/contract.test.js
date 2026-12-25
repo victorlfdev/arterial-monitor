@@ -318,6 +318,33 @@ const values = async device => (await device.local.getAllReadings()).map(reading
     expect((await api(server, 'GET', '/api/items')).latest_revision).toBe(revision);
   });
 
+  test('ciclos e remédios sem horário passam pelo servidor sem mudar, e a família vê só o ciclo', async () => {
+    const server = await startServer();
+    const [a, b] = [openDevice(undefined, { server }), openDevice(undefined, { server })];
+    const sync = async (...devices) => { for (const device of devices) expect(await device.sync.fullSync()).toMatchObject({ status: 'ok', rejected: 0 }); };
+    const view = async ({ local }) => ({
+      reminders: (await local.getReminders()).map(({ id, ...rest }) => rest), asNeeded: await local.getAsNeeded(), intakes: await local.getIntakes(), pending: await local.getPendingCount(),
+    });
+    await a.local.saveTreatment({ reminders: [], name: 'Metotrexato', times: [{ hour: 8, minute: 0 }, { hour: 20, minute: 0 }], plan: { everyDays: 3, cycleStart: '2026-12-22', stock: 9 } });
+    await a.local.saveAsNeeded({ name: 'Dipirona "gotas"', dose: '20 gotas', minHours: 6 });
+    await a.local.addIntake((await a.local.getAsNeeded())[0].key, new Date());
+    await sync(a, b);
+    expect(await view(b)).toEqual(await view(a));
+    expect(await view(b)).toMatchObject({ pending: 0, reminders: [{ plan: { everyDays: 3, stock: 9 } }, {}], intakes: [{ dose: '20 gotas' }] });
+    const client = require('../api');
+    const as = email => ({ url: server.url, token: server.sessions[email].token });
+    const link = await client.inviteFamily(as(ANA), BIA, { shareNames: true, shareReadings: true });
+    await client.acceptFamily(as(BIA), link.id);
+    const summary = await client.getFamilySummary(as(BIA), link.id);
+    expect(summary.reminders).toMatchObject([{ everyDays: 3, cycleStart: '2026-12-22' }, { everyDays: 3 }]);
+    expect(JSON.stringify(summary)).not.toContain('Dipirona');
+    await b.local.saveReminder({ id: (await b.local.getReminders())[0].id, plan: { everyDays: null, cycleStart: null } });
+    await b.local.deleteAsNeeded((await b.local.getAsNeeded())[0].key);
+    await sync(b, a);
+    expect(await view(b)).toEqual(await view(a));
+    expect((await client.getFamilySummary(as(BIA), link.id)).reminders[0]).toMatchObject({ everyDays: null, cycleStart: null });
+  });
+
   test('família, aparelhos e exclusão da conta', async () => {
     const server = await startServer();
     const ana = openDevice(undefined, { server });

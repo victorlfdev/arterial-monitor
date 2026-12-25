@@ -43,7 +43,7 @@ beforeEach(() => {
     scheduleNotificationAsync: jest.fn(async request => { scheduled.set(request.identifier, request); }),
     cancelScheduledNotificationAsync: jest.fn(async id => { scheduled.delete(id); }),
     getAllScheduledNotificationsAsync: jest.fn(async () => [...scheduled.values()]),
-    SchedulableTriggerInputTypes: { DAILY: 'daily', WEEKLY: 'weekly' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
+    SchedulableTriggerInputTypes: { DAILY: 'daily', DATE: 'date', WEEKLY: 'weekly' }, AndroidImportance: { HIGH: 4 }, IosAuthorizationStatus: { PROVISIONAL: 3 },
   };
 });
 afterEach(() => jest.useRealTimers());
@@ -201,6 +201,57 @@ describe('sem o módulo', () => {
     await device.local.saveReminder({ id: daily.id, enabled: false });
     await device.alerts.updateAlerts();
     expect([...scheduled.keys()]).toEqual(['reading-evening']);
+  });
+
+  test('em outro fuso, os avisos com data são refeitos para a mesma hora do relógio', async () => {
+    const device = open({ os: 'ios' });
+    await remind(device, { plan: { everyDays: 3, cycleStart: '2026-12-24' } });
+    await device.alerts.updateAlerts();
+    const before = [...scheduled.keys()].filter(id => id.startsWith('medication-'));
+    // O relógio do aparelho anda 3 horas: 8h no fuso novo é outro instante.
+    const shift = 3 * 3600_000;
+    const { getTimezoneOffset, getTime } = Date.prototype;
+    const offset = jest.spyOn(Date.prototype, 'getTimezoneOffset').mockImplementation(function () { return getTimezoneOffset.call(this) - 180; });
+    const time = jest.spyOn(Date.prototype, 'getTime').mockImplementation(function () { return getTime.call(this) - (this.getHours() === 8 ? shift : 0); });
+    try {
+      await device.alerts.updateAlerts();
+    } finally {
+      offset.mockRestore();
+      time.mockRestore();
+    }
+    const after = [...scheduled.keys()].filter(id => id.startsWith('medication-'));
+    expect(after).toHaveLength(before.length);
+    expect(after.filter(id => before.includes(id))).toEqual([]);
+  });
+
+  test('a cada 3 dias: agenda as próximas com data, renova a cada dia e não refaz as certas', async () => {
+    const device = open({ os: 'ios' });
+    const { id, key } = await remind(device, { plan: { everyDays: 3, cycleStart: '2026-12-24' } });
+    const dates = () => [...scheduled.values()].map(({ trigger }) => trigger.date).sort((a, b) => a - b);
+    await device.alerts.updateAlerts();
+    expect(dates()).toEqual([27, 30, 33, 36, 39].map(day => at(day, 8)));
+    expect(scheduled.get(`medication-${key}-${at(27, 8).getTime()}`).trigger).toMatchObject({ type: 'date' });
+    // O plano é o mesmo, mas o dia virou e o primeiro já tocou: só falta um.
+    scheduled.delete(`medication-${key}-${at(27, 8).getTime()}`);
+    native.scheduleNotificationAsync.mockClear();
+    jest.setSystemTime(at(27, 9));
+    await device.alerts.updateAlerts();
+    await device.alerts.updateAlerts();
+    expect([native.scheduleNotificationAsync.mock.calls.length, native.cancelScheduledNotificationAsync.mock.calls.length, dates().at(-1)]).toEqual([1, 0, at(42, 8)]);
+    // Tomou antes da hora: aquele aviso sai.
+    jest.setSystemTime(at(30, 7));
+    await device.local.markDose(id, 'taken', at(30, 7));
+    await device.alerts.updateAlerts();
+    expect(dates()[0]).toEqual(at(33, 8));
+    await device.local.saveReminder({ id, hour: 9 });
+    await device.alerts.updateAlerts();
+    expect(dates().map(date => date.getHours())).toEqual([9, 9, 9, 9, 9]);
+    await device.local.saveReminder({ id, plan: { endsOn: '2027-01-02' } });
+    await device.alerts.updateAlerts();
+    expect(dates()).toEqual([at(33, 9)]);
+    await device.local.saveReminder({ id, plan: { everyDays: null, cycleStart: null, endsOn: null } });
+    await device.alerts.updateAlerts();
+    expect([...scheduled.values()].map(({ identifier, trigger }) => [identifier, trigger.type])).toEqual([[`medication-${key}`, 'daily']]);
   });
 
   test('nome escondido, e trocar de conta mantém só os avisos de medir', async () => {
