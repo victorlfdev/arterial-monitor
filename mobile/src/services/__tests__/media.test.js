@@ -11,9 +11,9 @@ describe('leitura por foto', () => {
     requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
     launchCameraAsync: jest.fn(async () => result), launchImageLibraryAsync: jest.fn(async () => result),
   });
-  function load(platform, imagePicker, extract = async () => []) {
+  function load(platform, imagePicker, extract = async () => [], visor = null) {
     open(platform);
-    jest.doMock('expo', () => ({ requireOptionalNativeModule: () => ({ isSupported: true }) }));
+    jest.doMock('expo', () => ({ requireOptionalNativeModule: name => (name === 'Visor' ? visor : { isSupported: true }) }));
     jest.doMock('expo-image-picker', () => imagePicker);
     jest.doMock('expo-text-extractor', () => ({ extractTextFromImage: extract }));
     return require('../ocr');
@@ -26,6 +26,26 @@ describe('leitura por foto', () => {
     photo.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
     await expect(load('android', photo).readMonitor('camera')).rejects.toThrow('Permita o uso da câmera');
     await expect(load('android', photo, async () => { throw new Error('ML Kit'); }).readMonitor('library')).rejects.toThrow('Digite os números');
+  });
+
+  test('com o módulo próprio, repete a leitura só até os números se confirmarem', async () => {
+    const line = (text, left, top) => ({ text, left, top, right: left + 100, bottom: top + 80 });
+    const labels = [line('SYS', 500, 0), line('DIA', 500, 200), line('PUL', 500, 400)];
+    const [systolic, diastolic, pulse] = [line('136', 200, 0), line('84', 200, 200), line('67', 200, 400)];
+    const photo = picker({ canceled: false, assets: [{ uri: 'file:///foto.jpg' }] });
+    const pass = (lines, ...readings) => ({ lines, readings });
+    const read = jest.fn(async () => pass([...labels, systolic, diastolic, pulse]))
+      .mockResolvedValueOnce(pass([...labels, systolic, pulse]));
+    const ocr = load('android', photo, undefined, { read });
+    expect(await ocr.readMonitor('library')).toEqual({ systolic: 136, diastolic: 84, heartRate: 67, confident: true });
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockReset().mockResolvedValue(pass([...labels, systolic, pulse]));
+    expect(await ocr.readMonitor('library')).toEqual({ systolic: 136, diastolic: null, heartRate: 67, confident: false });
+    expect(read).toHaveBeenCalledTimes(9);
+    // Aparelho que não mostra o pulso: não repete todas as leituras à procura dele.
+    read.mockReset().mockResolvedValue(pass(labels, { systolic: 126, diastolic: 67, heartRate: null }));
+    expect(await ocr.readMonitor('library')).toEqual({ systolic: 126, diastolic: 67, heartRate: null, confident: false });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   test('indisponível na web', async () => {
