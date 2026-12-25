@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { ageOn } from '../lib/age';
-import { addDays, dayKey } from '../lib/dates';
+import { addDays, dayKey, dayToDate } from '../lib/dates';
 import { toUserError, UserError } from '../lib/errors';
 import { countCompletedWeeks, weekProgress, WEEK_LENGTH } from '../lib/measurementWeek';
 import { periodOf } from '../lib/readingStats';
@@ -15,7 +15,8 @@ import * as local from '../services/localDB';
 import { configureNotifications, requirePermission, updateAlerts, watchAlarm } from '../services/notifications';
 import { fullSync, resumeSync, stopSync } from '../services/sync';
 import type {
-  About, Account, DoseMark, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, SyncStatus,
+  About, Account, AsNeeded, DoseMark, DoseToday, Intake, MeasurementWeek, MedicationReminder, PastDose, Reading, ReadingInput, ReminderInput, SyncStatus,
+  TreatmentInput,
 } from '../types';
 
 /** O que perguntar quando este aparelho tem dados feitos sem conta e a conta ainda não tem os seus aqui. */
@@ -54,6 +55,10 @@ export interface AppStore {
   reminders: MedicationReminder[];
   /** Só os que valem hoje, conforme os dias da semana e o último dia. Muda a cada dose marcada. */
   doses: DoseToday[];
+  /** Remédios sem horário, por nome. */
+  asNeeded: AsNeeded[];
+  /** Tomadas deles nos últimos 7 dias, da mais recente para a mais antiga. */
+  intakes: Intake[];
   week: MeasurementWeek | null;
   /** Semanas guiadas com o mínimo de dias completos. */
   weeksCompleted: number;
@@ -91,13 +96,30 @@ export interface AppStore {
   /** Ao editar, só os campos informados mudam. */
   saveReminder(reminder: ReminderInput): Promise<void>;
   deleteReminder(id: number): Promise<void>;
+  /** Cria ou edita um remédio com todos os horários dele, tudo ou nada. */
+  saveTreatment(input: TreatmentInput): Promise<void>;
+  /** Exclui estes lembretes de uma vez. As doses marcadas continuam no histórico. */
+  deleteTreatment(ids: number[]): Promise<void>;
   /** Agenda os avisos que estiverem faltando, por exemplo depois de liberar as notificações. */
   restoreReminders(): Promise<void>;
   /**
    * Grava o estado que a pessoa escolheu para a dose de hoje, seja qual for o atual: uma dose marcada em
    * outro aparelho não pode ser desmarcada sem querer. null desfaz. `reason` só vale ao pular.
+   * `day` corrige outro dia, até 7 atrás; `at` é a hora em que tomou, e muda a que já estiver gravada.
    */
-  markDose(reminderId: number, status: DoseMark['status'] | null, reason?: string | null): Promise<void>;
+  markDose(reminderId: number, status: DoseMark['status'] | null, reason?: string | null, when?: { day?: string; at?: Date }): Promise<void>;
+  /** Doses de hoje e dos 7 dias anteriores, da mais recente para a mais antiga. Releia quando `doses` mudar. */
+  loadPastDoses(): Promise<PastDose[]>;
+  saveAsNeeded(input: Omit<AsNeeded, 'key'> & { key?: string }): Promise<void>;
+  /** As tomadas ficam. */
+  deleteAsNeeded(key: string): Promise<void>;
+  /** Marca que tomou, agora ou em `at`. */
+  addIntake(medicationKey: string, at?: Date): Promise<void>;
+  /** Corrige a hora de uma tomada. */
+  updateIntake(key: string, at: Date): Promise<void>;
+  deleteIntake(key: string): Promise<void>;
+  /** Todas as tomadas, para o relatório. */
+  loadIntakes(): Promise<Intake[]>;
   /** Todas as doses tomadas e puladas, para adesão e relatório. Releia quando `doses` mudar. */
   loadDoseMarks(): Promise<DoseMark[]>;
   startWeek(): Promise<void>;
@@ -114,7 +136,7 @@ const ONBOARDING_KEY = '@pressaoviva_onboarding';
 /** O que pertence a uma pessoa. Volta a isto na troca de conta. */
 const EMPTY = {
   readings: [], medications: [], loading: false, loadError: null, syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0,
-  reminders: [], doses: [], week: null, weeksCompleted: 0, dosesTaken: 0, profile: { name: '' }, streakPauses: [],
+  reminders: [], doses: [], asNeeded: [], intakes: [], week: null, weeksCompleted: 0, dosesTaken: 0, profile: { name: '' }, streakPauses: [],
   about: { birthDate: null, purpose: null, pregnant: null, sex: null },
 } satisfies Partial<AppStore>;
 
@@ -171,6 +193,13 @@ const useAppStore = create<AppStore>((set, get) => {
     set({ reminders, doses, dosesTaken });
   }
 
+  async function loadAsNeeded(): Promise<void> {
+    const from = dayToDate(addDays(dayKey(new Date()), -7));
+    from.setHours(0, 0, 0, 0);
+    const [asNeeded, intakes] = await Promise.all([local.getAsNeeded(), local.getIntakes(from.toISOString())]);
+    set({ asNeeded, intakes });
+  }
+
   async function loadWeeks(): Promise<void> {
     weeks = await local.getWeeks();
     set(state => weekState(state.readings));
@@ -185,6 +214,7 @@ const useAppStore = create<AppStore>((set, get) => {
       const version = local.getItemsVersion();
       await loadWeeks();
       await loadDoses();
+      await loadAsNeeded();
       await loadPauses();
       set({ profile: { name: await local.getProfileName() }, about: await local.getAbout() });
       if (version === local.getItemsVersion()) loadedItems = version;
@@ -282,6 +312,34 @@ const useAppStore = create<AppStore>((set, get) => {
     return usingData(() => updateAlerts({ force })).catch(() => {});
   }
 
+  /** Um remédio que não vai tocar não pode parecer salvo. */
+  async function scheduleOr(undo: () => Promise<void>): Promise<void> {
+    try {
+      await updateAlerts({ strict: true });
+    } catch (error) {
+      await undo();
+      throw error;
+    } finally {
+      await loadDoses();
+      syncInBackground();
+    }
+  }
+
+  const removeReminders = (message: string, ids: number[]) => act(message, async () => {
+    await local.deleteReminders(ids);
+    await loadDoses();
+    // Se falhar, tenta de novo no próximo sync ou abertura.
+    await updateAlerts();
+    syncInBackground();
+  });
+
+  /** Remédios sem horário não tocam: grava, relê e envia. */
+  const changeAsNeeded = (message: string, task: () => Promise<void>) => act(message, async () => {
+    await task();
+    await loadAsNeeded();
+    syncInBackground();
+  });
+
   /** Doses marcadas na tela de alarme entraram no banco. */
   function alarmMarkedDoses(): void {
     usingData(loadDoses).then(syncInBackground).catch(() => {});
@@ -298,7 +356,7 @@ const useAppStore = create<AppStore>((set, get) => {
     setReadings([...get().readings]);
     set({ today: dayKey(new Date()) });
     // Recusado só durante uma troca de conta, que relê tudo quando termina.
-    await usingData(() => loadDoses().catch(error => console.error('Falha ao ler as doses do dia:', error))).catch(() => {});
+    await usingData(() => loadDoses().then(loadAsNeeded).catch(error => console.error('Falha ao ler as doses do dia:', error))).catch(() => {});
     alertsInBackground();
   }
 
@@ -468,37 +526,43 @@ const useAppStore = create<AppStore>((set, get) => {
       // Só quando a pessoa pede para ligar. O resto (dose, estoque, horário) pode ser corrigido sem permissão: a tela mostra que o aviso está bloqueado.
       if (reminder.enabled) await requirePermission();
       const saved = await local.saveReminder(reminder);
-      try {
-        await updateAlerts({ strict: true });
-      } catch (error) {
-        // Um lembrete que não vai tocar não pode parecer salvo.
-        if (previous) await local.revertReminder(previous);
-        else await local.deleteReminder(saved.id);
-        throw error;
-      } finally {
-        await loadDoses();
-        syncInBackground();
-      }
+      await scheduleOr(() => (previous ? local.revertReminder(previous) : local.deleteReminder(saved.id)));
     }),
 
-    deleteReminder: id => act('Não foi possível excluir o lembrete. Tente de novo.', async () => {
-      await local.deleteReminder(id);
-      await loadDoses();
-      // Se falhar, tenta de novo no próximo sync ou abertura.
-      await updateAlerts();
-      syncInBackground();
+    saveTreatment: input => act('Não foi possível salvar o remédio. Tente de novo.', async () => {
+      // Como no lembrete: só quando a pessoa pede para ligar, e um remédio novo já nasce ligado.
+      if (input.enabled ?? !input.reminders.length) await requirePermission();
+      await scheduleOr(await local.saveTreatment(input));
     }),
+
+    deleteReminder: id => removeReminders('Não foi possível excluir o lembrete. Tente de novo.', [id]),
+
+    deleteTreatment: ids => removeReminders('Não foi possível excluir o remédio. Tente de novo.', ids),
 
     restoreReminders: () => restoreReminders(true),
 
-    markDose: (reminderId, status, reason = null) => act('Não foi possível marcar a dose. Tente de novo.', async () => {
-      await local.markDose(reminderId, status, new Date(), reason);
+    markDose: (reminderId, status, reason = null, when) => act('Não foi possível marcar a dose. Tente de novo.', async () => {
+      await local.markDose(reminderId, status, new Date(), reason, when);
       await loadDoses();
       syncInBackground();
       alertsInBackground();
     }),
 
     loadDoseMarks: () => act('Não foi possível ler as doses marcadas. Tente de novo.', () => local.getDoseMarks()),
+
+    loadPastDoses: () => act('Não foi possível ler as doses dos últimos dias. Tente de novo.', () => local.getPastDoses(new Date())),
+
+    saveAsNeeded: input => changeAsNeeded('Não foi possível salvar o remédio. Tente de novo.', () => local.saveAsNeeded(input)),
+
+    deleteAsNeeded: key => changeAsNeeded('Não foi possível excluir o remédio. Tente de novo.', () => local.deleteAsNeeded(key)),
+
+    addIntake: (medicationKey, at = new Date()) => changeAsNeeded('Não foi possível marcar que tomou. Tente de novo.', () => local.addIntake(medicationKey, at)),
+
+    updateIntake: (key, at) => changeAsNeeded('Não foi possível mudar a hora. Tente de novo.', () => local.updateIntake(key, at)),
+
+    deleteIntake: key => changeAsNeeded('Não foi possível apagar esta marcação. Tente de novo.', () => local.deleteIntake(key)),
+
+    loadIntakes: () => act('Não foi possível ler as tomadas. Tente de novo.', () => local.getIntakes()),
 
     startWeek: () => act('Não foi possível iniciar a semana de medição. Tente de novo.', async () => {
       const now = new Date();

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { DisplayText } from "@/components/home/display-text";
+import { DoseCorrection } from "@/components/medications/dose-correction";
 import { SkipReason } from "@/components/medications/skip-reason";
 import { DoseRow } from "@/components/settings/dose-row";
 import { errorMessage, formatTime } from "@/components/settings/format";
@@ -9,6 +10,7 @@ import { useReminderState } from "@/components/settings/use-reminder-state";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { showToast } from "@/components/ui/snackbar";
+import { dayKey } from "@/lib/dates";
 import { isAlarmSupported, remindAgain } from "@/services/notifications";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
@@ -23,7 +25,7 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
   const type = useType();
   const { settings } = useAlertSettings();
   const { state } = useReminderState();
-  const [open, setOpen] = useState<"skip" | "each" | null>(null);
+  const [open, setOpen] = useState<"skip" | "each" | "time" | null>(null);
   const [busy, setBusy] = useState<"taken" | "skipped" | "later" | null>(null);
   const [until, setUntil] = useState<Date | null>(null);
   const many = doses.length > 1;
@@ -44,14 +46,16 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
       setBusy(null);
     }
   };
-  const mark = (status: DoseMark["status"], reason: string | null = null) => run(status, "Não foi possível marcar a dose.", async () => {
+  const mark = (status: DoseMark["status"], reason: string | null = null, when?: { day: string; at: Date }) => run(status, "Não foi possível marcar a dose.", async () => {
     const { dataOwner, markDose } = useAppStore.getState();
     for (const dose of doses) {
       // Trocou de conta no meio: o id pode ser de um remédio de outra pessoa.
       if (useAppStore.getState().dataOwner !== dataOwner) return;
-      await markDose(dose.id, status, reason);
+      if (when) await markDose(dose.id, status, reason, when);
+      else await markDose(dose.id, status, reason);
     }
   });
+  const which = many ? `${doses.map(dose => dose.name).join(", ")}, das ${time}` : `${doses[0].name} das ${time}`;
   const later = () => run("later", "Não foi possível lembrar de novo.", async () => setUntil(await remindAgain(reminded)));
 
   return (
@@ -72,7 +76,12 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
           <Button title="Voltar" variant="ghost" onPress={() => setOpen(null)} />
         </>
       ) : open === "skip" ? (
-        <SkipReason which={`${doses[0].name} das ${time}`} busy={busy === "skipped"} onSkip={reason => { void mark("skipped", reason); }} onCancel={() => setOpen(null)} />
+        <SkipReason which={which} busy={busy === "skipped"} onSkip={reason => { void mark("skipped", reason); }} onCancel={() => setOpen(null)} />
+      ) : open === "time" ? (
+        <DoseCorrection
+          which={which} anchor={{ day: dayKey(at), hour: doses[0].hour, minute: doses[0].minute }} takenAt={null} busy={busy === "taken"}
+          onSave={taken => { void mark("taken", null, { day: dayKey(at), at: taken }); }} onCancel={() => setOpen(null)}
+        />
       ) : (
         <>
           <Button
@@ -93,6 +102,7 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
               accessibilityLabel={many ? undefined : `Não tomei: ${doses[0].name} das ${time}`}
             />
           </View>
+          <Button title="Tomei em outra hora" variant="ghost" disabled={!!busy} accessibilityLabel={`Tomei em outra hora: ${which}`} onPress={() => setOpen("time")} />
         </>
       )}
     </Card>

@@ -150,8 +150,8 @@ describe('summary', () => {
       person: { name: null, email: 'ana@example.com' },
       updated_at: expect.stringMatching(/^\d{4}-.*Z$/),
       reminders: [
-        { key: b, name: 'Ômega', hour: 8, minute: 0, weekdays: 62, since: '2026-01-01', ends_on: '2027-01-01' },
-        { key: a, name: 'Losartana', hour: 20, minute: 0, weekdays: 127, since: null, ends_on: null },
+        { key: b, name: 'Ômega', hour: 8, minute: 0, weekdays: 62, since: '2026-01-01', ends_on: '2027-01-01', every_days: null, cycle_start: null },
+        { key: a, name: 'Losartana', hour: 20, minute: 0, weekdays: 127, since: null, ends_on: null, every_days: null, cycle_start: null },
       ],
       doses: [
         { reminder_key: b, day: day(-2), status: 'taken', at: AT },
@@ -165,6 +165,36 @@ describe('summary', () => {
     // Uma medição excluída deixa de ser a última.
     await ana.api.post('/api/sync').send({ changes: [{ op: 'delete', client_id }] });
     expect((await summary(bia, id)).body.last_reading.systolic).toBe(111);
+  });
+
+  test('shows the cycle of each reminder, with or without a plan, until it is removed', async () => {
+    const [a, b, c] = Array.from({ length: 3 }, () => randomUUID());
+    const cycle = (key, every_days, start) => put('cycle', key, { every_days, start });
+    await push(ana, reminder(a, { hour: 6 }), reminder(b, { hour: 7 }), reminder(c), plan(a, { ends_on: '2027-01-01' }),
+      cycle(a, 2, '2026-01-02'), cycle(b, 90, '2026-01-03'), cycle(randomUUID(), 5, '2026-01-04'));
+    const id = await follow({ share_names: false });
+    const cycles = async () => (await summary(bia, id)).body.reminders.map(({ key, ends_on, every_days, cycle_start }) => [key, ends_on, every_days, cycle_start]);
+    expect(await cycles()).toEqual([[a, '2027-01-01', 2, '2026-01-02'], [b, null, 90, '2026-01-03'], [c, null, null, null]]);
+    await push(ana, { op: 'delete', kind: 'cycle', key: a });
+    expect((await cycles())[0]).toEqual([a, '2027-01-01', null, null]);
+  });
+
+  test('medicines taken as needed leave no trace, not even in updated_at', async () => {
+    const id = await follow();
+    const key = randomUUID();
+    const medication = put('as_needed', key, { name: 'Remédio secreto', dose: '1 secreta', min_hours: 6 });
+    const intake = put('intake', randomUUID(), { medication_key: key, name: 'Remédio secreto', dose: '1 secreta', taken_at: AT });
+    const nothing = (await summary(bia, id)).body;
+    await push(ana, medication, intake);
+    expect((await summary(bia, id)).body).toEqual(nothing);
+
+    // A mesma chave de um lembrete também não mistura os dois.
+    await push(ana, reminder(key));
+    const before = (await summary(bia, id)).body;
+    expect(before).toMatchObject({ updated_at: expect.any(String), reminders: [{ key, name: 'Losartana' }], doses: [] });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await push(ana, { ...medication, data: { ...medication.data, min_hours: 8 } }, { op: 'delete', kind: 'intake', key: intake.key });
+    expect((await summary(bia, id)).body).toEqual(before);
   });
 
   test('hides names and values that are not shared, as soon as that changes', async () => {

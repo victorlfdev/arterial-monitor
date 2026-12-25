@@ -36,7 +36,10 @@ object Codec {
               endsOn = text(it, "endsOn")?.let(LocalDate::parse), alarm = it.getBoolean("alarm"),
               doneDays = it.getJSONArray("done").let { days ->
                 (0 until days.length()).mapTo(mutableSetOf()) { index -> LocalDate.parse(days.getString(index)) }
-              }
+              },
+              // Faltam no estado gravado por versões sem ciclo.
+              everyDays = if (it.isNull("everyDays")) null else it.getInt("everyDays"),
+              cycleStart = text(it, "cycleStart")?.let(LocalDate::parse)
             )
           }
         )
@@ -70,6 +73,7 @@ object Codec {
         .put("id", entry.id).put("kind", entry.kind.name).put("hour", entry.hour).put("minute", entry.minute)
         .put("weekdays", entry.weekdays).put("endsOn", entry.endsOn?.toString()).put("alarm", entry.alarm)
         .put("done", JSONArray(entry.doneDays.map { it.toString() }))
+        .put("everyDays", entry.everyDays).put("cycleStart", entry.cycleStart?.toString())
     })
 
   private fun occurrence(it: Occurrence) = JSONObject()

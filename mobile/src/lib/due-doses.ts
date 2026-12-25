@@ -16,6 +16,9 @@ export interface DueDoses {
 
 export const slotOf = (dose: Pick<DoseToday, 'hour' | 'minute'>, now: Date): Date => slotOn(doseDay(dose.hour, now), dose);
 
+/** Cadastrada depois do horário de hoje: só vale a partir da próxima, mas quem já tomou pode marcar. */
+export const startsLater = (dose: Pick<DoseToday, 'hour' | 'plan'>, now: Date): boolean => !!dose.plan.since && dose.plan.since > doseDay(dose.hour, now);
+
 /**
  * O que é para agora: as doses sem marcação do horário mais recente. Uma dose sai daqui ao ser marcada,
  * quando chega outro horário do mesmo remédio (para ninguém tomar duas de uma vez) ou às 4h, com o dia.
@@ -23,8 +26,7 @@ export const slotOf = (dose: Pick<DoseToday, 'hour' | 'minute'>, now: Date): Dat
 export function dueDoses(doses: readonly DoseToday[], now: Date): DueDoses {
   const all = doses.map(dose => ({ dose, at: slotOf(dose, now).getTime() }));
   const past = all.filter(({ dose, at }) => !dose.takenAt && !dose.skippedAt && at <= now.getTime()
-    // Um remédio cadastrado depois do horário só vale a partir de amanhã.
-    && !(dose.plan.since && dose.plan.since > doseDay(dose.hour, now)));
+    && !startsLater(dose, now));
   const open = past.filter(({ dose, at }) => !all.some(other =>
     other.at > at && other.at <= now.getTime() && comparableName(other.dose.name) === comparableName(dose.name)));
   const latest = Math.max(...open.map(({ at }) => at));

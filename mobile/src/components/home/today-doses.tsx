@@ -6,7 +6,7 @@ import { DoseRow } from "@/components/settings/dose-row";
 import { canNotify, useReminderState } from "@/components/settings/use-reminder-state";
 import { Card } from "@/components/ui/card";
 import { Section } from "@/components/ui/section";
-import type { DueDoses } from "@/lib/due-doses";
+import { startsLater, type DueDoses } from "@/lib/due-doses";
 import useAppStore from "@/store/useAppStore";
 import { spacing } from "@/theme";
 
@@ -19,12 +19,14 @@ export function BlockedDoses() {
 }
 
 /** Os remédios de hoje, menos os que já estão no cartão "Agora". Some quando não há nenhum. */
-export function TodayDoses({ due }: { due: DueDoses }) {
+export function TodayDoses({ due, now }: { due: DueDoses; now: Date }) {
   const router = useRouter();
   const { unmarked, others } = due;
   if (!unmarked.length && !others.length) return null;
   // O que ficou sem marcação e o que falta tomar vêm antes do que já está resolvido.
-  const pending = others.filter(dose => !dose.takenAt && !dose.skippedAt);
+  const open = others.filter(dose => !dose.takenAt && !dose.skippedAt);
+  // Por último, as que só começam na próxima: não falta tomá-las hoje.
+  const pending = [...open.filter(dose => !startsLater(dose, now)), ...open.filter(dose => startsLater(dose, now))];
   const marked = others.filter(dose => dose.takenAt || dose.skippedAt);
   return (
     <Section title={due.now.length ? "Outros remédios de hoje" : "Remédios de hoje"} action={{ label: "Ver todos", onPress: () => router.navigate("/remedios") }}>

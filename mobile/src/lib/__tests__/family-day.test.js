@@ -13,6 +13,6 @@ test('só o dia de hoje neste aparelho, por horário, sem afirmar que não tomou
 });
 
 test('fora do esquema de hoje não aparece, a não ser que tenha sido marcada', () => {
-  const reminders = [reminder('sexta', 8, { weekdays: 1 << 5 }), reminder('acabou', 8, { endsOn: '2026-12-23' }), reminder('amanha', 8, { since: '2026-12-25' }), reminder('marcada', 8, { weekdays: 1 })];
-  expect(dosesToday({ reminders, doses: [dose('marcada', '2026-12-24')] }, now).map(item => item.key)).toEqual(['marcada']);
+  const reminders = [reminder('ciclo', 8, { everyDays: 2, cycleStart: '2026-12-23' }), reminder('sexta', 8, { weekdays: 1 << 5 }), reminder('acabou', 8, { endsOn: '2026-12-23' }), reminder('amanha', 8, { since: '2026-12-25' }), reminder('marcada', 8, { weekdays: 1 }), reminder('do ciclo', 9, { everyDays: 2, cycleStart: '2026-12-22' })];
+  expect(dosesToday({ reminders, doses: [dose('marcada', '2026-12-24')] }, now).map(item => item.key)).toEqual(['marcada', 'do ciclo']);
 });

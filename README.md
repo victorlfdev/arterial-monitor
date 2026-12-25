@@ -106,6 +106,8 @@ A versão 2.2.0 acrescentou os planos dos lembretes, as doses puladas, os dados 
 
 A versão 2.3.0 passou a sincronizar o sexo informado em Meus dados. Ela não migra nenhum banco, e os apps anteriores continuam sincronizando.
 
+A versão 2.4.0 passou a sincronizar os remédios tomados a cada tantos dias e os tomados só se necessário. Ela não migra nenhum banco, e os apps anteriores continuam sincronizando.
+
 ### Voltar a uma versão antiga
 
 Para voltar da 2.2.0 para a 2.1.0, com o servidor parado, siga [Restaurar as contas](#restaurar-as-contas) com a cópia `contas-antes-da-migracao-v1` mais recente. Os bancos das pessoas não mudaram e ficam como estão. Quem criou a conta depois da atualização ganha outra, vazia, ao entrar.
@@ -127,7 +129,7 @@ docker compose exec bp-api npm run backup
 | Pasta | Conteúdo |
 |---|---|
 | `data/contas.db` | Contas, sessões e compartilhamentos |
-| `data/pessoas/ID/readings.db` | Medições, lembretes, planos, doses tomadas e puladas, semanas, pausas e dados pessoais de uma pessoa |
+| `data/pessoas/ID/readings.db` | Medições, lembretes, planos, ciclos, doses tomadas e puladas, remédios se necessário e suas tomadas, semanas, pausas e dados pessoais de uma pessoa |
 | `data/backups/contas/` | Cópias de `contas.db`, sem as sessões nem os compartilhamentos |
 | `data/backups/ID/` | Cópias do banco dessa pessoa |
 
@@ -188,7 +190,7 @@ Todas as rotas de `/api`, menos o login, exigem `Authorization: Bearer` com o to
 | Rota | O que faz |
 |---|---|
 | `GET /api/sync`, `POST /api/sync` | Medições. Uma edição feita sobre uma versão antiga volta como conflito |
-| `GET /api/items`, `POST /api/items` | Nome, dados pessoais, lembretes e seus planos, doses tomadas e puladas, semanas e pausas. Vale a última gravação que chega, e uma exclusão guarda só a marca |
+| `GET /api/items`, `POST /api/items` | Nome, dados pessoais, lembretes com seus planos e ciclos, doses tomadas e puladas, remédios se necessário e suas tomadas, semanas e pausas. Vale a última gravação que chega, e uma exclusão guarda só a marca |
 | `GET /api/account`, `DELETE /api/account` | Mostra a conta ou a exclui, com `{ email }` igual ao dela |
 | `GET /api/account/sessions`, `DELETE /api/account/sessions/:id` | Lista os aparelhos conectados e encerra um deles. `last_used_at` é atualizado uma vez por dia |
 | `POST /api/auth/logout` | Encerra a sessão atual |
@@ -199,7 +201,7 @@ Todas as rotas de `/api`, menos o login, exigem `Authorization: Bearer` com o to
 | `DELETE /api/family/:id` | Qualquer um dos dois desfaz, e o acesso termina na hora |
 | `GET /api/family/:id/summary` | Resumo, só para quem aceitou: lembretes ligados, doses marcadas dos últimos 3 dias e última medição |
 
-O resumo nunca traz motivos, sintomas nem observações. Sem `share_names`, o nome dos remédios vem nulo; sem `share_readings`, os valores da pressão. Como o servidor não sabe o fuso do aparelho, as doses podem incluir um dia a mais.
+O resumo nunca traz motivos, sintomas, observações nem remédios se necessário, e tomar um deles não muda o `updated_at`. Cada lembrete traz `every_days` e `cycle_start`, nulos se ele não for a cada tantos dias. Sem `share_names`, o nome dos remédios vem nulo; sem `share_readings`, os valores da pressão. Como o servidor não sabe o fuso do aparelho, as doses podem incluir um dia a mais.
 
 `/api/sync` e `/api/items` usam o mesmo `database_id` e o mesmo contador de revisão. O `GET` recebe `after` e `limit` (até 500 por página), e o `POST`, até 100 alterações. Se o `database_id` enviado não for o do banco, a resposta é 409 e nada é gravado.
 
@@ -219,7 +221,7 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 - Quem administra o servidor consegue ler os bancos e as cópias de todos.
 - Uma sessão termina ao sair, ao ser encerrada em outro aparelho, ao excluir a conta, ao retirar o e-mail da lista ou após 180 dias sem uso.
 - Para entrar, o servidor precisa alcançar o Google. Quem já entrou continua sincronizando sem isso.
-- Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Planos dos lembretes, doses puladas e dados pessoais, só a partir da 2.2.0; o sexo, só com o servidor 2.3.0. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
+- Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Planos dos lembretes, doses puladas e dados pessoais, só a partir da 2.2.0; o sexo, só com o servidor 2.3.0; os remédios a cada tantos dias e os se necessário, só com o servidor 2.4.0. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
 - Ligar ou desligar um lembrete de remédio vale para todos os aparelhos da pessoa. Os lembretes de medir são de cada aparelho.
 - No Android 12, se os lembretes atrasarem, abra Ajustes, Mais opções, "Alarmes e avisos", e permita os alarmes na hora exata. Do Android 13 em diante, a permissão já vem concedida (`USE_EXACT_ALARM`). A Play Store restringe essa permissão: reveja isso antes de publicar o app lá. O mesmo vale para a tela cheia (`USE_FULL_SCREEN_INTENT`), que exige declarar o app como despertador, e para o pedido de bateria sem restrição (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
 - Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.

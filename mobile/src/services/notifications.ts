@@ -4,7 +4,7 @@ import { Linking, Platform } from 'react-native';
 import { doneSince, planAlerts, type AlertSettings, type MeasurementAlert, type PlannedAlert, type PlannedAlerts } from '../lib/alarm-plan';
 import { addDays, dayKey, dayToDate, doseDay } from '../lib/dates';
 import { UserError, toUserError } from '../lib/errors';
-import { ALL_WEEKDAYS, hasWeekday } from '../lib/schedule';
+import { ALL_WEEKDAYS, hasWeekday, nextOccurrence } from '../lib/schedule';
 import type { DoseToday } from '../types';
 import { alarm } from './alarm-module';
 import { usingData } from './data-gate';
@@ -255,7 +255,9 @@ async function apply(force: boolean): Promise<void> {
     await getFileAccount(), await getReminders(), await getDoseMarks(since), await getReadingTimes(dayToDate(addDays(since, -1)).toISOString()),
   ];
   const plan = planAlerts({ owner: account?.id ?? GUEST_OWNER, reminders, marks, readings }, settings, link, now);
-  const text = JSON.stringify(plan);
+  // Sem o módulo, os avisos de um ciclo têm data e acabam: a cada dia, confere se falta agendar mais.
+  // Em outro fuso, a mesma hora do relógio é outro instante.
+  const text = JSON.stringify(alarm ? plan : [plan, dayKey(now), now.getTimezoneOffset()]);
   if (!force && text === applied) return;
   applied = null;
   if (alarm) {
@@ -336,15 +338,32 @@ export function cancelAlerts(): Promise<void> {
 
 // ---------------------------------------------------------------- Sem o alarme: expo-notifications
 
-interface Notice { identifier: string; title: string; body: string; hour: number; minute: number; /** 1 = domingo … 7 = sábado; null = todo dia */ weekday: number | null }
+interface Notice {
+  identifier: string; title: string; body: string; hour: number; minute: number;
+  /** 1 = domingo … 7 = sábado; null = todo dia */
+  weekday: number | null;
+  /** Uma vez só, neste instante. O identificador tem o instante: se já existe, está certo. */
+  date?: Date;
+}
 type Scheduled = Awaited<ReturnType<Notifications['getAllScheduledNotificationsAsync']>>[number];
 
-function toNotices(entry: PlannedAlert, hideNames: boolean): Notice[] {
+/** O sistema não repete "a cada 3 dias": ficam agendadas só as próximas. O iOS aceita 64 avisos no total. */
+const CYCLE_NOTICES = 5;
+
+function toNotices(entry: PlannedAlert, hideNames: boolean, now: Date): Notice[] {
   const { kind, hour, minute, weekdays } = entry;
   const what = hideNames ? '' : `${[entry.title, entry.detail].filter(Boolean).join(', ')}. `;
   const notice = kind === 'measurement'
     ? { identifier: `${MEASUREMENT_PREFIX}${entry.id.replace('measure-', '')}`, title: entry.title, body: `${entry.detail} Depois, registre sua medição.`, hour, minute }
     : { identifier: `${MEDICATION_PREFIX}${entry.id}`, title: 'Hora do remédio', body: `${what}Depois de tomar, marque no app.`, hour, minute };
+  if (entry.everyDays) {
+    const notices: Notice[] = [];
+    for (let date = nextOccurrence({ hour, minute, plan: entry }, now); date && notices.length < CYCLE_NOTICES; date = nextOccurrence({ hour, minute, plan: entry }, date)) {
+      const day = dayKey(date);
+      if (!entry.doneDays.includes(day)) notices.push({ ...notice, identifier: `${notice.identifier}-${date.getTime()}`, weekday: null, date });
+    }
+    return notices;
+  }
   if (weekdays === ALL_WEEKDAYS) return [{ ...notice, weekday: null }];
   return [0, 1, 2, 3, 4, 5, 6].filter(index => hasWeekday(weekdays, index))
     .map(index => ({ ...notice, identifier: `${notice.identifier}-${index}`, weekday: index + 1 }));
@@ -353,7 +372,7 @@ function toNotices(entry: PlannedAlert, hideNames: boolean): Notice[] {
 /** O que está no sistema já é este aviso? O Android devolve a hora solta; o iOS, em dateComponents. */
 function isUpToDate({ content, trigger }: Scheduled, notice: Notice): boolean {
   const at = (trigger && 'dateComponents' in trigger ? trigger.dateComponents : trigger) as { hour?: number; minute?: number; weekday?: number } | null;
-  return at?.hour === notice.hour && at.minute === notice.minute && (at.weekday ?? null) === notice.weekday
+  return (!!notice.date || (at?.hour === notice.hour && at.minute === notice.minute && (at.weekday ?? null) === notice.weekday))
     && content?.title === notice.title && content.body === notice.body;
 }
 
@@ -362,7 +381,7 @@ async function scheduleHere({ entries, hideNames }: PlannedAlerts, now: Date): P
   const notifications = await load();
   if (!notifications) return true;
   // O sistema não sabe quando um aviso repetido termina: ele sai na primeira abertura do app depois do último dia.
-  const wanted = entries.filter(entry => !entry.endsOn || entry.endsOn >= dayKey(now)).flatMap(entry => toNotices(entry, hideNames));
+  const wanted = entries.filter(entry => !entry.endsOn || entry.endsOn >= dayKey(now)).flatMap(entry => toNotices(entry, hideNames, now));
   const ids = new Set(wanted.map(notice => notice.identifier));
   const scheduled = new Map((await notifications.getAllScheduledNotificationsAsync()).map(item => [item.identifier, item]));
   let failure: unknown = null;
@@ -375,13 +394,14 @@ async function scheduleHere({ entries, hideNames }: PlannedAlerts, now: Date): P
   for (const notice of allowed ? wanted : []) {
     const existing = scheduled.get(notice.identifier);
     if (existing && isUpToDate(existing, notice)) continue;
-    const { DAILY, WEEKLY } = notifications.SchedulableTriggerInputTypes;
+    const { DAILY, DATE, WEEKLY } = notifications.SchedulableTriggerInputTypes;
     const time = { hour: notice.hour, minute: notice.minute, channelId: CHANNEL_ID };
     // O mesmo identificador substitui o agendamento anterior.
     await attempt(notifications.scheduleNotificationAsync({
       identifier: notice.identifier,
       content: { title: notice.title, body: notice.body, sound: true },
-      trigger: notice.weekday === null ? { type: DAILY, ...time } : { type: WEEKLY, weekday: notice.weekday, ...time },
+      trigger: notice.date ? { type: DATE, date: notice.date, channelId: CHANNEL_ID }
+        : notice.weekday === null ? { type: DAILY, ...time } : { type: WEEKLY, weekday: notice.weekday, ...time },
     }));
   }
   if (failure) throw failure;

@@ -63,7 +63,14 @@ test('família: lista, convida, muda e remove, com o que as telas usam', async (
   await family.changeShares('v1', { shareReadings: true });
   expect(requests.at(-1).body).toEqual({ share_readings: true });
   await family.removeFamilyLink('v1');
-  expect((await family.getFamilySummary('v1')).reminders[0]).toMatchObject({ name: 'Losartana', endsOn: null });
+  // O servidor anterior não manda o ciclo.
+  expect((await family.getFamilySummary('v1')).reminders[0]).toMatchObject({ name: 'Losartana', endsOn: null, everyDays: null, cycleStart: null });
+  routes['GET /api/family/v1/summary'] = { body: summary({ every_days: 3, cycle_start: '2026-12-22' }) };
+  expect((await family.getFamilySummary('v1')).reminders[0]).toMatchObject({ everyDays: 3, cycleStart: '2026-12-22' });
+  for (const bad of [{ every_days: 3 }, { every_days: 1, cycle_start: '2026-12-22' }, { every_days: 3, cycle_start: 'ontem' }]) {
+    routes['GET /api/family/v1/summary'] = { body: summary(bad) };
+    await expect(family.getFamilySummary('v1')).rejects.toThrow('não reconhece');
+  }
 });
 
 test('erros em português: sem conta, sem rede, sessão vencida, servidor antigo e resposta estranha', async () => {

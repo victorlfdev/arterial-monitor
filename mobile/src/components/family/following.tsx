@@ -45,7 +45,7 @@ function Invite({ link, onChanged }: { link: FamilyLink; onChanged: () => Promis
         <Text style={[type.headline, { color: colors.label }]}>Convite de {name}</Text>
         {link.name ? <Text style={[type.footnote, { color: colors.secondaryLabel }]}>{link.email}</Text> : null}
         <Text style={[type.callout, { color: colors.label }]}>
-          Se aceitar, você vê as doses que essa pessoa marcou e quando ela mediu a pressão{link.shareReadings ? ", com os valores" : ""}. Ela vê seu nome e e-mail, e nada das suas medições.
+          Se aceitar, você vê as doses que essa pessoa marcou e quando ela mediu a pressão{link.shareReadings ? ", com os valores" : ""}. Remédios tomados só se necessário não são compartilhados. Ela vê seu nome e e-mail, e nada das suas medições.
         </Text>
       </View>
       <Button title="Aceitar" accessibilityLabel={`Aceitar o convite de ${name}`} loading={busy === "accept"} disabled={busy === "refuse"} onPress={() => { void answer("accept"); }} />

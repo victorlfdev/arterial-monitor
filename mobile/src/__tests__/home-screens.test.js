@@ -56,7 +56,7 @@ beforeEach(() => {
   getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
   store.setState({
     readings: [], medications: ['Losartana', 'Outro'], loadError: null, syncStatus: 'ok', lastSync: null, pendingCount: 0,
-    reminders: [], doses: [], week: null, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, streakPauses: [], today: '2026-12-22',
+    reminders: [], doses: [], asNeeded: [], intakes: [], dataOwner: 0, week: null, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, streakPauses: [], today: '2026-12-22',
     addReading: jest.fn(async input => {
       store.setState(state => ({ readings: [reading({ ...input, id: 50 }), ...state.readings] }));
       return 50;
@@ -74,6 +74,31 @@ describe('Hoje', () => {
   });
   /** Os rótulos dos botões, na ordem da tela. */
   const order = () => rntl.screen.getAllByRole('button').map(node => node.props.accessibilityLabel);
+
+  test('cadastrado depois do horário: não parece que falta tomar, e fica por último', async () => {
+    const plan = { dose: null, weekdays: 127, since: '2026-12-23', endsOn: null };
+    store.setState({ reminders: [{ id: 1 }], doses: [dose(1, 'Amoxicilina', 6, { plan }), dose(2, 'Amoxicilina', 14)] });
+    await render(h(Home));
+    expect(rntl.screen.getByText('O horário das 06:00 já tinha passado. Vale a partir da próxima dose.')).toBeTruthy();
+    expect(rntl.screen.queryByText('Hoje, às 06:00')).toBeNull();
+    expect(order().filter(label => label.startsWith('Tomei'))).toEqual(['Tomei: Amoxicilina das 14:00', 'Tomei: Amoxicilina das 06:00']);
+  });
+
+  test('marcar uma dose que ainda demora pergunta antes; a que está perto, não', async () => {
+    store.setState({ reminders: [{ id: 1 }], doses: [dose(1, 'Amoxicilina', 14), dose(2, 'Losartana', 9)] });
+    await render(h(Home));
+    confirm.mockResolvedValue(false);
+    await press(button('Tomei: Amoxicilina das 14:00'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Já tomou a dose das 14:00?' }));
+    expect(store.getState().markDose).not.toHaveBeenCalled();
+    confirm.mockResolvedValue(true);
+    await press(button('Tomei: Amoxicilina das 14:00'));
+    expect(store.getState().markDose).toHaveBeenLastCalledWith(1, 'taken', null);
+    confirm.mockClear();
+    await press(button('Tomei: Losartana das 09:00'));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(store.getState().markDose).toHaveBeenLastCalledWith(2, 'taken', null);
+  });
 
   test('primeira vez: um único convite para medir', async () => {
     await render(h(Home));
@@ -102,9 +127,9 @@ describe('Hoje', () => {
     await act(async () => {});
     expect(rntl.screen.getByText('Bom dia, Ana') && rntl.screen.getByText('Agora, às 08:00')).toBeTruthy();
     expect(order()).toEqual([
-      'Tomei: Losartana das 08:00', 'Lembrar em 10 min', 'Não tomei: Losartana das 08:00',
+      'Tomei: Losartana das 08:00', 'Lembrar em 10 min', 'Não tomei: Losartana das 08:00', 'Tomei em outra hora: Losartana das 08:00',
       'Última medição: pressão 118 por 76. Normal. Hoje, às 08:00', 'Medir a pressão', 'Ver todos: Outros remédios de hoje',
-      'Tomei: Anlodipino das 20:00', 'Desfazer: Hidroclorotiazida das 07:00',
+      'Tomei: Anlodipino das 20:00', 'Desfazer: Hidroclorotiazida das 07:00', 'Mudar a hora: Hidroclorotiazida das 07:00',
     ]);
     await press(button('Tomei: Losartana das 08:00'));
     expect(store.getState().markDose).toHaveBeenCalledWith(3, 'taken', null);
@@ -140,8 +165,24 @@ describe('Hoje', () => {
     store.setState({ readings: [reading()], doses: [dose(3, 'Losartana', 8), dose(4, 'Anlodipino', 20)] });
     await render(h(Home));
     await act(async () => {});
-    expect(order().map(name => name.split(':')[0])).toEqual(['Tomei', 'Lembrar em 10 min', 'Não tomei', 'Ver todos', 'Tomei', 'Medir a pressão', 'Última medição']);
+    expect(order().map(name => name.split(':')[0])).toEqual(['Tomei', 'Lembrar em 10 min', 'Não tomei', 'Tomei em outra hora', 'Ver todos', 'Tomei', 'Medir a pressão', 'Última medição']);
     size.mockRestore();
+  });
+
+  test('se necessário: aparece depois das doses, marca em um toque e deixa desfazer', async () => {
+    const tylenol = { key: 'n1', name: 'Paracetamol', dose: null, minHours: null };
+    const at = new Date(2026, 11, 22, 7, 20).toISOString();
+    store.setState({
+      doses: [dose(3, 'Losartana', 8), dose(4, 'Anlodipino', 20)], asNeeded: [tylenol, ...[2, 3, 4].map(id => ({ ...tylenol, key: `n${id}`, name: `Remédio ${id}` }))],
+      intakes: [{ key: 'i1', medicationKey: 'n1', name: 'Paracetamol', dose: null, takenAt: at }], addIntake: jest.fn(async () => {}),
+    });
+    await render(h(Home));
+    await act(async () => {});
+    expect(rntl.screen.getByText('Última: hoje, às 07:20') && rntl.screen.getByText('Hoje: 1 vez')).toBeTruthy();
+    expect(order().slice(-5)).toEqual(['Tomei: Anlodipino das 20:00', 'Tomei agora: Paracetamol', 'Tomei agora: Remédio 2', 'Tomei agora: Remédio 3', 'Ver todos os 4 remédios se necessário']);
+    await press(button('Tomei agora: Paracetamol'));
+    expect(store.getState().addIntake).toHaveBeenCalledWith('n1', NOW);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   test('falha ao abrir o banco oferece tentar de novo', async () => {

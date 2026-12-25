@@ -1,16 +1,17 @@
 import * as SQLite from 'expo-sqlite';
 import { isRealDay } from '../lib/age';
-import { doseDay, parseInstant, toIsoInstant } from '../lib/dates';
+import { addDays, dayKey, doseDay, parseInstant, toIsoInstant } from '../lib/dates';
 import { UserError } from '../lib/errors';
-import { ALL_WEEKDAYS, DEFAULT_PLAN, firstDay, isScheduledOn } from '../lib/schedule';
-import { stockLeft } from '../lib/stock';
+import { ALL_WEEKDAYS, DEFAULT_PLAN, firstDay, isScheduledOn, lastDayFor, slotOn } from '../lib/schedule';
+import { groupReminders, treatmentStock } from '../lib/treatments';
 import type {
-  About, Account, DoseMark, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, ReminderPlan, Sex,
+  About, Account, AsNeeded, DoseMark, DoseToday, Intake, MeasurementWeek, MedicationReminder, PastDose, Reading, ReadingInput, ReminderInput,
+  ReminderPlan, Sex, TreatmentInput,
 } from '../types';
 import { activeAccount, readRegistry, writeRegistry, type Registry } from './account-files';
 import { createClientId } from './client-id';
 import {
-  addItems, applyItemResults, applyRemoteItems, countPendingItems, deletePlan, markItemDeleted, readAllItems, readPendingItems, settleDuplicates,
+  addItems, applyItemResults, applyRemoteItems, countPendingItems, deleteCycle, deletePlan, markItemDeleted, readAllItems, readPendingItems, settleDuplicates,
   unlinkItems, type ItemData, type ItemKind, type ItemPushResult, type PendingItem, type RemoteItem,
 } from './local-items';
 import { migrateLocalDatabase, writeRows, type LocalDatabase, type StoredReading } from './local-schema';
@@ -92,7 +93,7 @@ export function getReadingsVersion(): number {
   return readingsVersion;
 }
 
-/** Como getReadingsVersion, para os itens: lembretes, planos, doses, pulos, semanas, pausas, nome e dados da pessoa. */
+/** Como getReadingsVersion, para os itens: lembretes, planos, doses, pulos, remédios sem horário, semanas, pausas, nome e dados da pessoa. */
 export function getItemsVersion(): number {
   return itemsVersion;
 }
@@ -326,7 +327,7 @@ export function activateFile(next: Registry, commit: () => Promise<void>): Promi
 
 export interface FileSummary {
   readings: number;
-  /** Lembretes, doses, pulos, semanas, pausas, nome, dados da pessoa ou remédios digitados por ela. */
+  /** Lembretes, doses, pulos, remédios sem horário, semanas, pausas, nome, dados da pessoa ou remédios digitados por ela. */
   other: boolean;
 }
 
@@ -340,6 +341,7 @@ export function summarizeFile(file: string): Promise<FileSummary> {
         (SELECT COUNT(*) FROM readings WHERE deleted_at IS NULL) AS readings,
         EXISTS (SELECT 1 FROM medication_reminders) OR EXISTS (SELECT 1 FROM medication_doses) OR EXISTS (SELECT 1 FROM medication_skips)
           OR EXISTS (SELECT 1 FROM about WHERE birth_date IS NOT NULL OR pregnant IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM as_needed) OR EXISTS (SELECT 1 FROM intakes)
           OR EXISTS (SELECT 1 FROM measurement_weeks) OR EXISTS (SELECT 1 FROM streak_pauses)
           OR EXISTS (SELECT 1 FROM medications_cache WHERE pending = 1)
           OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name' AND value <> '')
@@ -658,48 +660,95 @@ interface ReminderRow {
   /** null em todas as colunas do plano = lembrete sem plano */
   dose: string | null; weekdays: number | null; since: string | null; ends_on: string | null; alarm: number | null;
   stock: number | null; stock_at: string | null; units: number | null;
-  /** Doses marcadas desde stock_at */
-  used: number;
+  /** null = sem ciclo */
+  every_days: number | null; start: string | null;
 }
 
 const REMINDERS = `
   SELECT r.id, r.key, r.name, r.hour, r.minute, r.enabled, p.dose, p.weekdays, p.since, p.ends_on, p.alarm, p.stock, p.stock_at, p.units,
-    CASE WHEN p.stock IS NULL THEN 0
-      ELSE (SELECT COUNT(*) FROM medication_doses AS d WHERE d.reminder_key = r.key AND d.taken_at >= p.stock_at) END AS used
-  FROM medication_reminders AS r LEFT JOIN reminder_plans AS p ON p.reminder_key = r.key`;
+    c.every_days, c.start
+  FROM medication_reminders AS r LEFT JOIN reminder_plans AS p ON p.reminder_key = r.key LEFT JOIN reminder_cycles AS c ON c.reminder_key = r.key`;
 
 function toReminder(row: ReminderRow): MedicationReminder {
-  const plan: ReminderPlan = row.weekdays === null ? { ...DEFAULT_PLAN } : {
-    dose: row.dose, weekdays: row.weekdays, since: row.since, endsOn: row.ends_on, alarm: !!row.alarm,
-    stock: row.stock, stockAt: row.stock_at, units: row.units ?? 1,
+  const plan: ReminderPlan = {
+    ...DEFAULT_PLAN,
+    ...(row.weekdays === null ? {} : {
+      dose: row.dose, weekdays: row.weekdays, since: row.since, endsOn: row.ends_on, alarm: !!row.alarm,
+      stock: row.stock, stockAt: row.stock_at, units: row.units ?? 1,
+    }),
+    // Uma versão antiga do app, que não vê o ciclo, pode ter mexido nos dias da semana.
+    ...(row.every_days === null ? {} : { weekdays: ALL_WEEKDAYS, everyDays: row.every_days, cycleStart: row.start }),
   };
   return { id: row.id, key: row.key, name: row.name, hour: row.hour, minute: row.minute, enabled: !!row.enabled, plan };
 }
 
+async function readReminders(db: LocalDatabase): Promise<MedicationReminder[]> {
+  return (await db.getAllAsync<ReminderRow>(`${REMINDERS} ORDER BY r.hour, r.minute, r.name, r.key`)).map(toReminder);
+}
+
 export function getReminders(): Promise<MedicationReminder[]> {
-  return withDatabase(async db => (await db.getAllAsync<ReminderRow>(`${REMINDERS} ORDER BY r.hour, r.minute, r.name, r.key`)).map(toReminder));
+  return withDatabase(readReminders);
+}
+
+/** As doses tomadas que contam para o estoque destes lembretes. */
+async function readStockMarks(db: LocalDatabase, reminders: readonly MedicationReminder[]): Promise<Pick<DoseMark, 'reminderKey' | 'status' | 'at'>[]> {
+  const [oldest] = reminders.flatMap(({ plan }) => plan.stockAt ?? []).sort();
+  return oldest === undefined ? [] : db.getAllAsync(
+    "SELECT reminder_key AS reminderKey, 'taken' AS status, taken_at AS at FROM medication_doses WHERE taken_at >= ?", [oldest]);
+}
+
+/** Monta as doses destes dias, com a marcação e o que resta no tratamento de cada uma. */
+async function doseReader(db: LocalDatabase, from: string): Promise<{
+  reminders: MedicationReminder[]; doseOn: (reminder: MedicationReminder, day: string) => DoseToday;
+}> {
+  const reminders = await readReminders(db);
+  const marks = new Map((await readMarks(db, from)).map(mark => [`${mark.reminderKey}|${mark.day}`, mark]));
+  const taken = await readStockMarks(db, reminders);
+  const left = new Map(groupReminders(reminders).flatMap(treatment => {
+    const stock = treatmentStock(treatment, taken);
+    return treatment.reminders.map(({ key }) => [key, stock] as const);
+  }));
+  return {
+    reminders,
+    doseOn: (reminder, day) => {
+      const mark = marks.get(`${reminder.key}|${day}`);
+      return {
+        ...reminder,
+        takenAt: mark?.status === 'taken' ? mark.at : null,
+        skippedAt: mark?.status === 'skipped' ? mark.at : null,
+        skipReason: mark?.reason ?? null,
+        left: left.get(reminder.key) ?? null,
+      };
+    },
+  };
 }
 
 /** Os lembretes cuja dose vale agora (veja doseDay) e está no esquema. Desligar o aviso não tira o remédio da lista. */
 export function getDoses(now: Date): Promise<DoseToday[]> {
   return withDatabase(async db => {
-    const rows = await db.getAllAsync<ReminderRow>(`${REMINDERS} ORDER BY r.hour, r.minute, r.name, r.key`);
     // Só dois dias podem valer agora: o dos horários da madrugada e o dos outros.
     const days = [doseDay(0, now), doseDay(4, now)];
-    const marks = new Map((await readMarks(db, days[0] < days[1] ? days[0] : days[1])).map(mark => [`${mark.reminderKey}|${mark.day}`, mark]));
-    return rows.flatMap(row => {
-      const reminder = toReminder(row);
-      const day = doseDay(row.hour, now);
-      if (!isScheduledOn(reminder.plan, day)) return [];
-      const mark = marks.get(`${row.key}|${day}`);
-      return [{
-        ...reminder,
-        takenAt: mark?.status === 'taken' ? mark.at : null,
-        skippedAt: mark?.status === 'skipped' ? mark.at : null,
-        skipReason: mark?.reason ?? null,
-        left: stockLeft(reminder.plan, row.used),
-      }];
-    });
+    const { reminders, doseOn } = await doseReader(db, days[0] < days[1] ? days[0] : days[1]);
+    return reminders.filter(({ hour, plan }) => isScheduledOn(plan, doseDay(hour, now)))
+      .map(reminder => doseOn(reminder, doseDay(reminder.hour, now)));
+  });
+}
+
+/** Até quantos dias atrás uma dose pode ser corrigida. */
+const PAST_DAYS = 7;
+
+/** As doses de hoje e dos últimos dias, da mais recente para a mais antiga: as previstas cuja hora já chegou e as marcadas. */
+export function getPastDoses(now: Date): Promise<PastDose[]> {
+  return withDatabase(async db => {
+    const today = dayKey(now);
+    const { reminders, doseOn } = await doseReader(db, addDays(today, -PAST_DAYS));
+    reminders.reverse();
+    return Array.from({ length: PAST_DAYS + 1 }, (_, index) => addDays(today, -index)).flatMap(day => reminders.flatMap(reminder => {
+      const { since } = reminder.plan;
+      const dose = doseOn(reminder, day);
+      const expected = isScheduledOn(reminder.plan, day) && !(since && day < since) && slotOn(day, reminder) <= now;
+      return expected || dose.takenAt || dose.skippedAt ? [{ ...dose, day }] : [];
+    }));
   });
 }
 
@@ -733,81 +782,209 @@ async function writePlan(db: LocalDatabase, key: string, plan: ReminderPlan): Pr
      ON CONFLICT(reminder_key) DO UPDATE SET dose = excluded.dose, weekdays = excluded.weekdays, since = excluded.since,
        ends_on = excluded.ends_on, alarm = excluded.alarm, stock = excluded.stock, stock_at = excluded.stock_at, units = excluded.units`,
     [key, plan.dose, plan.weekdays, plan.since, plan.endsOn, plan.alarm ? 1 : 0, plan.stock, plan.stockAt, plan.units]);
+  if (!plan.everyDays) return deleteCycle(db, key);
+  await db.runAsync(
+    `INSERT INTO reminder_cycles (reminder_key, every_days, start) VALUES (?, ?, ?)
+     ON CONFLICT(reminder_key) DO UPDATE SET every_days = excluded.every_days, start = excluded.start`, [key, plan.everyDays, plan.cycleStart]);
 }
 
-function checkPlan(plan: ReminderPlan): ReminderPlan {
-  const dose = plan.dose?.trim().replace(/\s+/g, ' ') || null;
+function cleanDose(value: string | null): string | null {
+  const dose = value?.trim().replace(/\s+/g, ' ') || null;
   if (dose && dose.length > 60) throw new UserError('Descreva a dose em até 60 caracteres.');
+  return dose;
+}
+
+const MAX_STOCK = 9999;
+
+function checkPlan(plan: ReminderPlan): ReminderPlan {
+  const dose = cleanDose(plan.dose);
+  const cycles = plan.everyDays !== null || plan.cycleStart !== null;
+  if (cycles && !integerBetween(plan.everyDays, 2, 90)) throw new UserError('O intervalo entre os dias de dose deve ser um número inteiro de 2 a 90.');
+  if (cycles && !isRealDay(plan.cycleStart)) throw new UserError('A data da primeira dose é inválida.');
   if (!integerBetween(plan.weekdays, 1, ALL_WEEKDAYS)) throw new UserError('Escolha pelo menos um dia da semana.');
   if (plan.endsOn !== null && !isRealDay(plan.endsOn)) throw new UserError('A data do último dia é inválida.');
   if (!integerBetween(plan.units, 1, 20)) throw new UserError('Os comprimidos por dose devem ser um número inteiro de 1 a 20.');
-  if (plan.stock !== null && !integerBetween(plan.stock, 0, 9999)) {
+  if (plan.stock !== null && !integerBetween(plan.stock, 0, MAX_STOCK)) {
     throw new UserError('Os comprimidos que você tem devem ser um número inteiro de 0 a 9999.');
   }
-  return { ...plan, dose };
+  return { ...plan, dose, weekdays: cycles ? ALL_WEEKDAYS : plan.weekdays };
 }
 
-/** O plano depois de uma edição, com o que se calcula: desde quando vale e o estoque de referência. */
+/** O plano depois de uma edição, com o que se calcula: desde quando vale e a hora da contagem do estoque. */
 function changePlan(
-  existing: (MedicationReminder & { used: number }) | undefined, next: Pick<MedicationReminder, 'hour' | 'minute' | 'enabled'>,
+  existing: MedicationReminder | undefined, next: Pick<MedicationReminder, 'hour' | 'minute' | 'enabled'>,
   given: Partial<ReminderPlan>, now: Date,
 ): ReminderPlan {
   const before = existing?.plan;
   const plan = checkPlan({ ...DEFAULT_PLAN, ...before, ...given });
   const today = doseDay(4, now);
   const restarted = !existing || (next.enabled && !existing.enabled) || plan.weekdays !== existing.plan.weekdays
+    || plan.everyDays !== existing.plan.everyDays || plan.cycleStart !== existing.plan.cycleStart
     || (!!before?.endsOn && before.endsOn < today && (!plan.endsOn || plan.endsOn >= today));
-  if (restarted && (given.since === undefined || given.since === before?.since)) plan.since = firstDay(next, now);
+  if (restarted && (given.since === undefined || given.since === before?.since)) plan.since = firstDay(next, now, plan);
   if (plan.stock === null) plan.stockAt = null;
   else if (given.stock !== undefined && given.stockAt === undefined) plan.stockAt = now.toISOString();
-  else if (existing && before!.stock !== null && given.stock === undefined && plan.units !== before!.units) {
-    // Outra quantidade por dose vale daqui para a frente: o que já saiu do estoque não muda.
-    plan.stock = stockLeft(before!, existing.used);
-    plan.stockAt = now.toISOString();
-  }
   plan.stockAt = plan.stockAt && toIsoInstant(plan.stockAt);
   return plan;
 }
 
 const withoutUndefined = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
+interface Slot { existing?: MedicationReminder; hour: number; minute: number }
+
+/** O que é gravado de uma vez: os horários que ficam, com o mesmo nome, estado e mudança no plano. */
+interface ReminderChange {
+  slots: Slot[];
+  removed?: MedicationReminder[];
+  name?: string;
+  enabled?: boolean;
+  plan: Partial<ReminderPlan>;
+  days?: number;
+}
+
+async function writeReminders(db: LocalDatabase, { slots, removed = [], name: givenName, enabled, plan: given, days }: ReminderChange, now: Date): Promise<MedicationReminder[]> {
+  if (!slots.length) throw new UserError('Escolha pelo menos um horário.');
+  if (slots.some(({ hour, minute }) => !integerBetween(hour, 0, 23) || !integerBetween(minute, 0, 59))) throw new UserError('Horário de lembrete inválido.');
+  if (days !== undefined && !integerBetween(days, 1, 999)) throw new UserError('A duração deve ser um número inteiro de 1 a 999 dias.');
+  const before = [...slots.flatMap(({ existing }) => existing ?? []), ...removed];
+
+  // Um horário novo do mesmo remédio copia o plano; o estoque e o começo são de cada um.
+  const [common] = groupReminders(before);
+  const { since: _since, stock: _stock, stockAt: _stockAt, ...copied } = common?.plan ?? DEFAULT_PLAN;
+
+  // As doses de um horário que sai deixam de contar, e outra quantidade por dose só vale daqui para a frente:
+  // nos dois casos o que resta vira uma contagem nova.
+  let { stock, stockAt } = given;
+  if (stock === undefined && (removed.length || before.some(({ plan }) => given.units !== undefined && plan.units !== given.units))) {
+    const left = treatmentStock({ reminders: before }, await readStockMarks(db, before));
+    if (left !== null) stock = Math.min(left, MAX_STOCK);
+    stockAt = undefined;
+  }
+  const holder = slots.find(({ existing }) => existing && existing.plan.stock !== null) ?? slots[0];
+
+  for (const { id } of removed) await removeReminder(db, id);
+  const saved: MedicationReminder[] = [];
+  for (const slot of slots) {
+    const { existing, hour, minute } = slot;
+    const fields = {
+      name: cleanName(givenName ?? existing?.name ?? common?.name ?? '', 'do remédio'), hour, minute,
+      enabled: enabled ?? existing?.enabled ?? common?.enabled ?? true,
+    };
+    const change: Partial<ReminderPlan> = { ...(existing ? {} : copied), ...given };
+    if (stock !== undefined) Object.assign(change, slot === holder ? { stock, stockAt } : { stock: null, stockAt: null });
+    if (days !== undefined) change.endsOn = lastDayFor(slot, days, now, { ...(existing?.plan ?? copied), ...given });
+    const plan = changePlan(existing, fields, change, now);
+    saved.push(await writeReminder(db, existing, fields, plan, now));
+  }
+  return saved;
+}
+
+async function writeReminder(
+  db: LocalDatabase, existing: MedicationReminder | undefined, fields: Pick<MedicationReminder, 'name' | 'hour' | 'minute' | 'enabled'>, plan: ReminderPlan, now: Date,
+): Promise<MedicationReminder> {
+  const values = [fields.name, fields.hour, fields.minute, fields.enabled ? 1 : 0];
+  const key = existing?.key ?? createClientId();
+  const id = existing?.id ?? (await db.runAsync(
+    'INSERT INTO medication_reminders (name, hour, minute, enabled, key) VALUES (?, ?, ?, ?, ?)', [...values, key])).lastInsertRowId;
+  if (existing) {
+    await db.runAsync('UPDATE medication_reminders SET name = ?, hour = ?, minute = ?, enabled = ? WHERE id = ?', [...values, id]);
+    const day = doseDay(fields.hour, now);
+    if (plan.since !== existing.plan.since && plan.since! > day
+      && (await hasMark(db, 'medication_doses', key, day) || await hasMark(db, 'medication_skips', key, day))) plan.since = day;
+  }
+  // Um lembrete antigo continua sem plano enquanto nada nele mudar.
+  if (!existing || JSON.stringify(plan) !== JSON.stringify(existing.plan)) await writePlan(db, key, plan);
+  return { id, key, ...fields, plan };
+}
+
 /** Cria (sem id) ou edita um lembrete. Na edição, os campos ausentes ficam como estão. */
 export async function saveReminder(input: ReminderInput, now = new Date()): Promise<MedicationReminder> {
   return changeItems(async db => {
-    const row = input.id == null ? undefined : await readReminderRow(db, input.id);
-    if (input.id != null && !row) throw new UserError('Lembrete não encontrado.');
-    const existing = row && { ...toReminder(row), used: row.used };
-    const { plan: givenPlan, ...fields } = withoutUndefined(input);
-    const data = { ...existing, ...fields } as MedicationReminder;
-    const name = cleanName(data.name, 'do remédio');
-    if (!integerBetween(data.hour, 0, 23) || !integerBetween(data.minute, 0, 59)) throw new UserError('Horário de lembrete inválido.');
-    const saved = { name, hour: data.hour, minute: data.minute, enabled: !!data.enabled };
-    const plan = changePlan(existing, saved, withoutUndefined(givenPlan ?? {}), now);
-    const values = [saved.name, saved.hour, saved.minute, saved.enabled ? 1 : 0];
-    const key = existing?.key ?? createClientId();
-    const id = existing?.id ?? (await db.runAsync(
-      'INSERT INTO medication_reminders (name, hour, minute, enabled, key) VALUES (?, ?, ?, ?, ?)', [...values, key])).lastInsertRowId;
-    if (existing) {
-      await db.runAsync('UPDATE medication_reminders SET name = ?, hour = ?, minute = ?, enabled = ? WHERE id = ?', [...values, id]);
-      const day = doseDay(saved.hour, now);
-      if (plan.since !== existing.plan.since && plan.since! > day
-        && (await hasMark(db, 'medication_doses', key, day) || await hasMark(db, 'medication_skips', key, day))) plan.since = day;
-    }
-    // Um lembrete antigo continua sem plano enquanto nada nele mudar.
-    if (!existing || row!.weekdays !== null || JSON.stringify(plan) !== JSON.stringify(existing.plan)) await writePlan(db, key, plan);
-    return { id, key, ...saved, plan };
+    const existing = input.id == null ? undefined : await readReminder(db, input.id);
+    if (input.id != null && !existing) throw new UserError('Lembrete não encontrado.');
+    const { name, enabled, hour, minute } = { ...existing, ...withoutUndefined(input) } as MedicationReminder;
+    return (await writeReminders(db, { slots: [{ existing, hour, minute }], name, enabled: !!enabled, plan: withoutUndefined(input.plan ?? {}) }, now))[0];
   });
 }
 
-async function readReminderRow(db: LocalDatabase, id: number): Promise<ReminderRow | undefined> {
-  return (await db.getAllAsync<ReminderRow>(`${REMINDERS} WHERE r.id = ?`, [id]))[0];
+/**
+ * Cria (`reminders` vazio) ou edita um remédio com todos os horários dele, tudo ou nada. Devolve como
+ * desfazer, para quando os avisos não puderem ser agendados.
+ */
+export async function saveTreatment({ reminders: ids, times, name, enabled, plan = {}, days }: TreatmentInput, now = new Date()): Promise<() => Promise<void>> {
+  const { snapshot, saved } = await changeItems(async db => {
+    const all = await readReminders(db);
+    const current = all.filter(({ id }) => ids.includes(id));
+    if (current.length !== new Set(ids).size) throw new UserError('Este remédio mudou ou foi excluído em outro aparelho. Volte e abra de novo.');
+    if (times && new Set(times.map(({ hour, minute }) => hour * 60 + minute)).size < times.length) {
+      throw new UserError('Há dois horários iguais. Mude ou tire um deles.');
+    }
+    const slots = times?.map(({ id, hour, minute }): Slot => {
+      const existing = current.find(reminder => reminder.id === id);
+      if (id !== undefined && !existing) throw new UserError('Lembrete não encontrado.');
+      return { existing, hour, minute };
+    }) ?? current.map(existing => ({ existing, hour: existing.hour, minute: existing.minute }));
+    const removed = current.filter(reminder => !slots.some(({ existing }) => existing === reminder));
+    const snapshot = await readSnapshot(db, current.map(({ key }) => key));
+    return { snapshot, saved: await writeReminders(db, { slots, removed, name, enabled, plan: withoutUndefined(plan), days }, now) };
+  });
+  const keys = [...new Set([...snapshot.keys, ...saved.map(({ key }) => key)])];
+  return async () => { await changeItems(db => restoreSnapshot(db, keys, snapshot)); };
+}
+
+const REMINDER_PARTS = [
+  { kind: 'reminder', table: 'medication_reminders', column: 'key' },
+  { kind: 'plan', table: 'reminder_plans', column: 'reminder_key' },
+  { kind: 'cycle', table: 'reminder_cycles', column: 'reminder_key' },
+] as const satisfies readonly { kind: ItemKind; table: string; column: string }[];
+type RawRow = Record<string, string | number | null>;
+
+/** As linhas destes lembretes como estão no banco, e as que já constavam como excluídas. */
+interface Snapshot { keys: string[]; rows: RawRow[][]; deleted: string[] }
+
+/** Exclusões que markItemDeleted anotou e o servidor nunca viu. */
+async function readDeleted(db: LocalDatabase, kind: ItemKind, keys: string[]): Promise<string[]> {
+  return (await db.getAllAsync<{ key: string }>(
+    "SELECT key FROM item_base WHERE kind = ? AND data = '' AND key IN (SELECT value FROM json_each(?))", [kind, JSON.stringify(keys)])).map(({ key }) => key);
+}
+
+const readRows = (db: LocalDatabase, { table, column }: (typeof REMINDER_PARTS)[number], keys: string[]) =>
+  db.getAllAsync<RawRow>(`SELECT * FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`, [JSON.stringify(keys)]);
+
+async function readSnapshot(db: LocalDatabase, keys: string[]): Promise<Snapshot> {
+  const snapshot: Snapshot = { keys, rows: [], deleted: [] };
+  for (const part of REMINDER_PARTS) {
+    snapshot.rows.push(await readRows(db, part, keys));
+    snapshot.deleted.push(...(await readDeleted(db, part.kind, keys)).map(key => `${part.kind}:${key}`));
+  }
+  return snapshot;
+}
+
+/** Deixa os lembretes `keys` como em `before`, com os mesmos ids e keys. O que não existia é excluído. */
+async function restoreSnapshot(db: LocalDatabase, keys: string[], before: Snapshot): Promise<void> {
+  for (const [index, part] of REMINDER_PARTS.entries()) {
+    const { kind, table, column } = part;
+    const rows = before.rows[index];
+    const known = new Set(rows.map(row => row[column]));
+    const extra = (await readRows(db, part, keys)).map(row => String(row[column])).filter(key => !known.has(key));
+    await db.runAsync(`DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`, [JSON.stringify(keys)]);
+    for (const row of rows) {
+      const columns = Object.keys(row);
+      await db.runAsync(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`, Object.values(row));
+    }
+    for (const key of extra) await markItemDeleted(db, kind, key);
+    // O que voltou não foi excluído. Se a exclusão já tiver subido, a base saiu com ela, e o item sobe de novo.
+    const undone = (await readDeleted(db, kind, keys)).filter(key => known.has(key) && !before.deleted.includes(`${kind}:${key}`));
+    await db.runAsync('DELETE FROM item_base WHERE kind = ? AND key IN (SELECT value FROM json_each(?))', [kind, JSON.stringify(undone)]);
+  }
+}
+
+async function readReminder(db: LocalDatabase, id: number): Promise<MedicationReminder | undefined> {
+  return (await db.getAllAsync<ReminderRow>(`${REMINDERS} WHERE r.id = ?`, [id])).map(toReminder)[0];
 }
 
 export function getReminder(id: number): Promise<MedicationReminder | undefined> {
-  return withDatabase(async db => {
-    const row = await readReminderRow(db, id);
-    return row && toReminder(row);
-  });
+  return withDatabase(db => readReminder(db, id));
 }
 
 /** Desfaz uma edição: grava o lembrete exatamente como era, sem recalcular nada. */
@@ -818,16 +995,33 @@ export async function revertReminder({ id, key, name, hour, minute, enabled, pla
   });
 }
 
-/** O plano sai junto. As doses e os pulos já marcados continuam no histórico. */
-export async function deleteReminder(id: number): Promise<void> {
+/** O plano e o ciclo saem junto. As doses e os pulos já marcados continuam no histórico. */
+async function removeReminder(db: LocalDatabase, id: number): Promise<void> {
+  const [reminder] = await db.getAllAsync<{ key: string }>('SELECT key FROM medication_reminders WHERE id = ?', [id]);
+  if (!reminder) return;
+  await db.runAsync('DELETE FROM medication_reminders WHERE id = ?', [id]);
+  await markItemDeleted(db, 'reminder', reminder.key);
+  await deletePlan(db, reminder.key);
+}
+
+/** Exclui um remédio inteiro ou só alguns horários dele: nesse caso, o que resta do estoque fica com os outros. */
+export async function deleteReminders(ids: readonly number[], now = new Date()): Promise<void> {
   await changeItems(async db => {
-    const [reminder] = await db.getAllAsync<{ key: string }>('SELECT key FROM medication_reminders WHERE id = ?', [id]);
-    if (!reminder) return;
-    await db.runAsync('DELETE FROM medication_reminders WHERE id = ?', [id]);
-    await markItemDeleted(db, 'reminder', reminder.key);
-    await deletePlan(db, reminder.key);
+    for (const { reminders } of groupReminders(await readReminders(db))) {
+      const removed = reminders.filter(({ id }) => ids.includes(id));
+      const kept = reminders.filter(({ id }) => !ids.includes(id));
+      if (!removed.length) continue;
+      const left = treatmentStock({ reminders }, await readStockMarks(db, reminders));
+      for (const { id } of removed) await removeReminder(db, id);
+      if (left === null) continue;
+      for (const [index, { key, plan }] of kept.entries()) {
+        await writePlan(db, key, { ...plan, ...(index ? { stock: null, stockAt: null } : { stock: Math.min(left, MAX_STOCK), stockAt: now.toISOString() }) });
+      }
+    }
   });
 }
+
+export const deleteReminder = (id: number): Promise<void> => deleteReminders([id]);
 
 async function hasMark(db: LocalDatabase, table: 'medication_doses' | 'medication_skips', key: string, day: string): Promise<boolean> {
   return (await db.getAllAsync(`SELECT 1 FROM ${table} WHERE reminder_key = ? AND day = ?`, [key, day])).length > 0;
@@ -839,8 +1033,8 @@ async function removeMark(db: LocalDatabase, kind: 'dose' | 'skip', key: string,
 }
 
 /** Um lembrete criado depois do horário só vale a partir de amanhã, a não ser que a dose de hoje também seja marcada. */
-async function startBy(db: LocalDatabase, key: string, day: string, now: Date): Promise<void> {
-  if (day === doseDay(4, now)) await db.runAsync('UPDATE reminder_plans SET since = ? WHERE reminder_key = ? AND since > ?', [day, key, day]);
+async function startBy(db: LocalDatabase, key: string, day: string, hour: number, now: Date): Promise<void> {
+  if (day === doseDay(hour, now)) await db.runAsync('UPDATE reminder_plans SET since = ? WHERE reminder_key = ? AND since > ?', [day, key, day]);
 }
 
 /** Repetir não muda nada: a hora da primeira marcação fica. */
@@ -850,18 +1044,53 @@ async function addDose(db: LocalDatabase, key: string, day: string, at: string, 
     'INSERT INTO medication_doses (reminder_key, day, taken_at, name) VALUES (?, ?, ?, ?) ON CONFLICT(reminder_key, day) DO NOTHING', [key, day, at, name]);
 }
 
-/** Grava o estado escolhido para a dose que vale agora. null desfaz. Tomada e pulada se excluem. */
-export async function markDose(reminderId: number, status: DoseMark['status'] | null, now: Date, reason: string | null = null): Promise<void> {
+const HOUR_MS = 3_600_000;
+
+/** Quando a dose foi tomada. Sem a hora, a de agora ou, em um dia que passou, a do horário previsto. */
+function takenTime(slot: number, isCurrent: boolean, at: Date | undefined, now: Date): string {
+  const time = at ? at.getTime() : isCurrent ? now.getTime() : Math.min(slot, now.getTime());
+  if (!Number.isFinite(time)) throw new UserError('A hora em que tomou é inválida.');
+  if (time > now.getTime()) throw new UserError('A hora em que tomou não pode estar no futuro.');
+  if (at && (time < slot - 24 * HOUR_MS || time > slot + 48 * HOUR_MS)) {
+    throw new UserError('Essa hora está longe demais do horário desta dose. Confira o dia e a hora.');
+  }
+  return new Date(time).toISOString();
+}
+
+/**
+ * Grava o estado escolhido para a dose que vale agora, ou para a de `day`. null desfaz. Tomada e pulada se
+ * excluem. `at` é a hora em que tomou e corrige a que já estiver gravada.
+ */
+export async function markDose(
+  reminderId: number, status: DoseMark['status'] | null, now: Date, reason: string | null = null, { day: givenDay, at }: { day?: string; at?: Date } = {},
+): Promise<void> {
   const why = reason?.trim() || null;
   if (why && why.length > 200) throw new UserError('Escreva o motivo em até 200 caracteres.');
   await changeItems(async db => {
-    const [reminder] = await db.getAllAsync<{ hour: number; key: string; name: string }>(
-      'SELECT hour, key, name FROM medication_reminders WHERE id = ?', [reminderId]);
+    const reminder = await readReminder(db, reminderId);
     if (!reminder) throw new UserError('Lembrete não encontrado.');
-    const { key, name } = reminder;
-    const day = doseDay(reminder.hour, now);
-    if (status) await startBy(db, key, day, now);
-    if (status === 'taken') return addDose(db, key, day, now.toISOString(), name);
+    const { key, name, plan } = reminder;
+    const current = doseDay(reminder.hour, now);
+    const day = givenDay ?? current;
+    if (givenDay !== undefined) {
+      const today = dayKey(now);
+      if (!isRealDay(day) || day < addDays(today, -PAST_DAYS) || (day > today && day !== current)) {
+        throw new UserError(`Só dá para corrigir doses de hoje e dos últimos ${PAST_DAYS} dias.`);
+      }
+      // A dose de hoje vale mesmo que o esquema só comece amanhã: marcar traz o começo para hoje (startBy).
+      const expected = isScheduledOn(plan, day) && (day === current || !plan.since || day >= plan.since);
+      if (!expected && !await hasMark(db, 'medication_doses', key, day) && !await hasMark(db, 'medication_skips', key, day)) {
+        throw new UserError('Este remédio não estava previsto nesse dia.');
+      }
+    }
+    if (status === 'taken') {
+      const time = takenTime(slotOn(day, reminder).getTime(), day === current, at, now);
+      await startBy(db, key, day, reminder.hour, now);
+      await addDose(db, key, day, time, name);
+      if (at) await db.runAsync('UPDATE medication_doses SET taken_at = ? WHERE reminder_key = ? AND day = ?', [time, key, day]);
+      return;
+    }
+    if (status) await startBy(db, key, day, reminder.hour, now);
     await removeMark(db, 'dose', key, day);
     if (!status) return removeMark(db, 'skip', key, day);
     await db.runAsync(
@@ -869,6 +1098,79 @@ export async function markDose(reminderId: number, status: DoseMark['status'] | 
        ON CONFLICT(reminder_key, day) DO UPDATE SET reason = excluded.reason`, [key, day, name, why, now.toISOString()]);
   });
 }
+
+// ---------------------------------------------------------------- Remédios sem horário
+
+const AS_NEEDED = 'SELECT key, name, dose, min_hours AS minHours FROM as_needed';
+
+/** Por nome. */
+export function getAsNeeded(): Promise<AsNeeded[]> {
+  return withDatabase(async db => (await db.getAllAsync<AsNeeded>(`${AS_NEEDED} ORDER BY key`)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
+}
+
+/** Cria (sem key) ou edita. As tomadas já marcadas guardam o nome e a dose de quando foram feitas. */
+export async function saveAsNeeded(input: Omit<AsNeeded, 'key'> & { key?: string }): Promise<void> {
+  const name = cleanName(input.name, 'do remédio');
+  const dose = cleanDose(input.dose);
+  if (input.minHours !== null && !integerBetween(input.minHours, 1, 72)) {
+    throw new UserError('O intervalo mínimo deve ser um número inteiro de 1 a 72 horas.');
+  }
+  await changeItems(async db => {
+    if (input.key === undefined) {
+      await db.runAsync('INSERT INTO as_needed (key, name, dose, min_hours) VALUES (?, ?, ?, ?)', [createClientId(), name, dose, input.minHours]);
+      return;
+    }
+    const { changes } = await db.runAsync('UPDATE as_needed SET name = ?, dose = ?, min_hours = ? WHERE key = ?', [name, dose, input.minHours, input.key]);
+    if (!changes) throw new UserError('Remédio não encontrado.');
+  });
+}
+
+/** As tomadas continuam no histórico. */
+export async function deleteAsNeeded(key: string): Promise<void> {
+  await changeItems(async db => {
+    const removed = await db.runAsync('DELETE FROM as_needed WHERE key = ?', [key]);
+    if (removed.changes) await markItemDeleted(db, 'as_needed', key);
+  });
+}
+
+/** Da mais recente para a mais antiga, a partir de um instante, ou todas. */
+export function getIntakes(from = ''): Promise<Intake[]> {
+  return withDatabase(db => db.getAllAsync<Intake>(
+    'SELECT key, medication_key AS medicationKey, name, dose, taken_at AS takenAt FROM intakes WHERE taken_at >= ? ORDER BY taken_at DESC, key', [from]));
+}
+
+function checkIntakeTime(at: Date, now: Date): void {
+  if (!Number.isFinite(at.getTime())) throw new UserError('A hora em que tomou é inválida.');
+  if (at > now) throw new UserError('A hora em que tomou não pode estar no futuro.');
+}
+
+export async function addIntake(medicationKey: string, at: Date, now = new Date()): Promise<void> {
+  checkIntakeTime(at, now);
+  await changeItems(async db => {
+    const [medication] = await db.getAllAsync<AsNeeded>(`${AS_NEEDED} WHERE key = ?`, [medicationKey]);
+    if (!medication) throw new UserError('Remédio não encontrado.');
+    await db.runAsync('INSERT INTO intakes (key, medication_key, name, dose, taken_at) VALUES (?, ?, ?, ?, ?)',
+      [createClientId(), medicationKey, medication.name, medication.dose, at.toISOString()]);
+  });
+}
+
+/** Só a hora: o nome e a dose continuam os de quando foi marcada. */
+export async function updateIntake(key: string, at: Date, now = new Date()): Promise<void> {
+  checkIntakeTime(at, now);
+  await changeItems(async db => {
+    const { changes } = await db.runAsync('UPDATE intakes SET taken_at = ? WHERE key = ?', [at.toISOString(), key]);
+    if (!changes) throw new UserError('Esta marcação não existe mais.');
+  });
+}
+
+export async function deleteIntake(key: string): Promise<void> {
+  await changeItems(async db => {
+    const removed = await db.runAsync('DELETE FROM intakes WHERE key = ?', [key]);
+    if (removed.changes) await markItemDeleted(db, 'intake', key);
+  });
+}
+
+// ---------------------------------------------------------------- Marcações do alarme
 
 /** "Tomei" tocado no alarme, fora do app. */
 export interface DoseAction { seq: number; owner: string; id: string; day: string; at: string }
@@ -897,13 +1199,13 @@ export async function applyDoseActions(actions: DoseAction[]): Promise<{ changed
       const time = parseInstant(action.at);
       if (!isRealDay(action.day) || !Number.isFinite(time)) continue;
       const at = new Date(time).toISOString();
-      const [known] = await db.getAllAsync<{ name: string }>(
-        `SELECT name FROM medication_reminders WHERE key = ? UNION ALL SELECT name FROM medication_doses WHERE reminder_key = ? LIMIT 1`, [action.id, action.id]);
+      const [known] = await db.getAllAsync<{ name: string; hour: number | null }>(
+        `SELECT name, hour FROM medication_reminders WHERE key = ? UNION ALL SELECT name, NULL FROM medication_doses WHERE reminder_key = ? LIMIT 1`, [action.id, action.id]);
       const [skip] = await db.getAllAsync<{ skipped_at: string }>(
         'SELECT skipped_at FROM medication_skips WHERE reminder_key = ? AND day = ?', [action.id, action.day]);
       // Pular no app depois de tocar em "Tomei" no alarme foi a última escolha.
       if (!known || await hasMark(db, 'medication_doses', action.id, action.day) || (skip && skip.skipped_at > at)) continue;
-      await startBy(db, action.id, action.day, new Date(time));
+      if (known.hour !== null) await startBy(db, action.id, action.day, known.hour, new Date(time));
       await addDose(db, action.id, action.day, at, known.name);
       changed = true;
     }

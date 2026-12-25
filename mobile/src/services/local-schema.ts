@@ -4,7 +4,7 @@ import { decodeEntities } from '../lib/htmlEntities';
 import type { Reading } from '../types';
 import { createClientId } from './client-id';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 type SqlValue = string | number | null;
 
@@ -240,6 +240,18 @@ async function migrateToV4(db: LocalDatabase): Promise<void> {
   await db.runAsync("UPDATE meta SET value = '0' WHERE key = 'items_cursor'");
 }
 
+/**
+ * Ciclos ("a cada 3 dias") e remédios sem horário. O ciclo fica fora de reminder_plans porque o item
+ * `plan` já publicado não o conhece: um plano que chega de outro aparelho não pode apagá-lo.
+ */
+async function migrateToV5(db: LocalDatabase): Promise<void> {
+  await db.execAsync(`
+    CREATE TABLE reminder_cycles (reminder_key TEXT PRIMARY KEY, every_days INTEGER NOT NULL, start TEXT NOT NULL);
+    CREATE TABLE as_needed (key TEXT PRIMARY KEY, name TEXT NOT NULL, dose TEXT, min_hours INTEGER);
+    CREATE TABLE intakes (key TEXT PRIMARY KEY, medication_key TEXT NOT NULL, name TEXT NOT NULL, dose TEXT, taken_at TEXT NOT NULL);`);
+  await db.runAsync("UPDATE meta SET value = '0' WHERE key = 'items_cursor'");
+}
+
 /** Leva o banco local à versão atual, tudo ou nada. */
 export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   const [{ user_version: version }] = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
@@ -249,7 +261,8 @@ export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
     if (version < 1) await migrateToV1(db);
     if (version < 2) await migrateToV2(db);
     if (version < 3) await migrateToV3(db);
-    await migrateToV4(db);
+    if (version < 4) await migrateToV4(db);
+    await migrateToV5(db);
     await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     await db.execAsync('COMMIT');
   } catch (error) {

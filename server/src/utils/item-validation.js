@@ -11,9 +11,11 @@ const isIntegerBetween = (min, max) => value => Number.isInteger(value) && value
 const isTextUpTo = max => value => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 const isBoolean = value => typeof value === 'boolean';
 const orNull = isValid => value => value === null || isValid(value);
-const isUuidKey = key => UUID_KEY.test(key);
+const isUuidKey = key => typeof key === 'string' && UUID_KEY.test(key);
 
 const requiredName = [isTextUpTo(100), 'O nome do remédio deve ser um texto de 1 a 100 caracteres.'];
+const optionalDose = [orNull(isTextUpTo(60)), 'A dose deve ser um texto de 1 a 60 caracteres ou nula.'];
+const takenAt = [isUtcInstant, 'O horário da dose deve ser uma data real em ISO 8601, no fuso UTC.'];
 
 const isDoseKey = key => isDay(DOSE_KEY.exec(key)?.[1]);
 const INSTANTS = ['taken_at', 'stock_at', 'skipped_at'];
@@ -36,7 +38,7 @@ const KINDS = new Map(Object.entries({
   },
   dose: {
     isKey: isDoseKey,
-    fields: { name: requiredName, taken_at: [isUtcInstant, 'O horário da dose deve ser uma data real em ISO 8601, no fuso UTC.'] },
+    fields: { name: requiredName, taken_at: takenAt },
   },
   week: {
     isKey: isUuidKey,
@@ -61,7 +63,7 @@ const KINDS = new Map(Object.entries({
   plan: {
     isKey: isUuidKey,
     fields: {
-      dose: [orNull(isTextUpTo(60)), 'A dose deve ser um texto de 1 a 60 caracteres ou nula.'],
+      dose: optionalDose,
       weekdays: [isIntegerBetween(1, 127), 'Os dias da semana devem ser um número inteiro de 1 a 127.'],
       since: [orNull(isDay), 'O início do esquema deve ser uma data real, no formato AAAA-MM-DD, ou nulo.'],
       ends_on: [orNull(isDay), 'O último dia deve ser uma data real, no formato AAAA-MM-DD, ou nulo.'],
@@ -78,6 +80,32 @@ const KINDS = new Map(Object.entries({
       name: requiredName,
       reason: [orNull(isTextUpTo(200)), 'O motivo deve ser um texto de 1 a 200 caracteres ou nulo.'],
       skipped_at: [isUtcInstant, 'O horário em que a dose foi pulada deve ser uma data real em ISO 8601, no fuso UTC.'],
+    },
+  },
+  // O ciclo de um lembrete, com a mesma chave dele: fica fora de `plan` porque aquele tipo já foi publicado.
+  cycle: {
+    isKey: isUuidKey,
+    fields: {
+      every_days: [isIntegerBetween(2, 90), 'O intervalo entre os dias deve ser um número inteiro de 2 a 90.'],
+      start: [isDay, 'O primeiro dia do ciclo deve ser uma data real, no formato AAAA-MM-DD.'],
+    },
+  },
+  as_needed: {
+    isKey: isUuidKey,
+    fields: {
+      name: requiredName,
+      dose: optionalDose,
+      min_hours: [orNull(isIntegerBetween(1, 72)), 'O intervalo mínimo deve ser um número inteiro de 1 a 72 horas ou nulo.'],
+    },
+  },
+  // Repete nome e dose porque a tomada continua no histórico depois que o remédio é excluído.
+  intake: {
+    isKey: isUuidKey,
+    fields: {
+      medication_key: [isUuidKey, 'O identificador do remédio tomado é inválido.'],
+      name: requiredName,
+      dose: optionalDose,
+      taken_at: takenAt,
     },
   },
 }));

@@ -23,8 +23,9 @@ class EngineTest {
 
   private fun at(text: String, zone: ZoneId = this.zone) = LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
   private fun entry(id: String = "a", hour: Int = 8, minute: Int = 0, weekdays: Int = 127, endsOn: LocalDate? = null,
-    alarm: Boolean = true, done: Set<LocalDate> = emptySet(), kind: Kind = Kind.MEDICATION) =
-    Entry(id, kind, hour, minute, weekdays, endsOn, alarm, done)
+    alarm: Boolean = true, done: Set<LocalDate> = emptySet(), kind: Kind = Kind.MEDICATION,
+    every: Int? = null, from: LocalDate? = null) =
+    Entry(id, kind, hour, minute, weekdays, endsOn, alarm, done, every, from)
   private fun plan(vararg entries: Entry, owner: String = "ana", snooze: Int = 10) = Plan(owner, entries.toList(), false, snooze)
   private fun start(vararg entries: Entry, now: String = "2026-03-02T07:00") =
     Engine.setPlan(State(), plan(*entries), at(now), zone)
@@ -98,6 +99,116 @@ class EngineTest {
     val tick = Engine.tick(state, first, newYork)
     assertEquals(1, tick.fired.size)
     assertTrue(Engine.tick(tick.state, first + 3_600_000, newYork).fired.isEmpty())
+  }
+
+  // Ciclo
+
+  /** Dias em que toca, só com os disparos do AlarmManager, sem o app abrir. */
+  private fun ringDays(entry: Entry, from: String, until: String, zone: ZoneId = this.zone): List<String> {
+    var now = at(from, zone)
+    var state = Engine.setPlan(State(), plan(entry), now, zone)
+    val days = mutableListOf<String>()
+    while (true) {
+      val next = Engine.nextWakes(state, now, zone).clock ?: return days
+      if (next >= at(until, zone)) return days
+      assertTrue(next > now)
+      now = next
+      val tick = Engine.tick(state, now, zone)
+      days += tick.fired.map { it.substringAfter("|") }
+      state = Engine.silence(tick.state, tick.fired, now)
+    }
+  }
+
+  @Test fun `dia sim, dia nao passa pela virada do mes e do ano`() {
+    assertEquals(listOf("2026-12-28", "2026-12-30", "2027-01-01", "2027-01-03"),
+      ringDays(entry(every = 2, from = LocalDate.of(2026, 12, 28)), "2026-12-27T07:00", "2027-01-05T07:00"))
+    // Fevereiro de 28 e de 29 dias.
+    assertEquals(listOf("2026-02-27", "2026-03-01"),
+      ringDays(entry(every = 2, from = LocalDate.of(2026, 2, 27)), "2026-02-27T07:00", "2026-03-03T07:00"))
+    assertEquals(listOf("2028-02-27", "2028-02-29", "2028-03-02"),
+      ringDays(entry(every = 2, from = LocalDate.of(2028, 2, 27)), "2028-02-27T07:00", "2028-03-04T07:00"))
+  }
+
+  @Test fun `a cada 90 dias toca por dois anos sem o app abrir`() {
+    val expected = (0L..8L).map { monday.plusDays(it * 90).toString() }
+    assertEquals(expected, ringDays(entry(every = 90, from = monday), "2026-03-02T07:00", "2028-03-01T07:00"))
+  }
+
+  @Test fun `a cada 90 dias arma o proximo no dia seguinte a dose, mesmo com dias marcados`() {
+    val next = at("2026-05-31T08:00")
+    val now = at("2026-03-03T07:00")
+    assertEquals(next, Engine.nextWakes(start(entry(every = 90, from = monday), now = "2026-03-03T07:00"), now, zone).clock)
+    assertEquals(next, Engine.nextWakes(start(entry(every = 90, from = monday, alarm = false), now = "2026-03-03T07:00"), now, zone).exact)
+    val done = setOf(monday, monday.plusDays(90), monday.plusDays(180))
+    assertEquals(at("2026-11-27T08:00"),
+      Engine.nextWakes(start(entry(every = 90, from = monday, done = done), now = "2026-03-03T07:00"), now, zone).clock)
+  }
+
+  @Test fun `ciclo so comeca no primeiro dia, por mais longe que esteja`() {
+    val early = entry(every = 3, from = LocalDate.of(2027, 6, 10))
+    assertFalse(Schedule.isScheduled(early, LocalDate.of(2027, 6, 7)))
+    assertEquals(at("2027-06-10T08:00"), Engine.nextWakes(start(early), at("2026-03-02T07:00"), zone).clock)
+    assertEquals(0, Engine.today(start(early), at("2026-03-02T07:00"), zone).scheduled)
+  }
+
+  @Test fun `ciclo respeita o ultimo dia, inclusive`() {
+    val from = "2026-03-02T07:00"
+    assertEquals(listOf("2026-03-02", "2026-03-05", "2026-03-08"),
+      ringDays(entry(every = 3, from = monday, endsOn = LocalDate.of(2026, 3, 8)), from, "2027-03-02T07:00"))
+    assertEquals(listOf("2026-03-02", "2026-03-05"),
+      ringDays(entry(every = 3, from = monday, endsOn = LocalDate.of(2026, 3, 7)), from, "2027-03-02T07:00"))
+    assertNull(Engine.nextWakes(start(entry(every = 3, from = monday, endsOn = monday.minusDays(1))), at(from), zone).clock)
+  }
+
+  @Test fun `ciclo ignora os dias da semana`() {
+    assertEquals(at("2026-03-04T08:00"),
+      Engine.nextWakes(start(entry(weekdays = 2, every = 2, from = monday, done = setOf(monday))), at("2026-03-02T07:00"), zone).clock)
+  }
+
+  @Test fun `ciclo conta dias de calendario no horario de verao`() {
+    val newYork = ZoneId.of("America/New_York")
+    // Os relógios mudam em 8/3 (o dia tem 23 horas, e 2:30 não existe) e em 1/11 (25 horas, e 1:30 existe duas vezes).
+    assertEquals(listOf("2026-03-06", "2026-03-08", "2026-03-10"),
+      ringDays(entry(hour = 2, minute = 30, every = 2, from = LocalDate.of(2026, 3, 6)), "2026-03-06T00:00", "2026-03-12T00:00", newYork))
+    assertEquals(listOf("2026-10-30", "2026-11-01", "2026-11-03"),
+      ringDays(entry(hour = 1, minute = 30, every = 2, from = LocalDate.of(2026, 10, 30)), "2026-10-30T00:00", "2026-11-05T00:00", newYork))
+  }
+
+  @Test fun `atraso de ciclo que passa da meia-noite ainda avisa`() {
+    val state = start(entry(hour = 23, minute = 30, every = 90, from = monday))
+    val late = state.tick("2026-03-03T00:30", restarted = true)
+    assertEquals(setOf("a|$monday"), late.fired)
+    assertTrue(late.state.live.single().late)
+  }
+
+  @Test fun `mudar o ciclo tira o aviso de um dia que saiu do esquema`() {
+    val rung = start(entry(every = 2, from = monday)).tick("2026-03-02T08:00").state
+    val key = setOf("a|$monday")
+    val now = at("2026-03-02T08:00:10")
+    val tomorrow = entry(every = 3, from = monday.plusDays(1))
+    // Tocando, adiado e silencioso.
+    for (state in listOf(rung, Engine.snooze(rung, key, now), Engine.silence(rung, key, now))) {
+      assertEquals(state.live, Engine.setPlan(state, plan(entry(every = 5, from = monday)), now, zone).live)
+      val moved = Engine.setPlan(state, plan(tomorrow), now, zone)
+      assertTrue(moved.live.isEmpty())
+      assertEquals(Engine.Wakes(at("2026-03-03T08:00"), null), Engine.nextWakes(moved, now, zone))
+      assertTrue(Engine.remind(moved, setOf("a"), monday, now).live.isEmpty())
+    }
+    // Com o disparo ainda a caminho.
+    val coming = Engine.setPlan(start(entry(every = 2, from = monday)), plan(tomorrow), at("2026-03-02T08:00:01"), zone)
+    assertTrue(coming.live.isEmpty())
+    assertTrue(coming.tick("2026-03-02T08:00:02").fired.isEmpty())
+  }
+
+  @Test fun `trocar entre todo dia e ciclo vale nos dois sentidos`() {
+    val rung = start(entry()).tick("2026-03-02T08:00").state
+    val now = at("2026-03-02T08:00:10")
+    val cycle = Engine.setPlan(rung, plan(entry(every = 90, from = monday.minusDays(1))), now, zone)
+    assertTrue(cycle.live.isEmpty())
+    assertEquals(at("2026-05-30T08:00"), Engine.nextWakes(cycle, now, zone).clock)
+    // De volta a todo dia, o que já tocou hoje não repete.
+    val daily = Engine.setPlan(cycle, plan(entry()), at("2026-03-02T08:00:20"), zone)
+    assertEquals(at("2026-03-03T08:00"), Engine.nextWakes(daily, now, zone).clock)
   }
 
   // Agrupamento
@@ -323,11 +434,20 @@ class EngineTest {
   }
 
   @Test fun `estado vai e volta do disco`() {
-    val rung = start(entry(endsOn = monday, done = setOf(monday.minusDays(1))), entry("b")).tick("2026-03-02T08:00")
+    val rung = start(entry(endsOn = monday, done = setOf(monday.minusDays(1))), entry("b"), entry("c", every = 90, from = monday)).tick("2026-03-02T08:00")
     val state = Engine.take(rung.state, setOf("b|$monday"), at("2026-03-02T08:00:05")).copy(bootCount = 7)
     assertEquals(state, Codec.decode(Codec.encode(state)))
     assertEquals(State(), Codec.decode(Codec.encode(State())))
     assertFalse(Codec.encode(state).contains("title"))
+  }
+
+  @Test fun `estado gravado por versao sem ciclo continua tocando`() {
+    val old = """{"plan":{"owner":"ana","hideNames":false,"snooze":10,"entries":[{"id":"a","kind":"MEDICATION","hour":8,"minute":0,
+      "weekdays":127,"endsOn":"2026-03-05","alarm":true,"done":["2026-03-01"]}]},"live":[],"handled":[],"since":"2026-03-02T06:59",
+      "actions":[],"lastSeq":0,"bootCount":3}"""
+    val state = Codec.decode(old)
+    assertEquals(entry(endsOn = LocalDate.of(2026, 3, 5), done = setOf(monday.minusDays(1))), state.plan!!.entries.single())
+    assertEquals(setOf("a|$monday"), state.tick("2026-03-02T08:00", restarted = true).fired)
   }
 
   @Test fun `lembrete editado nao toca na hora, no dia nem do jeito antigos`() {

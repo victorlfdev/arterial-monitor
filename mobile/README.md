@@ -24,7 +24,7 @@ A versão web só sincroniza se a origem dela estiver em `CORS_ORIGINS` no servi
 
 ### Login com Google
 
-Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. Com conta, sincronizam medições, lembretes de remédio, doses, semanas guiadas, pausas, nome e dados da pessoa; os lembretes de medir são de cada aparelho. Planos dos lembretes, doses puladas, dados da pessoa e família exigem o servidor 2.2.0, e o sexo, o 2.3.0: atualize-o antes do app. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
+Opcional e só no Android. Sem entrar, tudo funciona no aparelho e nada é enviado. Com conta, sincronizam medições, lembretes de remédio, doses, remédios se necessário, semanas guiadas, pausas, nome e dados da pessoa; os lembretes de medir são de cada aparelho. Planos dos lembretes, doses puladas, dados da pessoa e família exigem o servidor 2.2.0; o sexo, o 2.3.0; os remédios a cada N dias e os se necessário, o 2.4.0: atualize-o antes do app. A criação dos clientes no Google Cloud está no [README principal](../README.md). No app:
 
 - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` é lida na compilação e é o ID do cliente do tipo **Web**, não o do Android.
 - O cliente do tipo Android precisa do pacote `com.pressaoarterial.app` e do SHA-1 do certificado que assina **este** APK. O de desenvolvimento e o de produção costumam ser diferentes. Um SHA-1 errado aparece como `DEVELOPER_ERROR`.
@@ -53,7 +53,7 @@ Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O
 | `src/components/ui` | Componentes compartilhados |
 | `src/store/useAppStore.ts` | Estado da interface e ações |
 | `src/services` | Contas, banco local, sync, notificações, app de saúde, foto, relatório |
-| `src/lib` | Regras puras: classificação, estatísticas, semana guiada, conquistas |
+| `src/lib` | Regras puras: classificação, estatísticas, semana guiada, horários e tratamentos, conquistas |
 | `modules/alarme` | Alarme em tela cheia e widget do Android, em Kotlin |
 | `modules/visor` | Reconhecimento do visor por foto no Android, em Kotlin |
 | `src/theme` | Cores, tipografia e espaçamento |

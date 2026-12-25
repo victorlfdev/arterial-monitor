@@ -27,6 +27,8 @@ class AlarmEntryRecord : Record {
   @Field @Required val hour: Int = 0
   @Field @Required val minute: Int = 0
   @Field @Required val weekdays: Int = 0
+  @Field val everyDays: Int? = null
+  @Field val cycleStart: String? = null
   @Field val endsOn: String? = null
   @Field @Required val mode: String = ""
   @Field @Required val doneDays: List<String> = emptyList()
@@ -131,6 +133,8 @@ class AlarmeModule : Module() {
     if (entry.id.isEmpty()) throw InvalidPlanException("id")
     if (entry.hour !in 0..23 || entry.minute !in 0..59) throw InvalidPlanException("hour")
     if (entry.weekdays !in 1..127) throw InvalidPlanException("weekdays")
+    if (entry.everyDays != null && entry.everyDays !in 2..90) throw InvalidPlanException("everyDays")
+    if ((entry.everyDays == null) != (entry.cycleStart == null)) throw InvalidPlanException("cycleStart")
     return Entry(
       id = entry.id,
       kind = when (entry.kind) {
@@ -145,7 +149,12 @@ class AlarmeModule : Module() {
         "notification" -> false
         else -> throw InvalidPlanException("mode")
       },
-      doneDays = entry.doneDays.mapTo(mutableSetOf()) { day(it, "doneDays") }
+      doneDays = entry.doneDays.mapTo(mutableSetOf()) { day(it, "doneDays") },
+      everyDays = entry.everyDays,
+      // Um ano de mais de quatro dígitos estouraria a conta do instante e impediria todos os avisos.
+      cycleStart = entry.cycleStart?.let { text ->
+        day(text, "cycleStart").also { if (it.year !in 1..9999) throw InvalidPlanException("cycleStart") }
+      }
     )
   }
 

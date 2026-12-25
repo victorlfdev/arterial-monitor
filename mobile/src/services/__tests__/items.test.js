@@ -21,6 +21,7 @@ async function view({ local }, now = NOW) {
     doses: (await local.getDoses(now)).map(strip), taken: await local.getDosesTaken(), weeks: (await local.getWeeks()).map(strip),
     pauses: await local.getStreakPauses(), name: await local.getProfileName(), about: await local.getAbout(),
     reminders: (await local.getReminders()).map(strip), marks: await local.getDoseMarks(),
+    asNeeded: await local.getAsNeeded(), intakes: await local.getIntakes(),
   };
 }
 async function expectSame(...devices) {
@@ -204,11 +205,18 @@ describe('dois aparelhos', () => {
       else if (action === 3) await local.setStreakPause(day, !!random(2));
       else if (action === 4) await local.setProfileName(`N${random(4)}`);
       else if (action === 5) {
-        const choice = random(5);
+        const choice = random(8);
         if (choice === 0) await local.deleteReminder(id);
         else if (choice === 1) await local.saveReminder({ id, plan: { weekdays: 1 + random(127), dose: random(2) ? 'meio' : null } });
         else if (choice === 2) await local.saveReminder({ id, plan: { stock: random(30), alarm: !!random(2) } });
         else if (choice === 3) await local.markDose(id, 'skipped', new Date(`${day}T13:00:00`), random(2) ? 'Enjoo' : null);
+        else if (choice === 5) await local.saveReminder({ id, plan: random(3) ? { everyDays: 2 + random(3), cycleStart: day } : { everyDays: null, cycleStart: null } });
+        else if (choice === 6) {
+          const [medication] = await local.getAsNeeded();
+          if (!medication || !random(3)) await local.saveAsNeeded({ key: medication?.key, name: `S${random(3)}`, dose: null, minHours: null });
+          else if (random(4)) await local.addIntake(medication.key, new Date(`${day}T12:00:00`), NOW);
+          else await local.deleteAsNeeded(medication.key);
+        } else if (choice === 7) await local.saveTreatment({ reminders: [id], times: [{ id, hour: 8, minute: 0 }, { hour: 20, minute: random(60) }] });
         else await local.setAbout({ pregnant: [null, true, false][random(3)] });
       }
       else if (action === 6) {
@@ -233,7 +241,7 @@ describe('dois aparelhos', () => {
     const reminders = await devices[0].local.getReminders();
     expect(server.liveItems('reminder')).toHaveLength(reminders.length);
     // Nenhum plano sobra sem lembrete.
-    expect(server.liveItems('plan').every(plan => reminders.some(({ key }) => key === plan.key))).toBe(true);
+    for (const kind of ['plan', 'cycle']) expect(server.liveItems(kind).every(({ key }) => reminders.some(reminder => key === reminder.key))).toBe(true);
   });
 });
 
@@ -501,9 +509,10 @@ describe('planos, pulos e dados da pessoa', () => {
   const plan = { dose: '1 comprimido', weekdays: 42, endsOn: '2027-01-10', alarm: false, stock: 30, units: 2 };
   const [KEY] = ['33333333-3333-4333-8333-333333333333'];
 
+  const DROP_V5 = 'DROP TABLE reminder_cycles; DROP TABLE as_needed; DROP TABLE intakes;';
   /** Um banco como o app 2.1.1 deixa: já sincronizado, com o cursor à frente dos tipos que ele pulou. */
   function version2(database) {
-    database.exec(`DROP TABLE reminder_plans; DROP TABLE medication_skips; DROP TABLE about;
+    database.exec(`DROP TABLE reminder_plans; DROP TABLE medication_skips; DROP TABLE about; ${DROP_V5}
       DELETE FROM item_base WHERE kind IN ('plan', 'skip', 'about'); PRAGMA user_version = 2`);
     return database;
   }
@@ -521,7 +530,7 @@ describe('planos, pulos e dados da pessoa', () => {
     const device = openDevice(version2(old.database));
     expect(await device.local.getReminders()).toEqual([{
       id, key, name: 'Losartana', hour: 8, minute: 0, enabled: true,
-      plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 },
+      plan: { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1, everyDays: null, cycleStart: null },
     }]);
     expect([await device.local.getDosesTaken(), await device.local.getProfileName(), await device.local.getPendingCount()]).toEqual([1, 'Ana', 0]);
     server.requests = [];
@@ -566,7 +575,7 @@ describe('planos, pulos e dados da pessoa', () => {
     await sync(a, b);
     expect((await expectSame(a, b)).about).toEqual({ birthDate: null, purpose: null, pregnant: null, sex: 'male' });
     expect([server.liveItems('about'), server.liveItems('sex').map(item => item.data)]).toEqual([[], [{ sex: 'male' }]]);
-    b.database.exec("DELETE FROM meta WHERE key = 'sex'; DELETE FROM item_base WHERE kind = 'sex'; PRAGMA user_version = 3");
+    b.database.exec("DELETE FROM meta WHERE key = 'sex'; DELETE FROM item_base WHERE kind = 'sex'; " + `${DROP_V5} PRAGMA user_version = 3`);
     const updated = openDevice(b.database);
     await sync(updated);
     expect((await updated.local.getAbout()).sex).toBe('male');
@@ -640,11 +649,169 @@ describe('planos, pulos e dados da pessoa', () => {
     ['plan', KEY, { dose: null, weekdays: 1, since: null, ends_on: null, alarm: true, stock: 3, stock_at: null, units: 1 }],
     ['skip', `${KEY}|2026-02-30`, { name: 'X', reason: null, skipped_at: '2026-12-21T12:00:00.000Z' }],
     ['sex', 'sex', { sex: 'outro' }],
+    ['cycle', KEY, { every_days: 1, start: '2026-12-21' }],
+    ['cycle', KEY, { every_days: 3, start: '2026-02-30' }],
+    ['as_needed', KEY, { name: 'X', dose: null, min_hours: 0 }],
+    ['intake', KEY, { medication_key: 'x', name: 'X', dose: null, taken_at: '2026-12-21T12:00:00.000Z' }],
     ['about', 'about', { birth_date: 'ontem', purpose: null, pregnant: null }],
   ])('%s malformado do servidor não entra', async (kind, key, data) => {
     const a = openDevice();
     server.setItem(kind, key, data);
     expect((await a.sync.fullSync()).status).toBe('error');
     expect([await a.local.getDoseMarks(), await a.local.getAbout()]).toEqual([[], { birthDate: null, purpose: null, pregnant: null, sex: null }]);
+  });
+});
+
+describe('ciclos e remédios sem horário', () => {
+  const cycle = { everyDays: 3, cycleStart: '2026-12-22' };
+  const cyclesOn = async device => (await device.local.getReminders()).map(({ plan }) => [plan.everyDays, plan.cycleStart, plan.weekdays]);
+
+  test('migração 4 para 5: nada muda para a pessoa, e o que o app anterior pulou é baixado', async () => {
+    const old = openDevice();
+    const { id, key } = await remind(old, { plan: { dose: 'meio', stock: 10, units: 2 } });
+    await remind(old, { name: 'Metformina', plan: { weekdays: 42, endsOn: '2027-01-10' } });
+    await old.local.markDose(id, 'taken', new Date());
+    await old.local.setProfileName('Ana');
+    await sync(old);
+    const before = await view(old);
+    server.setItem('cycle', key, { every_days: 3, start: '2026-12-22' });
+    server.setItem('as_needed', '33333333-3333-4333-8333-333333333333', { name: 'Dipirona', dose: null, min_hours: 6 });
+    old.database.exec(`DROP TABLE reminder_cycles; DROP TABLE as_needed; DROP TABLE intakes; PRAGMA user_version = 4;
+      UPDATE meta SET value = '${server.revision}' WHERE key = 'items_cursor'`);
+    const device = openDevice(old.database);
+    expect(await view(device)).toEqual(before);
+    expect(await device.local.getPendingCount()).toBe(0);
+    server.requests = [];
+    await sync(device);
+    expect(await cyclesOn(device)).toEqual([[3, '2026-12-22', 127], [null, null, 42]]);
+    expect((await device.local.getAsNeeded()).map(({ name, minHours }) => [name, minHours])).toEqual([['Dipirona', 6]]);
+    expect(server.count('POST', '/api/items')).toBe(0);
+  });
+
+  test('o ciclo chega ao outro aparelho, muda, sai sozinho e sai com o lembrete', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a, { plan: cycle });
+    expect(await a.local.getPendingCount()).toBe(1); // Lembrete, plano e ciclo são uma alteração só.
+    await sync(a, b);
+    await expectSame(a, b);
+    expect(server.liveItems('cycle').map(item => item.data)).toEqual([{ every_days: 3, start: '2026-12-22' }]);
+    expect(Object.keys(server.liveItems('plan')[0].data)).toEqual(['dose', 'weekdays', 'since', 'ends_on', 'alarm', 'stock', 'stock_at', 'units']);
+    const onB = (await b.local.getReminders())[0].id;
+    await b.local.saveReminder({ id: onB, plan: { everyDays: 5 } });
+    await sync(b, a);
+    expect(await cyclesOn(a)).toEqual([[5, '2026-12-22', 127]]);
+    await a.local.saveReminder({ id, plan: { everyDays: null, cycleStart: null, weekdays: 62 } });
+    await sync(a, b);
+    await expectSame(a, b);
+    expect([await cyclesOn(b), server.liveItems('cycle')]).toEqual([[[null, null, 62]], []]);
+    await a.local.saveReminder({ id, plan: cycle });
+    await sync(a, b);
+    await b.local.deleteReminder(onB);
+    await sync(b, a);
+    expect([(await expectSame(a, b)).reminders, server.liveItems('plan'), server.liveItems('cycle')]).toEqual([[], [], []]);
+  });
+
+  test('editado aqui e excluído lá volta com o ciclo; tirar o ciclo lá vale mesmo com o lembrete editado aqui', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id, key } = await remind(a, { plan: cycle });
+    await sync(a, b);
+    const onB = (await b.local.getReminders())[0].id;
+    await a.local.deleteReminder(id);
+    await b.local.saveReminder({ id: onB, hour: 10 });
+    await sync(a, b, a);
+    await expectSame(a, b);
+    expect(await cyclesOn(a)).toEqual([[3, '2026-12-22', 127]]);
+    await a.local.saveReminder({ id: (await a.local.getReminders())[0].id, plan: { everyDays: null, cycleStart: null } });
+    await b.local.saveReminder({ id: onB, hour: 11 });
+    await sync(a, b, a);
+    expect((await expectSame(a, b)).reminders).toMatchObject([{ hour: 11, plan: { everyDays: null } }]);
+    // Excluído por um app que não conhece ciclos: o ciclo não fica sozinho.
+    await b.local.saveReminder({ id: onB, plan: cycle });
+    await sync(b, a);
+    server.setItem('reminder', key, null);
+    await sync(a, b);
+    expect([(await expectSame(a, b)).reminders, server.liveItems('cycle')]).toEqual([[], []]);
+  });
+
+  test('o ciclo excluído que chega em outra página ainda volta com o lembrete', async () => {
+    const a = openDevice();
+    const { id, key } = await remind(a, { plan: cycle });
+    await sync(a);
+    await a.local.saveReminder({ id, hour: 10 });
+    const page = (row, hasMore) => a.local.applyRemoteItemsPage({ rows: [row], next: row.revision, hasMore });
+    await page(server.setItem('reminder', key, null), true);
+    await page(server.setItem('plan', key, null), true);
+    await page(server.setItem('cycle', key, null), false);
+    expect(await cyclesOn(a)).toEqual([[3, '2026-12-22', 127]]);
+    await sync(a);
+    expect([server.liveItems('reminder').length, server.liveItems('plan').length, server.liveItems('cycle').length]).toEqual([1, 1, 1]);
+  });
+
+  test('repetidos: junta com o mesmo ciclo, levando-o, e não junta ciclos diferentes', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await remind(a, { plan: cycle });
+    await remind(b, { plan: cycle });
+    await sync(a, b, a);
+    await expectSame(a, b);
+    expect([await cyclesOn(b), server.liveItems('cycle').length]).toEqual([[[3, '2026-12-22', 127]], 1]);
+    const [c, d, e] = [openDevice(), openDevice(), openDevice()];
+    await remind(c, { hour: 9, plan: cycle });
+    await remind(d, { hour: 9, plan: { ...cycle, everyDays: 2 } });
+    await remind(e, { hour: 9 });
+    await sync(c, d, e, c, d);
+    expect((await expectSame(c, d, e)).reminders.filter(({ hour }) => hour === 9)).toHaveLength(3);
+  });
+
+  test('servidor anterior recusa só os tipos novos, sem parecer erro, e eles sobem depois', async () => {
+    server.knowsCycles = false;
+    const a = openDevice();
+    await remind(a, { plan: cycle });
+    await a.local.saveAsNeeded({ name: 'Dipirona', dose: null, minHours: null });
+    await a.local.addIntake((await a.local.getAsNeeded())[0].key, NOW, NOW);
+    expect(await a.sync.fullSync()).toMatchObject({ status: 'ok', message: null, rejected: 0 });
+    expect([server.liveItems('reminder').length, server.liveItems('plan').length, server.liveItems('cycle').length]).toEqual([1, 1, 0]);
+    // O plano que volta do servidor não apaga o ciclo daqui.
+    await sync(a);
+    expect(await cyclesOn(a)).toEqual([[3, '2026-12-22', 127]]);
+    server.knowsCycles = true;
+    const b = openDevice();
+    await sync(a, b);
+    expect(await expectSame(a, b)).toMatchObject({ asNeeded: [{ name: 'Dipirona' }], intakes: [{ name: 'Dipirona' }] });
+    expect(await cyclesOn(b)).toEqual([[3, '2026-12-22', 127]]);
+  });
+
+  test('se necessário: a tomada chega ao outro aparelho, guarda o nome da época e fica depois de excluir o remédio', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await a.local.saveAsNeeded({ name: ' Dipirona  gotas ', dose: '20 gotas', minHours: 6 });
+    const [{ key }] = await a.local.getAsNeeded();
+    await a.local.addIntake(key, new Date(NOW.getTime() - 3_600_000), NOW);
+    await a.local.addIntake(key, NOW, NOW);
+    await sync(a, b);
+    await expectSame(a, b);
+    await b.local.saveAsNeeded({ key, name: 'Dipirona', dose: null, minHours: null });
+    await b.local.deleteIntake((await b.local.getIntakes())[0].key);
+    await sync(b, a);
+    expect(await expectSame(a, b)).toMatchObject({
+      asNeeded: [{ key, name: 'Dipirona', dose: null, minHours: null }], intakes: [{ medicationKey: key, name: 'Dipirona gotas', dose: '20 gotas' }], doses: [], taken: 0, marks: [],
+    });
+    await a.local.deleteAsNeeded(key);
+    await sync(a, b);
+    expect(await expectSame(a, b)).toMatchObject({ asNeeded: [], intakes: [{ name: 'Dipirona gotas' }] });
+    await expect(a.local.addIntake(key, NOW, NOW)).rejects.toThrow('Remédio não encontrado.');
+  });
+
+  test('cópia: leva ciclos e tomadas, e não devolve o ciclo a um lembrete que a pessoa mudou', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    const { id } = await remind(a, { plan: cycle });
+    await a.local.saveAsNeeded({ name: 'Dipirona', dose: null, minHours: null });
+    await a.local.addIntake((await a.local.getAsNeeded())[0].key, NOW, NOW);
+    const copy = await a.local.exportData();
+    const { isValidItem } = require('../api');
+    expect(copy.items.every(({ kind, key, data }) => isValidItem(kind, key, data))).toBe(true);
+    expect(await b.local.importData(copy)).toEqual({ readings: 0, items: 5 });
+    expect(await cyclesOn(b)).toEqual([[3, '2026-12-22', 127]]);
+    await a.local.saveReminder({ id, plan: { everyDays: null, cycleStart: null } });
+    expect(await a.local.importData(copy)).toEqual({ readings: 0, items: 0 });
+    expect(await cyclesOn(a)).toEqual([[null, null, 127]]);
   });
 });

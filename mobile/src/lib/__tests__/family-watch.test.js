@@ -33,6 +33,8 @@ test('respeita dias da semana, começo e fim', () => {
   expect(check(summary({ weekdays: 1 }), at(11))).toEqual([]); // 24/12/2026 é quinta
   expect(check(summary({ since: '2026-12-25' }), at(11))).toEqual([]);
   expect(check(summary({ endsOn: '2026-12-23' }), at(11))).toEqual([]);
+  expect(check(summary({ everyDays: 3, cycleStart: '2026-12-22' }), at(11))).toEqual([]);
+  expect(check(summary({ everyDays: 3, cycleStart: '2026-12-21' }), at(11))).toHaveLength(1);
 });
 
 test('esquece avisos antigos', () => {

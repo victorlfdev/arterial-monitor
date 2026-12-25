@@ -157,10 +157,13 @@ object Engine {
   private fun pending(state: State, plan: Plan, entry: Entry, now: Long, zone: ZoneId): Sequence<Pair<LocalDate, Long>> {
     val local = Schedule.localOf(now, zone)
     val since: LocalDateTime = state.since?.let { minOf(it, local) } ?: local
-    // Cada dia já marcado ou avisado adia a busca em no máximo uma semana.
-    val limit = 8L + 7L * (entry.doneDays.size + 4)
-    return (-1L..limit).asSequence()
-      .map { local.toLocalDate().plusDays(it) }
+    // Com ciclo, vai direto de um dia dele ao outro: o próximo pode estar a meses daqui.
+    val first = Schedule.cycleDay(entry, local.toLocalDate().minusDays(1))
+    val step = (entry.everyDays ?: 1).toLong()
+    // Cada dia já marcado ou avisado adia a busca em no máximo uma semana, ou um passo do ciclo.
+    val limit = 9L + 7L * (entry.doneDays.size + 4)
+    return (0L..limit).asSequence()
+      .map { first.plusDays(it * step) }
       .filter { day ->
         Schedule.isScheduled(entry, day) &&
           !day.atTime(entry.hour, entry.minute).isBefore(since) &&

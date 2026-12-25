@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const path = require('path');
 const request = require('supertest');
@@ -61,6 +62,20 @@ test('items are separate, even with the same key', async () => {
   const change = { op: 'upsert', kind: 'pause', key: '2026-01-02', data: {} };
   expect((await bia.api.post('/api/items').send({ database_id: ofAna, changes: [change] })).status).toBe(409);
   expect((await items(bia.api)).data).toHaveLength(1);
+});
+
+test.each([
+  ['cycle', { every_days: 2, start: '2026-01-02' }],
+  ['as_needed', { name: 'Só da Ana', dose: null, min_hours: 6 }],
+  ['intake', { medication_key: randomUUID(), name: 'Só da Ana', dose: null, taken_at: '2026-01-02T10:00:00.000Z' }],
+])('%s of one account is not seen or removed by another with the same key', async (kind, data) => {
+  const key = randomUUID();
+  const send = (api, change) => api.post('/api/items').send({ changes: [{ kind, key, ...change }] });
+  const items = async api => (await api.get('/api/items')).body.data;
+  await send(ana.api, { op: 'upsert', data });
+  expect((await send(bia.api, { op: 'delete' })).body.results).toEqual([{ kind, key, status: 'ok' }]);
+  expect(await items(bia.api)).toEqual([]);
+  expect(await items(ana.api)).toMatchObject([{ kind, key, data, deleted: false }]);
 });
 
 test('medications are separate, even with the same name', async () => {

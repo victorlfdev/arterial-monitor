@@ -9,7 +9,7 @@ describe('migração', () => {
   test('banco novo nasce na versão atual e reabrir não refaz nada', async () => {
     const device = openDevice();
     await device.local.saveReading({ systolic: 120, diastolic: 80 });
-    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(4);
+    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(5);
     const again = openDevice(device.database);
     expect(await again.local.getAllReadings()).toHaveLength(1);
   });
@@ -183,7 +183,7 @@ describe('plano dos lembretes', () => {
     const { local } = openDevice();
     const early = await local.saveReminder(input({ dose: ' 1  comprimido ' }), at(21, 7));
     expect(early).toMatchObject({
-      key: expect.any(String), plan: { dose: '1 comprimido', weekdays: 127, since: '2026-12-21', endsOn: null, alarm: true, stock: null, stockAt: null, units: 1 },
+      key: expect.any(String), plan: { dose: '1 comprimido', weekdays: 127, since: '2026-12-21', endsOn: null, alarm: true, stock: null, stockAt: null, units: 1, everyDays: null, cycleStart: null },
     });
     const late = await local.saveReminder(input(), at(21, 15));
     expect(late.plan.since).toBe('2026-12-22');

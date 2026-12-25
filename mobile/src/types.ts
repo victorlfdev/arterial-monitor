@@ -50,6 +50,10 @@ export interface ReminderPlan {
   stockAt: string | null;
   /** Comprimidos por dose */
   units: number;
+  /** A cada quantos dias, de 2 a 90; null = segue os dias da semana. Com ciclo, `weekdays` é 127 e não conta. */
+  everyDays: number | null;
+  /** yyyy-MM-dd de um dia de dose, de onde o ciclo é contado; nada vale antes dele. null junto com everyDays */
+  cycleStart: string | null;
 }
 
 export interface MedicationReminder {
@@ -74,14 +78,57 @@ export type ReminderInput =
   | (ReminderFields & { id?: undefined; plan?: Partial<ReminderPlan> })
   | (Partial<ReminderFields> & { id: number; plan?: Partial<ReminderPlan> });
 
+/** Um remédio com todos os horários dele, gravado de uma vez só. */
+export interface TreatmentInput {
+  /** ids dos lembretes atuais; [] = novo */
+  reminders: number[];
+  name?: string;
+  enabled?: boolean;
+  /**
+   * Todos os horários que devem existir ao fim. Com id, muda aquele; sem id, cria copiando o plano do
+   * grupo; os que faltarem saem. Ausente = não mexe nos horários.
+   */
+  times?: { id?: number; hour: number; minute: number }[];
+  /** Só o que mudou. `stock` é do tratamento inteiro. */
+  plan?: Partial<ReminderPlan>;
+  /** Duração a contar da primeira dose de cada horário a partir de agora. Exclui plan.endsOn. */
+  days?: number;
+}
+
 export interface DoseToday extends MedicationReminder {
   /** Quando a dose de hoje foi marcada, ou null */
   takenAt: string | null;
   /** Quando a dose de hoje foi pulada, ou null */
   skippedAt: string | null;
   skipReason: string | null;
-  /** Comprimidos que restam; null se a pessoa não controla. */
+  /** Comprimidos que restam para o tratamento inteiro; null se a pessoa não controla. */
   left: number | null;
+}
+
+/** Uma dose de hoje ou de um dia que passou. */
+export interface PastDose extends DoseToday {
+  /** yyyy-MM-dd do horário da dose */
+  day: string;
+}
+
+/** Remédio sem horário, tomado só quando precisa. Não toca nem entra em adesão. */
+export interface AsNeeded {
+  /** Igual em todos os aparelhos */
+  key: string;
+  name: string;
+  dose: string | null;
+  /** Intervalo mínimo entre tomadas que a pessoa informou, em horas */
+  minHours: number | null;
+}
+
+/** Uma tomada de um remédio "se necessário", com o nome e a dose daquele momento. O remédio pode não existir mais. */
+export interface Intake {
+  key: string;
+  medicationKey: string;
+  name: string;
+  dose: string | null;
+  /** Instante UTC */
+  takenAt: string;
 }
 
 /** Uma dose marcada como tomada ou pulada. O lembrete pode não existir mais. */
@@ -158,6 +205,9 @@ export interface FamilyReminder {
   weekdays: number;
   since: string | null;
   endsOn: string | null;
+  /** Os dois nulos sem ciclo, ou se o servidor for antigo */
+  everyDays: number | null;
+  cycleStart: string | null;
 }
 
 export interface FamilySummary {

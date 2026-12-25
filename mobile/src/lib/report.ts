@@ -1,11 +1,12 @@
-import type { About, DoseMark, MeasurementWeek, MedicationReminder, Reading } from '../types';
+import type { About, AsNeeded, DoseMark, Intake, MeasurementWeek, MedicationReminder, Reading } from '../types';
 import { adherence, type Adherence, type AdherenceRow } from './adherence';
 import { ageOn } from './age';
 import { HOME_AVERAGE_THRESHOLD, REFERENCE_NOTE, assessHomeAverage, audienceNote, classifyPressure } from './bpClassification';
-import { addDays, dayKey, dayToDate, parseInstant } from './dates';
+import { addDays, dayKey, dayNumber, dayToDate, parseInstant } from './dates';
 import { WEEK_LENGTH } from './measurementWeek';
 import { periodOf, summarizeReadings, type PeriodAverage } from './readingStats';
-import { describeWeekdays } from './schedule';
+import { describeSchedule } from './schedule';
+import { groupReminders as groupTreatments } from './treatments';
 
 export interface ReportInput {
   readings: readonly Reading[];
@@ -17,6 +18,8 @@ export interface ReportInput {
   reminders?: readonly MedicationReminder[];
   /** Todas as doses marcadas, não só as do período. Sem isto, a seção de doses não aparece. */
   marks?: readonly DoseMark[];
+  /** Remédios sem horário e todas as tomadas deles. Sem nenhum, a seção não aparece. */
+  asNeeded?: AsNeededData;
   about?: About;
   now?: Date;
 }
@@ -76,7 +79,7 @@ export function summarizeReport({ readings, from, to, guidedWeek }: ReportRange 
 export interface ReminderGroup {
   name: string;
   dose: string | null;
-  /** "Todos os dias", "Seg. e qua., até 10/01/2027" */
+  /** "Todos os dias", "Dia sim, dia não", "Seg. e qua., até 10/01/2027" */
   days: string;
   times: string[];
 }
@@ -84,12 +87,15 @@ export interface ReminderGroup {
 /** Um remédio por linha, com todos os horários da mesma dose e dos mesmos dias. */
 export function groupReminders(reminders: readonly MedicationReminder[]): ReminderGroup[] {
   const groups = new Map<string, ReminderGroup>();
-  for (const { name, hour, minute, enabled, plan } of [...reminders].sort((a, b) => a.hour * 60 + a.minute - b.hour * 60 - b.minute)) {
+  for (const { name, reminders: slots, enabled, plan } of groupTreatments(reminders)) {
     const dose = plan.dose?.trim() || null;
-    const days = `${describeWeekdays(plan.weekdays)}${plan.endsOn ? `, até ${formatDate(dayToDate(plan.endsOn))}` : ''}${enabled ? '' : ' (lembrete desligado)'}`;
-    const id = JSON.stringify([name, dose, days]);
+    const days = `${describeSchedule(plan)}${plan.endsOn ? `, até ${formatDate(dayToDate(plan.endsOn))}` : ''}${enabled ? '' : ' (lembrete desligado)'}`;
+    // "Dia sim, dia não" em dias trocados são dois esquemas: juntos, pareceriam doses do mesmo dia.
+    const phase = plan.everyDays && dayNumber(plan.cycleStart!) % plan.everyDays;
+    const id = JSON.stringify([name, dose, days, phase]);
     const group = groups.get(id) ?? { name, dose, days, times: [] };
-    group.times.push(`${two(hour)}:${two(minute)}`);
+    // Horários que só diferem no tipo de aviso são a mesma linha para o médico.
+    group.times = [...group.times, ...slots.map(({ hour, minute }) => `${two(hour)}:${two(minute)}`)].sort();
     groups.set(id, group);
   }
   return [...groups.values()];
@@ -101,6 +107,36 @@ export function reportDoses(range: ReportRange, { reminders, marks, now }: {
 }): Adherence {
   const { first, last } = reportDays(range, now);
   return adherence({ reminders, marks, from: dayKey(first), to: dayKey(last), now });
+}
+
+export interface AsNeededData { medications: readonly AsNeeded[]; intakes: readonly Intake[] }
+export interface AsNeededRow {
+  id: string;
+  name: string;
+  dose: string | null;
+  /** Quando tomou, no período, em ordem */
+  times: Date[];
+}
+
+/** As tomadas "se necessário" do período, uma linha por remédio e dose. A prévia e o PDF usam esta mesma conta. */
+export function reportAsNeeded({ from, to }: ReportRange, { medications, intakes }: AsNeededData): AsNeededRow[] {
+  const rows = new Map<string, AsNeededRow>();
+  const used = new Set<string>();
+  const rowOf = (key: string, name: string, dose: string | null) => {
+    const id = JSON.stringify([key, name, dose]);
+    const row = rows.get(id) ?? { id, name, dose, times: [] };
+    rows.set(id, row);
+    return row;
+  };
+  for (const { medicationKey, name, dose, takenAt } of intakes) {
+    const time = parseInstant(takenAt);
+    if (!(time >= from.getTime() && time <= to.getTime())) continue;
+    used.add(medicationKey);
+    rowOf(medicationKey, name, dose).times.push(new Date(time));
+  }
+  for (const { key, name, dose } of medications) if (!used.has(key)) rowOf(key, name, dose);
+  for (const { times } of rows.values()) times.sort((a, b) => a.getTime() - b.getTime());
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
 const quantity = (value: number, one: string, many: string) => `${value} ${value === 1 ? one : many}`;
@@ -269,6 +305,7 @@ function reminderTable(reminders: readonly MedicationReminder[]): string {
 
 /** Até aqui a tabela cabe em uma página; maior que isso, ela pode ser dividida. */
 const MAX_KEPT_ROWS = 15;
+const MAX_KEPT_INTAKES = 40;
 
 function doseTable({ rows, total }: Adherence): string {
   if (!rows.length) return '';
@@ -283,6 +320,20 @@ ${total ? `<p>No período, marcou <b>${takenText(total)}</b> como ${total.taken 
 <tbody>${rows.map(row).join('')}</tbody>
 </table>
 <p class="small">É o que a pessoa marcou no aplicativo. “Sem marcação” não quer dizer que ela não tomou: pode só não ter marcado.${rows.some(item => item.planned === null) ? ' Com o lembrete desligado ou excluído, ou antes de uma mudança nele, não há como saber quantas doses eram previstas, e elas ficam fora do total.' : ''}</p>
+</section>`;
+}
+
+function asNeededTable(rows: AsNeededRow[]): string {
+  if (!rows.length) return '';
+  return `<section${rows.reduce((total, { times }) => total + times.length, 0) <= MAX_KEPT_INTAKES ? ' class="keep"' : ''}>
+<h2>Remédios tomados se necessário</h2>
+<table class="doses">
+<thead><tr><th style="width:27%">Remédio</th><th style="width:20%">Dose</th><th style="width:18%">Marcou que tomou</th><th>Data e hora</th></tr></thead>
+<tbody>${rows.map(({ name, dose, times }) => `<tr><td>${escapeHtml(name)}</td><td>${dose ? escapeHtml(dose) : '–'}</td>` +
+    `<td>${times.length ? `<b>${quantity(times.length, 'vez', 'vezes')}</b>` : 'Nenhuma vez'}</td>` +
+    `<td>${times.map(time => `<span class="fixed">${formatDate(time)} ${formatTime(time)}</span>`).join(', ') || '–'}</td></tr>`).join('')}</tbody>
+</table>
+<p class="small">São remédios sem horário fixo. É o que a pessoa marcou no aplicativo neste período.</p>
 </section>`;
 }
 
@@ -345,6 +396,7 @@ ${limits ? `<p><b>Atenção:</b> ${limits}</p>` : ''}
 ${chart(points)}
 ${reminderTable(reminders)}
 ${input.marks ? doseTable(reportDoses(input, { reminders, marks: input.marks, now })) : ''}
+${input.asNeeded ? asNeededTable(reportAsNeeded(input, input.asNeeded)) : ''}
 ${count ? `<h2>Todas as medições (${count})</h2>
 <p class="small">O sinal – quer dizer não informado.${points.some(doubtfulMedication) ? ' * Medição feita na versão antiga do aplicativo, que marcava “Não” quando a pergunta ficava sem resposta.' : ''}</p>
 <table class="readings">

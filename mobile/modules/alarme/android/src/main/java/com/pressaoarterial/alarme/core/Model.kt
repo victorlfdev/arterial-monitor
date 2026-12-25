@@ -12,11 +12,14 @@ data class Entry(
   val kind: Kind,
   val hour: Int,
   val minute: Int,
-  /** Bit 0 = domingo … bit 6 = sábado. */
+  /** Bit 0 = domingo … bit 6 = sábado. Com ciclo, é ignorado. */
   val weekdays: Int,
   val endsOn: LocalDate?,
   val alarm: Boolean,
-  val doneDays: Set<LocalDate>
+  val doneDays: Set<LocalDate>,
+  /** Ciclo: vale em [cycleStart] e a cada tantos dias. Os dois nulos ou os dois preenchidos. */
+  val everyDays: Int? = null,
+  val cycleStart: LocalDate? = null
 ) {
   val minuteOfDay get() = hour * 60 + minute
 }

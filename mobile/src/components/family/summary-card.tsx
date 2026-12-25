@@ -50,7 +50,7 @@ export function SummaryCard({ link, onStop }: { link: FamilyLink; onStop: () => 
     <Card style={styles.card}>
       <View style={styles.text}>
         <Text accessibilityRole="header" style={[type.headline, { color: colors.label }]}>{name}</Text>
-        {data && <Text style={quiet}>{updated ? `Atualizado ${updated}, quando o app dela enviou dados pela última vez.` : "O app desta pessoa ainda não enviou dados ao servidor."}</Text>}
+        {data && <Text style={quiet}>{updated ? `Atualizado ${updated}, com os dados mais novos que o app dela enviou. Remédios tomados só se necessário não são compartilhados nem contam nesta data.` : "O servidor ainda não tem doses nem medições desta pessoa para mostrar."}</Text>}
       </View>
       {!data && !error && <ActivityIndicator color={colors.accent} accessibilityLabel={`Carregando os dados de ${name}`} />}
       {error && (

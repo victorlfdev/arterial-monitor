@@ -25,6 +25,8 @@ class FakeServer {
     this.hasItems = true;
     /** Um servidor anterior a planos, pulos e dados da pessoa. */
     this.knowsPlans = true;
+    /** Um servidor anterior a ciclos e remédios sem horário (2.4.0). */
+    this.knowsCycles = true;
     this.items = new Map();
   }
 
@@ -86,7 +88,7 @@ class FakeServer {
 
   applyItem({ op, kind, key, data }) {
     const existing = this.items.get(`${kind}:${key}`);
-    if (!this.knowsPlans && ['about', 'plan', 'skip', 'sex'].includes(kind)) return { kind, key, status: 'invalid', error: 'Tipo de item desconhecido.' };
+    if ((!this.knowsPlans && ['about', 'plan', 'skip', 'sex'].includes(kind)) || (!this.knowsCycles && ['cycle', 'as_needed', 'intake'].includes(kind))) return { kind, key, status: 'invalid', error: 'Tipo de item desconhecido.' };
     if (data?.name === 'RECUSAR') return { kind, key, status: 'invalid', error: 'Nome recusado' };
     if (op === 'delete' && !existing) return { kind, key, status: 'ok' };
     const content = op === 'delete' ? null : data;

@@ -1,12 +1,16 @@
 import React, { useCallback, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { AsNeededSection } from "@/components/medications/as-needed-section";
 import { ReminderForm } from "@/components/medications/reminder-form";
+import { describeDay, nextDoseDay } from "@/components/medications/treatment-draft";
+import { useTreatment } from "@/components/medications/use-treatment";
 import { AlarmCheck } from "@/components/settings/alarm-check";
-import { formatTime, plural } from "@/components/settings/format";
-import { formatDay } from "@/components/settings/reminder-model";
+import { plural } from "@/components/settings/format";
+import { LinkRow } from "@/components/settings/link-row";
+import { describeTimes, formatDay } from "@/components/settings/reminder-model";
 import { Screen } from "@/components/settings/screen";
-import { useStockLeft } from "@/components/settings/use-stock-left";
+import { useStockMarks } from "@/components/settings/use-stock-left";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -15,11 +19,9 @@ import { Icon } from "@/components/ui/Icon";
 import { useTwoColumns } from "@/components/use-layout";
 import { confirm } from "@/lib/confirm";
 import { doseDay } from "@/lib/dates";
-import { describeWeekdays } from "@/lib/schedule";
-import { daysUntilOut } from "@/lib/stock";
+import { groupReminders, treatmentDaysUntilOut, type Treatment } from "@/lib/treatments";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
-import type { MedicationReminder } from "@/types";
 
 /** A partir de quantos dias avisar que o remédio está acabando. */
 const LOW_STOCK_DAYS = 7;
@@ -30,27 +32,29 @@ export default function MedicationsScreen() {
   const type = useType();
   const router = useRouter();
   const wide = useTwoColumns();
-  const { dataOwner, doses, reminders, loading, loadError, fetchReadings } = useAppStore();
-  const stock = useStockLeft();
+  const { dataOwner, reminders, loading, loadError, fetchReadings } = useAppStore();
+  const marks = useStockMarks();
   const [selection, setSelection] = useState<{ id: number; owner: number } | null>(null);
   const dirty = useRef(false);
   const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
 
   // Os ids se repetem entre contas: o escolhido em uma não vale na outra.
-  const selected = selection?.owner === dataOwner ? reminders.find(reminder => reminder.id === selection.id) : undefined;
+  const selected = useTreatment(selection?.owner === dataOwner ? selection.id : undefined);
+  const treatments = groupReminders(reminders);
   const now = new Date();
-  const hasEnded = ({ hour, plan }: MedicationReminder) => !!plan.endsOn && plan.endsOn < doseDay(hour, now);
+  const hasEnded = (treatment: Treatment) => treatment.reminders.every(({ hour, plan }) => !!plan.endsOn && plan.endsOn < doseDay(hour, now));
   const add = () => router.push("/(remedios)/remedio");
   const close = () => { dirty.current = false; setSelection(null); };
 
-  const open = async (reminder: MedicationReminder) => {
-    if (!wide) return router.push({ pathname: "/(remedios)/remedio", params: { id: String(reminder.id) } });
-    if (reminder.id === selected?.id) return;
+  const open = async (treatment: Treatment) => {
+    const [{ id }] = treatment.reminders;
+    if (!wide) return router.push({ pathname: "/(remedios)/remedio", params: { id: String(id) } });
+    if (treatment.id === selected?.id) return;
     if (selected && dirty.current && !await confirm({
       title: "Trocar sem salvar?", message: `O que você mudou em ${selected.name} será perdido.`, confirmLabel: "Trocar sem salvar", destructive: true,
     })) return;
     dirty.current = false;
-    setSelection({ id: reminder.id, owner: dataOwner });
+    setSelection({ id, owner: dataOwner });
   };
 
   if (loadError) {
@@ -62,41 +66,44 @@ export default function MedicationsScreen() {
         {loading ? (
           <Text style={[type.body, { color: colors.secondaryLabel }]}>Carregando…</Text>
         ) : (
-          <EmptyState
-            icon="pill"
-            title="Nenhum remédio cadastrado"
-            message="Diga o nome e o horário da sua receita. O app avisa na hora, e você marca quando tomar."
-            action={{ label: "Adicionar remédio", onPress: add }}
-          />
+          <>
+            <EmptyState
+              icon="pill"
+              title="Nenhum remédio cadastrado"
+              message="Diga o nome e o horário da sua receita. O app avisa na hora, e você marca quando tomar."
+              action={{ label: "Adicionar remédio", onPress: add }}
+            />
+            <AsNeededSection />
+          </>
         )}
       </Screen>
     );
   }
 
-  const row = (reminder: MedicationReminder) => {
-    const ended = hasEnded(reminder);
-    const { dose, weekdays, endsOn, stock: tracked } = reminder.plan;
-    const today = doses.find(item => item.id === reminder.id);
-    const left = stock.get(reminder.key) ?? null;
-    const days = tracked === null || ended ? null : daysUntilOut(reminder.plan, left, doseDay(reminder.hour, now), !!today?.takenAt || !!today?.skippedAt);
-    const low = days !== null && days <= LOW_STOCK_DAYS;
+  const row = (treatment: Treatment) => {
+    const { name, plan, enabled } = treatment;
+    const ended = hasEnded(treatment);
+    const days = marks && !ended ? treatmentDaysUntilOut(treatment, marks, now) : null;
+    const nextDay = plan.everyDays ? treatment.reminders.flatMap(item => nextDoseDay([item], item.plan, now) ?? []).sort()[0] : null;
     const lines = [
-      dose, `${describeWeekdays(weekdays)}, às ${formatTime(reminder)}`,
-      ended ? `Terminou em ${formatDay(endsOn!)}` : endsOn && `Até ${formatDay(endsOn)}`,
-      !ended && !reminder.enabled && "Sem aviso",
+      plan.dose, ...describeTimes(treatment.reminders, plan),
+      nextDay && `Próxima dose: ${describeDay(nextDay, now)}`,
+      ended ? `Terminou em ${formatDay(plan.endsOn!)}` : plan.endsOn && `Até ${formatDay(plan.endsOn)}`,
+      !ended && !enabled && "Sem aviso",
     ].filter(Boolean) as string[];
-    const warning = low ? (days === 0 ? "Não há o bastante para a próxima dose." : `Acaba em ${plural(days, "dia", "dias")}, pelo que você marcou.`) : null;
-    const active = reminder.id === selected?.id;
+    const warning = days === null || days > LOW_STOCK_DAYS ? null
+      : days === 0 ? "Não há o bastante para a próxima dose." : `Você tem para mais ${plural(days, "dia", "dias")}, pelo que marcou.`;
+    const active = treatment.id === selected?.id;
     return (
       <Pressable
-        key={`${dataOwner}-${reminder.key}`} onPress={() => { void open(reminder); }}
-        accessibilityRole="button" accessibilityLabel={[reminder.name, ...lines, warning].filter(Boolean).join(". ")} accessibilityHint="Abre para mudar ou excluir"
+        key={`${dataOwner}-${treatment.id}`} onPress={() => { void open(treatment); }}
+        accessibilityRole="button" accessibilityLabel={[name, ...lines, warning].filter(Boolean).join(". ")} accessibilityHint="Abre para mudar ou excluir"
         aria-selected={active} style={({ pressed }) => pressed && styles.pressed}
       >
         <Card style={[styles.row, { borderColor: active ? colors.accent : "transparent" }, active && { backgroundColor: colors.accentSoft }]}>
           <Icon name="pill" size={28} color={ended ? colors.tertiaryLabel : colors.accent} />
           <View style={styles.text}>
-            <Text style={[type.headline, { color: colors.label }]}>{reminder.name}</Text>
+            <Text style={[type.headline, { color: colors.label }]}>{name}</Text>
             {lines.map(line => <Text key={line} style={[type.callout, { color: colors.secondaryLabel }]}>{line}</Text>)}
             {warning && (
               <View style={styles.warning}>
@@ -112,7 +119,7 @@ export default function MedicationsScreen() {
   };
 
   // Só quem espera um aviso precisa saber se ele pode tocar.
-  const check = reminders.some(reminder => reminder.enabled && !hasEnded(reminder)) && <Card><AlarmCheck brief /></Card>;
+  const check = treatments.some(treatment => treatment.enabled && !hasEnded(treatment)) && <Card><AlarmCheck brief /></Card>;
 
   return (
     <View style={[styles.columns, { backgroundColor: colors.secondarySystemBackground }]}>
@@ -120,7 +127,9 @@ export default function MedicationsScreen() {
       <View style={[styles.list, !wide && selected && styles.hidden]}>
         <Screen title="Remédios">
           <Button title="Adicionar remédio" icon="add" onPress={add} style={styles.add} />
-          <View style={styles.rows}>{reminders.map(row)}</View>
+          <View style={styles.rows}>{treatments.map(row)}</View>
+          <AsNeededSection />
+          <Card><LinkRow title="Corrigir doses dos últimos dias" icon="calendar" onPress={() => router.push("/(remedios)/doses")} /></Card>
           {check}
           <Text style={[type.footnote, { color: colors.secondaryLabel }]}>
             Siga sempre a receita do seu médico. O PressãoViva não indica remédio, dose nem horário.
@@ -129,7 +138,7 @@ export default function MedicationsScreen() {
       </View>
       {selected && (
         <View style={[styles.detail, { backgroundColor: colors.systemBackground }]}>
-          <ReminderForm key={`${dataOwner}-${selected.id}`} reminder={selected} beside onDone={close} onDirty={onDirty} />
+          <ReminderForm key={`${dataOwner}-${selection?.id}`} treatment={selected} beside onDone={close} onDirty={onDirty} />
           {!wide && <Button title="Voltar à lista" icon="back" variant="secondary" style={styles.back} onPress={close} />}
         </View>
       )}
