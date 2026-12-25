@@ -526,7 +526,7 @@ describe('planos, pulos e dados da pessoa', () => {
     expect([await device.local.getDosesTaken(), await device.local.getProfileName(), await device.local.getPendingCount()]).toEqual([1, 'Ana', 0]);
     server.requests = [];
     await sync(device);
-    expect(await device.local.getAbout()).toEqual({ birthDate: '1990-01-02', purpose: null, pregnant: null });
+    expect(await device.local.getAbout()).toEqual({ birthDate: '1990-01-02', purpose: null, pregnant: null, sex: null });
     expect((await device.local.getDoseMarks()).map(({ status, reason }) => [status, reason])).toEqual([['skipped', 'Enjoo'], ['taken', null]]);
     expect(server.count('POST', '/api/items')).toBe(0);
     // Mexer só na hora não inventa um plano; mexer no plano cria.
@@ -558,6 +558,18 @@ describe('planos, pulos e dados da pessoa', () => {
     await b.local.deleteReminder(onB.id);
     await sync(b, a);
     expect([server.liveItems('reminder'), server.liveItems('plan'), (await expectSame(a, b)).marks.length]).toEqual([[], [], 1]);
+  });
+
+  test('o sexo sincroniza sozinho, e o app novo baixa o que o anterior pulou', async () => {
+    const [a, b] = [openDevice(), openDevice()];
+    await a.local.setAbout({ sex: 'male' });
+    await sync(a, b);
+    expect((await expectSame(a, b)).about).toEqual({ birthDate: null, purpose: null, pregnant: null, sex: 'male' });
+    expect([server.liveItems('about'), server.liveItems('sex').map(item => item.data)]).toEqual([[], [{ sex: 'male' }]]);
+    b.database.exec("DELETE FROM meta WHERE key = 'sex'; DELETE FROM item_base WHERE kind = 'sex'; PRAGMA user_version = 3");
+    const updated = openDevice(b.database);
+    await sync(updated);
+    expect((await updated.local.getAbout()).sex).toBe('male');
   });
 
   test('tomada em um aparelho e pulada no outro: vale a tomada nos dois', async () => {
@@ -627,11 +639,12 @@ describe('planos, pulos e dados da pessoa', () => {
     ['plan', KEY, { dose: null, weekdays: 0, since: null, ends_on: null, alarm: true, stock: null, stock_at: null, units: 1 }],
     ['plan', KEY, { dose: null, weekdays: 1, since: null, ends_on: null, alarm: true, stock: 3, stock_at: null, units: 1 }],
     ['skip', `${KEY}|2026-02-30`, { name: 'X', reason: null, skipped_at: '2026-12-21T12:00:00.000Z' }],
+    ['sex', 'sex', { sex: 'outro' }],
     ['about', 'about', { birth_date: 'ontem', purpose: null, pregnant: null }],
   ])('%s malformado do servidor não entra', async (kind, key, data) => {
     const a = openDevice();
     server.setItem(kind, key, data);
     expect((await a.sync.fullSync()).status).toBe('error');
-    expect([await a.local.getDoseMarks(), await a.local.getAbout()]).toEqual([[], { birthDate: null, purpose: null, pregnant: null }]);
+    expect([await a.local.getDoseMarks(), await a.local.getAbout()]).toEqual([[], { birthDate: null, purpose: null, pregnant: null, sex: null }]);
   });
 });

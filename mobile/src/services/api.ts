@@ -199,6 +199,7 @@ const ITEM_RULES: Record<ItemKind, { key: RegExp; isData: (data: ItemData) => bo
     isData: data => orNull(data.birth_date, isRealDay) && orNull(data.pregnant, value => typeof value === 'boolean')
       && orNull(data.purpose, value => ['pressure', 'medication', 'appointment'].includes(value as string)),
   },
+  sex: { key: /^sex$/, isData: data => ['female', 'male', 'undisclosed'].includes(data.sex as string) },
   plan: {
     key: new RegExp(`^${UUID}$`),
     isData: data => orNull(data.dose, value => isText(value, 60)) && isUpTo(data.weekdays, 127) && data.weekdays !== 0

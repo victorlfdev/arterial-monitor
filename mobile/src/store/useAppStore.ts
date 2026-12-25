@@ -115,7 +115,7 @@ const ONBOARDING_KEY = '@pressaoviva_onboarding';
 const EMPTY = {
   readings: [], medications: [], loading: false, loadError: null, syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0,
   reminders: [], doses: [], week: null, weeksCompleted: 0, dosesTaken: 0, profile: { name: '' }, streakPauses: [],
-  about: { birthDate: null, purpose: null, pregnant: null },
+  about: { birthDate: null, purpose: null, pregnant: null, sex: null },
 } satisfies Partial<AppStore>;
 
 let started = false;

@@ -84,7 +84,7 @@ A tela do alarme e o widget são nativos (`mobile/modules/alarme`), com as mesma
 
 ### Primeira abertura
 
-Uma ação principal por passo, com "Voltar", "Passo 2 de 6" escrito e "Agora não" no que é opcional. Em Ajustes, dado sensível (gravidez, nascimento) não aparece no resumo: só dentro da tela.
+Uma ação principal por passo, com "Voltar", "Passo 2 de 6" escrito e "Agora não" no que é opcional. Em Ajustes, dado sensível (sexo, gravidez, nascimento) não aparece no resumo: só dentro da tela.
 
 ## Movimento
 

@@ -35,7 +35,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Classificação pelas faixas da SBC 2025 e média residencial comparada com 130/80
 - Semana de medição guiada (3 de manhã e 3 à noite, 4 a 6 dias)
 - Histórico, gráfico e relatório em PDF
-- Primeira abertura guiada: entrar ou usar sem conta, nome, nascimento, gravidez, objetivo, lembretes e como medir
+- Primeira abertura guiada: entrar ou usar sem conta, nome, nascimento, sexo, gravidez (só se fizer sentido), objetivo, lembretes e como medir
 - Lembretes de medição e de remédios. No Android, o remédio toca como alarme em tela cheia, mesmo com o aparelho bloqueado, com "Tomei", "Lembrar em 10 min" e "Parar o som"; a medição avisa por notificação, ou alarme se a pessoa quiser
 - Lembrete com dose em texto livre, dias da semana, último dia e estoque; dose tomada, pulada com motivo ou sem marcação
 - Widget com o próximo aviso do dia, sem valores de pressão nem nomes de remédio

@@ -104,6 +104,8 @@ A versão 2.1.0 passou a sincronizar lembretes, doses, semanas, pausas e nome. O
 
 A versão 2.2.0 acrescentou os planos dos lembretes, as doses puladas, os dados pessoais, a família, a lista de sessões e a exclusão da conta. Ela migra só `contas.db`: ninguém precisa entrar de novo, e os apps 2.0.0 e 2.1.0 continuam sincronizando.
 
+A versão 2.3.0 passou a sincronizar o sexo informado em Meus dados. Ela não migra nenhum banco, e os apps anteriores continuam sincronizando.
+
 ### Voltar a uma versão antiga
 
 Para voltar da 2.2.0 para a 2.1.0, com o servidor parado, siga [Restaurar as contas](#restaurar-as-contas) com a cópia `contas-antes-da-migracao-v1` mais recente. Os bancos das pessoas não mudaram e ficam como estão. Quem criou a conta depois da atualização ganha outra, vazia, ao entrar.
@@ -217,7 +219,7 @@ O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e 
 - Quem administra o servidor consegue ler os bancos e as cópias de todos.
 - Uma sessão termina ao sair, ao ser encerrada em outro aparelho, ao excluir a conta, ao retirar o e-mail da lista ou após 180 dias sem uso.
 - Para entrar, o servidor precisa alcançar o Google. Quem já entrou continua sincronizando sem isso.
-- Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Planos dos lembretes, doses puladas e dados pessoais, só a partir da 2.2.0. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
+- Lembretes de remédio, doses marcadas, semanas guiadas, pausas e nome só sincronizam com app e servidor 2.1.0 ou mais novos. Planos dos lembretes, doses puladas e dados pessoais, só a partir da 2.2.0; o sexo, só com o servidor 2.3.0. Se dois aparelhos mudarem o mesmo item, vale a última alteração que chegar ao servidor.
 - Ligar ou desligar um lembrete de remédio vale para todos os aparelhos da pessoa. Os lembretes de medir são de cada aparelho.
 - No Android 12, se os lembretes atrasarem, abra Ajustes, Mais opções, "Alarmes e avisos", e permita os alarmes na hora exata. Do Android 13 em diante, a permissão já vem concedida (`USE_EXACT_ALARM`). A Play Store restringe essa permissão: reveja isso antes de publicar o app lá. O mesmo vale para a tela cheia (`USE_FULL_SCREEN_INTENT`), que exige declarar o app como despertador, e para o pedido de bateria sem restrição (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
 - Uma dose marcada até as 4h conta para o dia anterior, porque pertence à noite que passou.

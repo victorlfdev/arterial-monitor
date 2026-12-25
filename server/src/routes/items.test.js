@@ -30,6 +30,7 @@ test('saves every kind and returns the items in the order sent', async () => {
     about({ birth_date: '1960-02-29', purpose: 'medication', pregnant: false }),
     plan({ dose: '50 mg', weekdays: 62, since: '2026-02-01', ends_on: '2026-03-01', alarm: false, stock: 30, stock_at: '2026-02-01T10:00:00.000Z', units: 2 }, id),
     put('skip', `${id}|2026-02-27`, { name: 'Ômega', reason: 'Acabou "tudo"', skipped_at: '2026-02-27T10:00:00.000Z' }),
+    put('sex', 'sex', { sex: 'undisclosed' }),
   ];
   const res = await push(changes);
   expect(res.status).toBe(200);
@@ -38,7 +39,7 @@ test('saves every kind and returns the items in the order sent', async () => {
     success: true, database_id: expect.any(String),
     results: items.map(item => ({ kind: item.kind, key: item.key, status: 'ok', item })),
   });
-  expect(await pull()).toEqual({ success: true, database_id: res.body.database_id, latest_revision: 9, data: items, next: 9, has_more: false });
+  expect(await pull()).toEqual({ success: true, database_id: res.body.database_id, latest_revision: 10, data: items, next: 10, has_more: false });
 });
 
 test('the last write replaces the whole item, and an identical one writes nothing', async () => {
@@ -146,6 +147,7 @@ describe('validation', () => {
     ['nascimento', ['2026-02-30', '1960-1-2', '1960-01-02T00:00:00Z', '', 1960, undefined].map(birth_date => about({ birth_date }))],
     ['motivo de uso', ['', 'outro', ['pressure'], 1, undefined].map(purpose => about({ purpose }))],
     ['gravidez', [0, 'true', undefined].map(pregnant => about({ pregnant }))],
+    ['sexo', [...['', 'outro', null, undefined, true].map(sex => put('sex', 'sex', { sex })), put('sex', 'about', { sex: 'male' }), about({ sex: 'male' })]],
     ['chave de plano', [{ ...plan(), key: `${id}|2026-01-02` }, { ...plan(), key: 'plan' }]],
     ['dose do plano', ['', ' ', 'a'.repeat(61), 5, undefined].map(value => plan({ dose: value }))],
     ['dias da semana', [0, 128, -1, 1.5, '127', null, undefined].map(weekdays => plan({ weekdays }))],

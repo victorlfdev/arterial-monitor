@@ -99,12 +99,17 @@ export interface DoseMark {
 
 export type Purpose = 'pressure' | 'medication' | 'appointment';
 
+/** 'undisclosed': a pessoa escolheu "Prefiro não dizer". */
+export type Sex = 'female' | 'male' | 'undisclosed';
+
 export interface About {
   /** yyyy-MM-dd */
   birthDate: string | null;
   purpose: Purpose | null;
   /** null = não informado */
   pregnant: boolean | null;
+  /** null = ainda não respondeu. Só decide se o app pergunta sobre gravidez. */
+  sex: Sex | null;
 }
 
 export interface MeasurementWeek {

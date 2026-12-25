@@ -5,7 +5,7 @@ import { UserError } from '../lib/errors';
 import { ALL_WEEKDAYS, DEFAULT_PLAN, firstDay, isScheduledOn } from '../lib/schedule';
 import { stockLeft } from '../lib/stock';
 import type {
-  About, Account, DoseMark, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, ReminderPlan,
+  About, Account, DoseMark, DoseToday, MeasurementWeek, MedicationReminder, Reading, ReadingInput, ReminderInput, ReminderPlan, Sex,
 } from '../types';
 import { activeAccount, readRegistry, writeRegistry, type Registry } from './account-files';
 import { createClientId } from './client-id';
@@ -210,7 +210,7 @@ export async function deleteReading(id: number): Promise<void> {
 
 // ---------------------------------------------------------------- Metadados
 
-export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'items_cursor' | 'last_sync' | 'profile_name' | 'health_connected' | 'account' | 'applied_actions';
+export type MetaKey = 'database_id' | 'cursor' | 'linking' | 'items_cursor' | 'last_sync' | 'profile_name' | 'sex' | 'health_connected' | 'account' | 'applied_actions';
 
 async function readMeta(db: LocalDatabase, key: MetaKey): Promise<string | null> {
   return (await db.getAllAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [key]))[0]?.value ?? null;
@@ -342,7 +342,8 @@ export function summarizeFile(file: string): Promise<FileSummary> {
           OR EXISTS (SELECT 1 FROM about WHERE birth_date IS NOT NULL OR pregnant IS NOT NULL)
           OR EXISTS (SELECT 1 FROM measurement_weeks) OR EXISTS (SELECT 1 FROM streak_pauses)
           OR EXISTS (SELECT 1 FROM medications_cache WHERE pending = 1)
-          OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name' AND value <> '') AS other`);
+          OR EXISTS (SELECT 1 FROM meta WHERE key = 'profile_name' AND value <> '')
+          OR EXISTS (SELECT 1 FROM meta WHERE key = 'sex') AS other`);
       return { readings: row.readings, other: !!row.other };
     } finally {
       if (db !== current.db) await db.closeAsync().catch(() => {});
@@ -964,12 +965,14 @@ export async function setProfileName(name: string): Promise<void> {
   await changeItems(db => writeMeta(db, 'profile_name', name));
 }
 
-const NO_ABOUT: About = { birthDate: null, purpose: null, pregnant: null };
-
 async function readAbout(db: LocalDatabase): Promise<About> {
   const [row] = await db.getAllAsync<{ birth_date: string | null; purpose: About['purpose']; pregnant: number | null }>(
     'SELECT birth_date, purpose, pregnant FROM about');
-  return row ? { birthDate: row.birth_date, purpose: row.purpose, pregnant: row.pregnant === null ? null : !!row.pregnant } : NO_ABOUT;
+  const [saved] = await db.getAllAsync<{ value: Sex }>("SELECT value FROM meta WHERE key = 'sex'");
+  return {
+    birthDate: row?.birth_date ?? null, purpose: row?.purpose ?? null,
+    pregnant: row && row.pregnant !== null ? !!row.pregnant : null, sex: saved?.value ?? null,
+  };
 }
 
 export function getAbout(): Promise<About> {
@@ -979,7 +982,11 @@ export function getAbout(): Promise<About> {
 /** Muda só os campos informados. */
 export async function setAbout(change: Partial<About>): Promise<About> {
   return changeItems(async db => {
+    const { sex, ...fields } = withoutUndefined(change);
     const about = { ...await readAbout(db), ...withoutUndefined(change) };
+    // O sexo é um item à parte: servidores anteriores recusam campos novos em `about`.
+    if (sex) await writeMeta(db, 'sex', sex);
+    if (!Object.keys(fields).length) return about;
     await db.runAsync(
       `INSERT INTO about (id, birth_date, purpose, pregnant) VALUES (1, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET birth_date = excluded.birth_date, purpose = excluded.purpose, pregnant = excluded.pregnant`,
