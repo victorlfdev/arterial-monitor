@@ -55,6 +55,7 @@ Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O
 | `src/services` | Contas, banco local, sync, notificações, app de saúde, foto, relatório |
 | `src/lib` | Regras puras: classificação, estatísticas, semana guiada, conquistas |
 | `modules/alarme` | Alarme em tela cheia e widget do Android, em Kotlin |
+| `modules/visor` | Reconhecimento do visor por foto no Android, em Kotlin |
 | `src/theme` | Cores, tipografia e espaçamento |
 
 Regras de código em [AGENTS.md](AGENTS.md), visual em [DESIGN.md](DESIGN.md), produto em [PRODUCT.md](PRODUCT.md).

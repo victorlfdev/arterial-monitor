@@ -82,12 +82,13 @@ function plausiblePair(systolic: number, diastolic: number): boolean {
   return inRange('systolic', systolic) && inRange('diastolic', diastolic) && systolic - diastolic >= 10;
 }
 
+const ERROR_SCREEN = /\b(ERR|ERRO|ERROR|E)[ -]?(\d{1,2})?\b/i;
 const NOTHING: MonitorReading = { systolic: null, diastolic: null, heartRate: null, confident: false };
 
 export function parseMonitorText(lines: string[]): MonitorReading {
   let rows = lines.flatMap(line => line.split(/\r?\n/));
   // O aparelho está mostrando um erro de medição, não um resultado.
-  if (rows.some(row => /\b(ERR|ERRO|ERROR|E)[ -]?(\d{1,2})?\b/i.test(row))) return NOTHING;
+  if (rows.some(row => ERROR_SCREEN.test(row))) return NOTHING;
   // "PUL 72 BPM": rótulo e unidade falam do mesmo número.
   if (rows.some(row => /\bPU?L/i.test(row))) rows = rows.map(row => row.replace(/BPM/gi, ' '));
 
@@ -160,4 +161,113 @@ export function parseMonitorText(lines: string[]): MonitorReading {
     systolic, diastolic, heartRate,
     confident: systolic !== null && diastolic !== null && !conflicts.size && !leftovers && !pulseMissing,
   };
+}
+
+/** Linha reconhecida e a caixa dela na foto, em pixels. */
+export interface TextLine {
+  text: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Uma leitura da foto: o texto reconhecido e o que cada leitor de dígitos viu no visor. */
+export interface PhotoPass {
+  lines: TextLine[];
+  readings: Record<Field, number | null>[];
+}
+
+const FIELDS: Field[] = ['systolic', 'diastolic', 'heartRate'];
+const center = (line: TextLine) => ({ x: (line.left + line.right) / 2, y: (line.top + line.bottom) / 2 });
+
+/**
+ * Liga cada número ao rótulo que está ao lado dele, mesmo que outra linha do visor não tenha sido lida.
+ * A direção em que os rótulos se seguem dá a inclinação do aparelho na foto.
+ */
+function readBeside(lines: TextLine[]): Partial<Record<Field, number>> {
+  const labels: { field: Field; line: TextLine }[] = [];
+  const numbers: { value: number; line: TextLine }[] = [];
+  for (const line of lines) {
+    const tokens = tokenize(line.text);
+    if (tokens.length !== 1) continue;
+    const [token] = tokens;
+    if ('field' in token) labels.push({ field: token.field, line });
+    // Só dígitos: "102 DATE" é a data, não um resultado.
+    else if (/^[\d ]+$/.test(line.text.trim())) numbers.push({ value: token.value, line });
+  }
+  // Com os três rótulos dá para saber a distância entre as linhas. Com menos, o vizinho pode ser o que faltou.
+  if (labels.length !== 3 || new Set(labels.map(label => label.field)).size !== 3) return {};
+  const [first, , last] = FIELDS.map(field => center(labels.find(label => label.field === field)!.line));
+  const length = Math.hypot(last.x - first.x, last.y - first.y);
+  if (!length) return {};
+  const along = (line: TextLine) => {
+    const { x, y } = center(line);
+    return ((x - first.x) * (last.x - first.x) + (y - first.y) * (last.y - first.y)) / length;
+  };
+  const positions = FIELDS.map(field => along(labels.find(label => label.field === field)!.line));
+  const gap = Math.min(positions[1] - positions[0], positions[2] - positions[1]);
+  if (gap <= 0) return {};
+
+  const found: Partial<Record<Field, number>> = {};
+  for (const [index, field] of FIELDS.entries()) {
+    const near = numbers.filter(({ line }) => Math.abs(along(line) - positions[index]) < gap * 0.4);
+    if (near.length !== 1 || !inRange(field, near[0].value)) continue;
+    // Rótulo acima ou abaixo do número, e não ao lado: a posição não diz de quem ele é.
+    const label = labels.find(item => item.field === field)!.line;
+    const { line } = near[0];
+    const vertical = Math.abs(last.y - first.y) >= Math.abs(last.x - first.x);
+    const beside = vertical
+      ? line.right <= label.left || line.left >= label.right
+      : line.bottom <= label.top || line.top >= label.bottom;
+    if (beside) found[field] = near[0].value;
+  }
+  return found;
+}
+
+/** O que o texto da foto diz de cada campo. */
+function readText(lines: TextLine[]): Partial<Record<Field, number>> {
+  const text = parseMonitorText(lines.map(line => line.text));
+  // Sem o pulso, um número solto pode ser o de uma linha que não foi lida: só a posição resolve.
+  const loose = lines.some(line => /^[\d ]+$/.test(line.text.trim()));
+  if (text.systolic !== null && text.diastolic !== null && (text.heartRate !== null || !loose)) {
+    return Object.fromEntries(FIELDS.filter(field => text[field] !== null).map(field => [field, text[field]]));
+  }
+  return readBeside(lines);
+}
+
+/** Os valores que uma leitura da foto viu em cada campo. Mais de um: os leitores discordam. */
+function readPass({ lines, readings }: PhotoPass): Record<Field, Set<number>> {
+  const seen: Record<Field, Set<number>> = { systolic: new Set(), diastolic: new Set(), heartRate: new Set() };
+  if (lines.some(line => ERROR_SCREEN.test(line.text))) return seen;
+  for (const reading of [readText(lines), ...readings]) {
+    for (const field of FIELDS) {
+      const value = reading[field];
+      if (value !== null && value !== undefined && inRange(field, value)) seen[field].add(value);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Junta várias leituras da mesma foto. Os leitores às vezes perdem ou trocam um número dos dígitos de sete
+ * segmentos: só vale o valor visto em duas leituras e ao menos o dobro de vezes de qualquer outro.
+ */
+export function combineReadings(passes: PhotoPass[]): MonitorReading {
+  const votes = passes.map(readPass);
+  const [systolic, diastolic, heartRate] = FIELDS.map(field => {
+    const counts = new Map<number, number>();
+    for (const vote of votes) {
+      for (const value of vote[field]) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    const [best, second] = [...counts].sort((a, b) => b[1] - a[1]);
+    return best && best[1] >= 2 && best[1] >= 2 * (second?.[1] ?? 0) ? best[0] : null;
+  });
+  if (systolic !== null && diastolic !== null && !plausiblePair(systolic, diastolic)) return { ...NOTHING, heartRate };
+  return { systolic, diastolic, heartRate, confident: systolic !== null && diastolic !== null && heartRate !== null };
+}
+
+/** Alguma leitura viu um pulso, mesmo que ainda não confirmado. */
+export function sawPulse(passes: PhotoPass[]): boolean {
+  return passes.some(pass => readPass(pass).heartRate.size > 0);
 }

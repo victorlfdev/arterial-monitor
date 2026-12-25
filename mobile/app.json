@@ -2,7 +2,7 @@
   "expo": {
     "name": "PressãoViva",
     "slug": "pressao-arterial",
-    "version": "2.3.0",
+    "version": "2.3.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
@@ -16,7 +16,7 @@
         "backgroundColor": "#F4F6F6"
       },
       "package": "com.pressaoarterial.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "permissions": [
         "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.USE_EXACT_ALARM",

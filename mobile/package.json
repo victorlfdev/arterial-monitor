@@ -1,7 +1,7 @@
 {
   "name": "mobile",
   "main": "index.js",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
     "@kingstinct/react-native-healthkit": "^16.2.0",

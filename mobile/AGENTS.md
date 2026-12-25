@@ -17,6 +17,7 @@ App para registrar a pressão medida em casa e gerar um relatório para o médic
 - `src/services`: contas, banco local, sync, API, notificações, app de saúde, foto e relatório.
 - `src/lib`: regras puras, sem React nem acesso a disco.
 - `modules/alarme`: módulo nativo Android (Kotlin) do alarme em tela cheia e do widget. `core/` é a lógica pura, com testes JUnit.
+- `modules/visor`: módulo nativo Android que lê a foto do visor. O ML Kit acha os rótulos SYS/DIA/PUL; os dígitos são lidos por dois caminhos independentes, os segmentos um a um e uma rede (PP-OCRv5, no próprio app, sem internet). `core/` é a lógica pura, com testes JUnit. `src/services/ocr.ts` lê a mesma foto várias vezes e `combineReadings()` só aceita o número que se repete. Na dúvida, o campo fica vazio.
 - `index.js`: entrada do app. Define a tarefa de segundo plano da família antes do Expo Router.
 - `src/theme`: tokens. `src/types.ts`: tipos do domínio.
 
