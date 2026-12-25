@@ -11,9 +11,9 @@ import type { LocalDatabase } from './local-schema';
  * de cada um. A pendência não é uma marca, é a diferença entre os dois: por isso uma edição feita
  * durante o envio continua pendente. Item com base e sem linha local foi excluído aqui.
  */
-export const ITEM_KINDS = ['profile', 'reminder', 'dose', 'week', 'pause', 'about', 'plan', 'skip'] as const;
+export const ITEM_KINDS = ['profile', 'reminder', 'dose', 'week', 'pause', 'about', 'plan', 'skip', 'sex'] as const;
 /** Um servidor anterior a estes tipos os recusa. Eles esperam a atualização dele, sem parecer um erro. */
-const NEWER_KINDS: readonly string[] = ['about', 'plan', 'skip'];
+const NEWER_KINDS: readonly string[] = ['about', 'plan', 'skip', 'sex'];
 export type ItemKind = (typeof ITEM_KINDS)[number];
 export type ItemData = Record<string, string | number | boolean | null>;
 
@@ -48,6 +48,7 @@ function dataSql(kind: ItemKind, column: (name: string) => string): string {
       'ends_on', ${column('ends_on')}, 'alarm', json(CASE WHEN ${column('alarm')} THEN 'true' ELSE 'false' END),
       'stock', ${column('stock')}, 'stock_at', ${column('stock_at')}, 'units', ${column('units')})`;
     case 'skip': return `json_object('name', ${column('name')}, 'reason', ${column('reason')}, 'skipped_at', ${column('skipped_at')})`;
+    case 'sex': return `json_object('sex', ${column('sex')})`;
   }
 }
 
@@ -60,7 +61,8 @@ const LOCAL_ITEMS = `
   UNION ALL SELECT 'pause', day, ${dataSql('pause', own)} FROM streak_pauses
   UNION ALL SELECT 'about', 'about', ${dataSql('about', own)} FROM about
   UNION ALL SELECT 'plan', reminder_key, ${dataSql('plan', own)} FROM reminder_plans
-  UNION ALL SELECT 'skip', reminder_key || '|' || day, ${dataSql('skip', own)} FROM medication_skips`;
+  UNION ALL SELECT 'skip', reminder_key || '|' || day, ${dataSql('skip', own)} FROM medication_skips
+  UNION ALL SELECT 'sex', 'sex', ${dataSql('sex', () => 'value')} FROM meta WHERE key = 'sex'`;
 
 /** Sem revisão, o item ainda não foi visto no banco atual do servidor. */
 const PENDING_ITEMS = `
@@ -151,6 +153,8 @@ const WRITE: Record<ItemKind, string> = {
   skip: `INSERT INTO medication_skips (reminder_key, day, name, reason, skipped_at)
     SELECT ${REMINDER_KEY}, ${MARK_DAY}, ${field('name')}, ${field('reason')}, ${field('skipped_at')} FROM json_each(?) WHERE true
     ON CONFLICT(reminder_key, day) DO UPDATE SET name = excluded.name, reason = excluded.reason, skipped_at = excluded.skipped_at`,
+  sex: `INSERT INTO meta (key, value) SELECT 'sex', ${field('sex')} FROM json_each(?) WHERE true
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 };
 
 const REMOVE: Record<ItemKind, string> = {
@@ -162,6 +166,7 @@ const REMOVE: Record<ItemKind, string> = {
   about: 'DELETE FROM about WHERE EXISTS (SELECT 1 FROM json_each(?))',
   plan: `DELETE FROM reminder_plans WHERE reminder_key IN (SELECT ${KEY} FROM json_each(?))`,
   skip: `DELETE FROM medication_skips WHERE (reminder_key, day) IN (SELECT ${REMINDER_KEY}, ${MARK_DAY} FROM json_each(?))`,
+  sex: "DELETE FROM meta WHERE key = 'sex' AND EXISTS (SELECT 1 FROM json_each(?))",
 };
 
 interface Outcome {

@@ -9,7 +9,7 @@ describe('migração', () => {
   test('banco novo nasce na versão atual e reabrir não refaz nada', async () => {
     const device = openDevice();
     await device.local.saveReading({ systolic: 120, diastolic: 80 });
-    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(3);
+    expect(device.database.prepare('PRAGMA user_version').get().user_version).toBe(4);
     const again = openDevice(device.database);
     expect(await again.local.getAllReadings()).toHaveLength(1);
   });
@@ -255,9 +255,12 @@ describe('plano dos lembretes', () => {
 
   test('os dados da pessoa: só o informado muda', async () => {
     const { local } = openDevice();
-    expect(await local.getAbout()).toEqual({ birthDate: null, purpose: null, pregnant: null });
+    expect(await local.getAbout()).toEqual({ birthDate: null, purpose: null, pregnant: null, sex: null });
     await local.setAbout({ birthDate: '1990-05-04', pregnant: false });
     await local.setAbout({ purpose: 'pressure', birthDate: undefined });
-    expect(await local.getAbout()).toEqual({ birthDate: '1990-05-04', purpose: 'pressure', pregnant: false });
+    expect(await local.getAbout()).toEqual({ birthDate: '1990-05-04', purpose: 'pressure', pregnant: false, sex: null });
+    await local.setAbout({ sex: 'female' });
+    await local.setAbout({ pregnant: true });
+    expect(await local.getAbout()).toEqual({ birthDate: '1990-05-04', purpose: 'pressure', pregnant: true, sex: 'female' });
   });
 });

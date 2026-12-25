@@ -96,7 +96,7 @@ beforeEach(() => {
   useAppStore.setState({
     account: null, dataOwner: 0, accountWork: null, signIn: jest.fn(async () => null), signOut: jest.fn(async () => {}), countUnsent: jest.fn(async () => 0),
     readings: [], medications: ['Losartana', 'Outro'], reminders: [], doses: [], loading: false, loadError: null,
-    syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, setAbout: jest.fn(async () => {}),
+    syncStatus: 'idle', syncError: null, lastSync: null, pendingCount: 0, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null, sex: null }, setAbout: jest.fn(async () => {}),
     fetchReadings: jest.fn(async () => {}), setName: jest.fn(async () => {}), saveReminder: jest.fn(async () => {}),
     deleteReminder: jest.fn(async () => {}), markDose: jest.fn(async () => {}), loadDoseMarks: jest.fn(async () => []), restoreReminders: jest.fn(async () => {}),
   }, true);
@@ -110,6 +110,23 @@ test('o nome salvo aparece mesmo se chegar depois da tela, e pode ser trocado', 
   await type('Como quer ser chamado (opcional)', 'Ana');
   await press('Salvar seus dados');
   expect(useAppStore.getState().setName).toHaveBeenCalledWith('Ana');
+});
+
+test('a gravidez só é perguntada quando faz sentido, e "Masculino" apaga uma resposta anterior', async () => {
+  const question = 'Está grávida? (opcional)';
+  const choose = name => fireEvent.press(rntl.screen.getByRole('radio', { name }));
+  await open(AboutYouScreen);
+  expect(seen(question)).toBe(false);
+  await choose('Prefiro não dizer');
+  expect(seen(question)).toBe(true);
+  await choose('Masculino');
+  expect(seen(question)).toBe(false);
+  await act(async () => useAppStore.setState({ about: { birthDate: null, purpose: null, pregnant: true, sex: null } }));
+  expect(seen(question)).toBe(false);
+  await press('Salvar seus dados');
+  expect(useAppStore.getState().setAbout).toHaveBeenCalledWith({ pregnant: null, sex: 'male' });
+  // Quem já tinha informado a gravidez antes de existir o campo ainda a vê.
+  expect(seen(question)).toBe(true);
 });
 
 test('Ajustes resume quem é a pessoa sem mostrar gravidez nem idade', async () => {

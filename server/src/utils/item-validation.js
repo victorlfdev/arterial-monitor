@@ -54,6 +54,10 @@ const KINDS = new Map(Object.entries({
       pregnant: [orNull(isBoolean), 'A gravidez deve ser true, false ou nula.'],
     },
   },
+  sex: {
+    isKey: key => key === 'sex',
+    fields: { sex: [value => ['female', 'male', 'undisclosed'].includes(value), 'O sexo deve ser female, male ou undisclosed.'] },
+  },
   plan: {
     isKey: isUuidKey,
     fields: {

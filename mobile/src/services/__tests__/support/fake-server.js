@@ -86,7 +86,7 @@ class FakeServer {
 
   applyItem({ op, kind, key, data }) {
     const existing = this.items.get(`${kind}:${key}`);
-    if (!this.knowsPlans && ['about', 'plan', 'skip'].includes(kind)) return { kind, key, status: 'invalid', error: 'Tipo de item desconhecido.' };
+    if (!this.knowsPlans && ['about', 'plan', 'skip', 'sex'].includes(kind)) return { kind, key, status: 'invalid', error: 'Tipo de item desconhecido.' };
     if (data?.name === 'RECUSAR') return { kind, key, status: 'invalid', error: 'Nome recusado' };
     if (op === 'delete' && !existing) return { kind, key, status: 'ok' };
     const content = op === 'delete' ? null : data;

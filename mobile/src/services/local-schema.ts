@@ -4,7 +4,7 @@ import { decodeEntities } from '../lib/htmlEntities';
 import type { Reading } from '../types';
 import { createClientId } from './client-id';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 type SqlValue = string | number | null;
 
@@ -235,6 +235,11 @@ async function migrateToV3(db: LocalDatabase): Promise<void> {
   await db.runAsync("UPDATE meta SET value = '0' WHERE key = 'items_cursor'");
 }
 
+/** O sexo passa a sincronizar e fica em `meta`: só é preciso baixar o que a versão anterior pulou. */
+async function migrateToV4(db: LocalDatabase): Promise<void> {
+  await db.runAsync("UPDATE meta SET value = '0' WHERE key = 'items_cursor'");
+}
+
 /** Leva o banco local à versão atual, tudo ou nada. */
 export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   const [{ user_version: version }] = await db.getAllAsync<{ user_version: number }>('PRAGMA user_version');
@@ -243,7 +248,8 @@ export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
   try {
     if (version < 1) await migrateToV1(db);
     if (version < 2) await migrateToV2(db);
-    await migrateToV3(db);
+    if (version < 3) await migrateToV3(db);
+    await migrateToV4(db);
     await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     await db.execAsync('COMMIT');
   } catch (error) {

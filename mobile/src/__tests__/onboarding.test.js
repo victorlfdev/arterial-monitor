@@ -43,7 +43,7 @@ const { readBirth } = require('@/components/onboarding/about-model');
 
 const STEP_KEY = '@pressaoviva_onboarding_passo';
 const ANA = { id: 'a', email: 'ana@example.com', name: 'Ana Google' };
-const NOTHING = { birthDate: null, purpose: null, pregnant: null };
+const NOTHING = { birthDate: null, purpose: null, pregnant: null, sex: null };
 const at = (enabled, hour) => ({ enabled, hour, minute: 0 });
 const seen = text => rntl.screen.queryAllByText(text).length > 0;
 const press = async (name, role = 'button') => { await fireEvent.press(rntl.screen.getByRole(role, { name })); await act(async () => {}); };
@@ -122,10 +122,12 @@ test('sem conta, do começo ao fim', async () => {
   expect(seen('Digite como quer ser chamado.')).toBe(true);
   await type('Como quer ser chamado', ' Ana ');
   await type('Data de nascimento (opcional)', '05031950');
+  expect(seen('Está grávida? (opcional)')).toBe(false);
+  await press('Feminino', 'radio');
   await press('Sim', 'radio');
   await press('Continuar');
   expect(store.getState().setName).toHaveBeenCalledTimes(1);
-  expect(store.getState().setAbout).toHaveBeenCalledWith({ birthDate: '1950-03-05', pregnant: true });
+  expect(store.getState().setAbout).toHaveBeenCalledWith({ birthDate: '1950-03-05', pregnant: true, sex: 'female' });
 
   expect(rntl.screen.getByRole('button', { name: 'Continuar' })).toBeDisabled();
   await press('Preparar uma consulta', 'radio');
@@ -198,7 +200,7 @@ describe('com conta', () => {
   test('conta já usada: pula o que ela respondeu e não cadastra o remédio de novo', async () => {
     store.setState({
       signIn: signedIn({
-        profile: { name: 'Ana' }, about: { birthDate: '1950-03-05', purpose: 'medication', pregnant: null },
+        profile: { name: 'Ana' }, about: { birthDate: '1950-03-05', purpose: 'medication', pregnant: null, sex: null },
         reminders: [{ id: 4, key: 'k4', name: 'Losartana', hour: 8, minute: 0, enabled: true }],
       }),
     });

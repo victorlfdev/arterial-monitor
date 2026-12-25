@@ -6,7 +6,7 @@ import { showToast } from "@/components/ui/snackbar";
 import { useAction } from "@/components/use-action";
 import { spacing, useAppColors, useType } from "@/theme";
 
-/** Nome, nascimento, gravidez e objetivo, com um só "Salvar". */
+/** Nome, nascimento, sexo, gravidez e objetivo, com um só "Salvar". */
 export function AboutYouForm() {
   const colors = useAppColors();
   const type = useType();
