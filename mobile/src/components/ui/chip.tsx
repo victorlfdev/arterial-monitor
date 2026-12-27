@@ -38,6 +38,7 @@ const styles = StyleSheet.create({
   chip: {
     minHeight: 48,
     minWidth: 64,
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

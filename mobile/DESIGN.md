@@ -105,5 +105,5 @@ As pilhas usam `useStackOptions()`. A tela inicial de cada aba não tem cabeçal
 - **Uma palavra para cada coisa.** Na tela é "remédio" e "horário"; "lembrete" é nome interno.
 - **Uma pergunta por passo** no que é novo. O opcional fica recolhido em "Mais opções".
 - **Lista só mostra e abre.** Editar e excluir ficam na tela do item, com nome e hora na confirmação.
-- **"Tomei" é o botão mais forte** do cartão "Agora", que só reúne doses do mesmo horário (`src/lib/due-doses.ts`).
+- **"Tomei" é o botão mais forte** do cartão "Agora", que só reúne doses do mesmo horário (`src/lib/due-doses.ts`). Com vários remédios, os nomes ficam menores para o botão caber na tela.
 - O que é técnico fica em Ajustes, "Mais opções". Um problema lá dentro aparece escrito no caminho até ele.

@@ -6,8 +6,10 @@ import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AsNeededToday } from "@/components/home/as-needed-today";
 import { BigPressure, DisplayText } from "@/components/home/display-text";
+import { FamilyToday } from "@/components/home/family-today";
 import { NowCard } from "@/components/home/now-card";
 import { LoadError, Page, WhenReady } from "@/components/home/page";
+import { RecentAlert } from "@/components/home/recent-alert";
 import { greeting, longMoment, plural, weekDaysLabel, weekStep, weekTarget } from "@/components/home/texts";
 import { BlockedDoses, TodayDoses } from "@/components/home/today-doses";
 import { useClock } from "@/components/home/use-clock";
@@ -72,6 +74,7 @@ function Today() {
   );
   // A chave refaz o cartão quando uma das doses é marcada ou chega outro horário.
   const card = due.at && <NowCard key={due.now.map(dose => dose.key).join()} doses={due.now} at={due.at} now={now} />;
+  const alert = readings.length > 0 && <RecentAlert reading={readings[0]} now={now} />;
   const last = readings.length ? <LastReading reading={readings[0]} now={now} /> : !loadError && (
     <Text style={[type.body, { color: colors.secondaryLabel }]}>
       Tenha o aparelho de pressão por perto. Você digita os números do visor e o app guarda tudo para você.
@@ -79,6 +82,7 @@ function Today() {
   );
   const measure = <GradientButton title="Medir a pressão" icon="heart" onPress={() => router.push("/new-reading")} style={styles.measure} />;
   const others = <TodayDoses due={due} now={now} />;
+  const family = <FamilyToday now={now} />;
   const asNeeded = <AsNeededToday now={now} />;
   // Quem está na semana guiada, ou usa o app para a consulta, vê o próximo passo dela.
   const guided = (week || purpose === "appointment") && <GuidedWeek readings={readings} now={now} />;
@@ -95,11 +99,12 @@ function Today() {
           <View style={styles.column}>
             {heading}
             {loadError && <LoadError message={loadError} />}
+            {alert}
             <BlockedDoses />
-            {card ? <>{card}{others}{asNeeded}</> : <>{measure}{last}{thisWeek}</>}
+            {card ? <>{card}{others}{asNeeded}</> : <>{measure}{last}</>}
           </View>
           <View style={styles.column}>
-            {card ? <>{measure}{last}{guided}{thisWeek}</> : <>{others}{asNeeded}{guided}</>}
+            {card ? <>{measure}{last}{family}{guided}{thisWeek}</> : <>{others}{asNeeded}{family}{guided}{thisWeek}</>}
             <SyncStatus />
           </View>
         </View>
@@ -108,11 +113,13 @@ function Today() {
           <View style={styles.column}>
             {heading}
             {loadError && <LoadError message={loadError} />}
+            {alert}
             <BlockedDoses />
             {card ? <>{card}{last}{measure}</> : <>{measure}{last}</>}
           </View>
           {others}
           {asNeeded}
+          {family}
           {guided}
           {thisWeek}
           <SyncStatus />

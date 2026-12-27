@@ -28,22 +28,17 @@ import type { Reading } from "@/types";
 
 /** O resultado de uma medição. `inHistory`: aberta da lista do Histórico, na pilha dele. */
 export function ReadingResult({ inHistory = false }: { inHistory?: boolean }) {
-  const { id, mode, from } = useLocalSearchParams<{ id?: string; mode?: string; from?: string }>();
+  const { id, mode } = useLocalSearchParams<{ id?: string; mode?: string }>();
   const changed = useOwnerChanged(id);
-  return <WhenReady key={id}>{() => <Result id={changed ? NaN : Number(id)} justSaved={mode === "new"} fromHistory={from === "history"} inHistory={inHistory} />}</WhenReady>;
+  return <WhenReady key={id}>{() => <Result id={changed ? NaN : Number(id)} justSaved={mode === "new"} inHistory={inHistory} />}</WhenReady>;
 }
 
-function Result({ id, justSaved, fromHistory, inHistory }: { id: number; justSaved: boolean; fromHistory: boolean; inHistory: boolean }) {
+function Result({ id, justSaved, inHistory }: { id: number; justSaved: boolean; inHistory: boolean }) {
   const router = useRouter();
   const reading = useAppStore(state => state.readings.find(item => item.id === id));
   /** Excluir some com a medição antes de a tela fechar. */
   const [leaving, setLeaving] = useState(false);
-  const finish = () => {
-    if (inHistory) return router.dismissTo("/historico");
-    router.dismissTo("/");
-    // Quem veio do Histórico volta para lá, com a pilha de Início já limpa.
-    if (fromHistory) router.navigate("/historico");
-  };
+  const finish = () => router.dismissTo(inHistory ? "/historico" : "/");
 
   if (!reading) {
     if (leaving) return <Page>{null}</Page>;
@@ -74,12 +69,12 @@ function Result({ id, justSaved, fromHistory, inHistory }: { id: number; justSav
       showToast({ message: (error as Error).message, type: "error" });
     }
   };
-  return <Found reading={reading} justSaved={justSaved} fromHistory={fromHistory || inHistory} onFinish={finish} onDelete={remove} />;
+  return <Found reading={reading} justSaved={justSaved} inHistory={inHistory} onFinish={finish} onDelete={remove} />;
 }
 
-interface FoundProps { reading: Reading; justSaved: boolean; fromHistory: boolean; onFinish: () => void; onDelete: () => void }
+interface FoundProps { reading: Reading; justSaved: boolean; inHistory: boolean; onFinish: () => void; onDelete: () => void }
 
-function Found({ reading, justSaved, fromHistory, onFinish, onDelete }: FoundProps) {
+function Found({ reading, justSaved, inHistory, onFinish, onDelete }: FoundProps) {
   const colors = useAppColors();
   const type = useType();
   const router = useRouter();
@@ -150,7 +145,7 @@ function Found({ reading, justSaved, fromHistory, onFinish, onDelete }: FoundPro
         <Button title="Concluir" variant={nextIsNow || urgent || severe ? "secondary" : "primary"} onPress={onFinish} />
         <Button
           title="Editar" icon="edit" variant="ghost"
-          onPress={() => router.push({ pathname: "/new-reading", params: { id: String(reading.id), ...(fromHistory ? { from: "history" } : {}) } })}
+          onPress={() => router.push({ pathname: inHistory ? "/editar-medicao" : "/new-reading", params: { id: String(reading.id) } })}
         />
         {!justSaved && <Button title="Excluir" icon="trash" variant="ghost" onPress={onDelete} />}
       </View>

@@ -62,9 +62,11 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
     <Card style={[styles.card, { borderColor: colors.accent }]}>
       <View accessible accessibilityLiveRegion="polite" style={styles.what}>
         <Text style={[type.headline, { color: colors.accent }]}>{late ? `Era às ${time}` : `Agora, às ${time}`}</Text>
-        {doses.map(dose => (
+        {/* Em "Só alguns", cada remédio já aparece com os próprios botões. */}
+        {open !== "each" && doses.map(dose => (
           <View key={dose.key}>
-            <DisplayText name="largeTitle">{dose.name}</DisplayText>
+            {/* Com vários, letra menor: "Tomei" precisa caber na tela. */}
+            {many ? <Text style={[type.title, { color: colors.label }]}>{dose.name}</Text> : <DisplayText name="largeTitle">{dose.name}</DisplayText>}
             {dose.plan.dose && <Text style={[type.body, { color: colors.secondaryLabel }]}>{dose.plan.dose}</Text>}
           </View>
         ))}
@@ -72,7 +74,7 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
 
       {open === "each" && many ? (
         <>
-          {doses.map(dose => <DoseRow key={dose.key} dose={dose} />)}
+          {doses.map(dose => <View key={dose.key} style={[styles.each, { borderTopColor: colors.separator }]}><DoseRow dose={dose} /></View>)}
           <Button title="Voltar" variant="ghost" onPress={() => setOpen(null)} />
         </>
       ) : open === "skip" ? (
@@ -112,6 +114,7 @@ export function NowCard({ doses, at, now }: { doses: DoseToday[]; at: Date; now:
 const styles = StyleSheet.create({
   card: { borderWidth: 2, gap: spacing.md, padding: spacing.lg + 2 },
   what: { gap: spacing.xs },
+  each: { borderTopWidth: 1, paddingTop: spacing.md },
   main: { minHeight: 72 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   later: { flexGrow: 3, flexBasis: 160, minHeight: 56, paddingHorizontal: spacing.sm },
