@@ -1,6 +1,6 @@
 # PressãoViva, contexto do app (Expo SDK 57)
 
-App para registrar a pressão medida em casa e gerar um relatório para o médico. Produto em `PRODUCT.md`, visual em `DESIGN.md`, comandos em `README.md`. `AUDIT_23_09.md` e `../REVIEW_2026-10-28.md` são históricos: não descrevem o código atual.
+App para registrar a pressão medida em casa e gerar um relatório para o médico. Produto em `PRODUCT.md`, visual em `DESIGN.md`, comandos em `README.md`. Regras gerais e as de compatibilidade com o servidor em `../AGENTS.md`. `AUDIT_23_09.md` e `../REVIEW_2026-10-28.md` são históricos: não descrevem o código atual.
 
 ## Regras que não se negociam
 
@@ -28,7 +28,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - Ficam em pastas `__tests__`, com nome `*.test.js`: o Jest só coleta esse padrão.
 - **Nunca dentro de `src/app`**: o Expo Router trataria o arquivo como rota. Testes de tela vão em `src/__tests__`.
 - Os de dados usam SQLite real em memória (`src/services/__tests__/support`).
-- Antes de entregar: `npm test`, `npm run typecheck`, `npm run lint`. Mudou `modules/alarme/android`: rode também `./gradlew :alarme:testReleaseUnitTest` em `android/`.
+- Antes de entregar: `npm test`, `npm run typecheck`, `npm run lint`. O CI não roda os testes Kotlin: se mudou `modules/`, rode também `./gradlew :alarme:testReleaseUnitTest :visor:testReleaseUnitTest` em `android/`. Precisa do JDK 17 e do Android SDK; se a pasta não existir, crie-a com `npx expo prebuild --platform android`.
 
 ## Dados
 
@@ -37,7 +37,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - **Troca de conta** (`src/store/useAppStore.ts`, `src/services/account.ts`): para o sync, espera o que está em curso e só então troca. Todo código que lê ou grava dados fora de `localDB` roda dentro de `usingData()` (`src/services/data-gate.ts`), inteiro, da primeira leitura ao último `set`. Estado novo em memória que seja de uma pessoa precisa ser zerado em `clearData()` ou `stopSync()`.
 - Tela que recebe um `id` usa `useOwnerChanged()`: os ids locais se repetem entre contas.
 - **Sessão** (`src/services/session.ts`): endereço, token e conta em um só valor no SecureStore. O token só vai ao endereço que o criou, e o sync só roda se a conta da sessão for a dona do arquivo. Falha ao ler não apaga nada nem troca de arquivo.
-- **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração. Ela roda em uma transação e não pode perder dados. Não altere migrações já publicadas.
+- **Esquema por `PRAGMA user_version`**, em `src/services/local-schema.ts`. Para mudar, aumente `SCHEMA_VERSION` e acrescente uma migração em `migrateLocalDatabase()`. Cada uma tem o seu `if (version < N)`, inclusive a última. Tudo roda em uma transação e não pode perder dados. Não altere migrações já publicadas.
 - **Sync por revisão** (`src/services/sync.ts`): baixa o que mudou depois do cursor e então envia as pendências com a `base_revision`. Conflitos são mesclados por campo, e exclusões também sincronizam.
 - **Itens** (`src/services/local-items.ts`): lembretes, planos (`plan`), ciclos (`cycle`), doses, pulos (`skip`), remédios sem horário (`as_needed`) e suas tomadas (`intake`), semanas, pausas, nome, dados da pessoa (`about`) e sexo (`sex`) sincronizam por `/api/items` como `{ kind, key, data }`, item inteiro, depois das medições e com cursor próprio (`items_cursor`). `item_base` guarda a última versão que o servidor tem; a pendência é a diferença entre ela e a tabela local, não uma marca. Ao excluir, chame `markItemDeleted`, mesmo o que nunca subiu.
 - `key` identifica lembretes e semanas em todos os aparelhos; o `id` do lembrete é local e dá nome ao aviso agendado. Doses apontam para a `key` e podem ser de um lembrete que não existe aqui.

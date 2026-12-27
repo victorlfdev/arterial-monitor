@@ -1,3 +1,5 @@
+> **Registro histórico.** Não descreve o código atual e não é uma lista de pendências.
+
 Audit PressãoViva — Technical Quality Report
 Audit Health Score
 #	Dimension	Score	Key Finding

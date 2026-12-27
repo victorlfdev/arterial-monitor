@@ -43,6 +43,12 @@ npx expo install --check
 npx expo export --platform android --output-dir dist
 ```
 
+Os testes dos módulos em Kotlin rodam em `android/`, depois do `prebuild` ou da primeira compilação, com o JDK 17. O CI não os roda:
+
+```bash
+cd android && ./gradlew :alarme:testReleaseUnitTest :visor:testReleaseUnitTest
+```
+
 Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O teste de contrato abre o servidor real e precisa de `npm ci` em `../server`; sem isso, é pulado. Login do Google, cofre de senhas, notificações e apps de saúde são simulados: permissões, entrega de avisos e aparência precisam ser vistas em um aparelho.
 
 ## Onde está cada coisa

@@ -189,6 +189,7 @@ Todas as rotas de `/api`, menos o login, exigem `Authorization: Bearer` com o to
 
 | Rota | O que faz |
 |---|---|
+| `POST /api/auth/google` | Entra: `{ id_token, device_name }` devolve o token da sessão e a conta. A única sem sessão |
 | `GET /api/sync`, `POST /api/sync` | Medições. Uma edição feita sobre uma versão antiga volta como conflito |
 | `GET /api/items`, `POST /api/items` | Nome, dados pessoais, lembretes com seus planos e ciclos, doses tomadas e puladas, remédios se necessário e suas tomadas, semanas e pausas. Vale a última gravação que chega, e uma exclusão guarda só a marca |
 | `GET /api/account`, `DELETE /api/account` | Mostra a conta ou a exclui, com `{ email }` igual ao dela |
@@ -200,6 +201,10 @@ Todas as rotas de `/api`, menos o login, exigem `Authorization: Bearer` com o to
 | `POST /api/family/:id/accept` | A pessoa convidada aceita |
 | `DELETE /api/family/:id` | Qualquer um dos dois desfaz, e o acesso termina na hora |
 | `GET /api/family/:id/summary` | Resumo, só para quem aceitou: lembretes ligados, doses marcadas dos últimos 3 dias e última medição |
+| `/api/medications` | Lista de nomes de remédio para escolher: `GET`, `POST`, `PUT` e `DELETE` |
+| `/api/readings` | Medições por REST, com filtros e `/stats`. O app não usa: ele sincroniza por `/api/sync` |
+
+`GET /health` fica fora de `/api`, não exige sessão e diz se o banco responde.
 
 O resumo nunca traz motivos, sintomas, observações nem remédios se necessário, e tomar um deles não muda o `updated_at`. Cada lembrete traz `every_days` e `cycle_start`, nulos se ele não for a cada tantos dias. Sem `share_names`, o nome dos remédios vem nulo; sem `share_readings`, os valores da pressão. Como o servidor não sabe o fuso do aparelho, as doses podem incluir um dia a mais.
 
@@ -208,11 +213,13 @@ O resumo nunca traz motivos, sintomas, observações nem remédios se necessári
 ## Testes
 
 ```bash
-cd server && npm test
-cd mobile && npm test && npm run typecheck && npm run lint
+(cd server && npm ci && npm test)
+(cd mobile && npm ci && npm test && npm run typecheck && npm run lint)
 ```
 
-O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e gera o pacote Android do app.
+O CI (`.github/workflows/ci.yml`) roda isso em Node 24, monta a imagem Docker e gera o pacote JavaScript do app para Android, sem compilar o APK. Os testes dos módulos em Kotlin não estão no CI: veja [mobile/README.md](mobile/README.md).
+
+Quem altera o código, pessoa ou IA, encontra as regras em [AGENTS.md](AGENTS.md), [mobile/AGENTS.md](mobile/AGENTS.md) e [server/AGENTS.md](server/AGENTS.md).
 
 ## Limites
 
