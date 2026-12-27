@@ -100,7 +100,7 @@ describe('lista', () => {
     mockParams = { id: '1' };
     await render(h(ReadingScreen));
     await press('Editar');
-    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/new-reading', params: { id: '1', from: 'history' } });
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/editar-medicao', params: { id: '1' } });
     mockConfirm.mockResolvedValueOnce(false);
     await press('Excluir');
     expect(deleteReading).not.toHaveBeenCalled();

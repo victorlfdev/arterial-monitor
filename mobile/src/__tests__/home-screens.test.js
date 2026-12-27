@@ -16,6 +16,7 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('@/lib/confirm', () => ({ confirm: jest.fn(async () => true) }));
 jest.mock('@/services/notifications', () => ({ getReminderState: jest.fn(), askPermission: jest.fn(), isAlarmSupported: () => true, remindAgain: jest.fn(),
   getAlertSettings: jest.fn(async () => ({ snoozeMinutes: 10 })) }));
+jest.mock('@/services/family', () => ({ listFamily: jest.fn(), getFamilySummary: jest.fn() }));
 jest.mock('@/services/ocr', () => ({ isOcrAvailable: jest.fn(() => false), readMonitor: jest.fn() }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
 
@@ -25,10 +26,12 @@ const { act, fireEvent, render } = require('@testing-library/react-native');
 const rntl = require('@testing-library/react-native');
 const { confirm } = require('@/lib/confirm');
 const { getReminderState } = require('@/services/notifications');
+const family = require('@/services/family');
 const { isOcrAvailable, readMonitor } = require('@/services/ocr');
 const store = require('@/store/useAppStore').default;
 const Home = require('@/app/(home)/index').default;
 const NewReading = require('@/app/(home)/new-reading').default;
+const EditInHistory = require('@/app/(graficos)/editar-medicao').default;
 const Result = require('@/app/(home)/result').default;
 const Week = require('@/app/(home)/week').default;
 
@@ -55,7 +58,7 @@ beforeEach(() => {
   isOcrAvailable.mockReturnValue(false);
   getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });
   store.setState({
-    readings: [], medications: ['Losartana', 'Outro'], loadError: null, syncStatus: 'ok', lastSync: null, pendingCount: 0,
+    account: null, readings: [], medications: ['Losartana', 'Outro'], loadError: null, syncStatus: 'ok', lastSync: null, pendingCount: 0,
     reminders: [], doses: [], asNeeded: [], intakes: [], dataOwner: 0, week: null, profile: { name: '' }, about: { birthDate: null, purpose: null, pregnant: null }, streakPauses: [], today: '2026-12-22',
     addReading: jest.fn(async input => {
       store.setState(state => ({ readings: [reading({ ...input, id: 50 }), ...state.readings] }));
@@ -185,6 +188,83 @@ describe('Hoje', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  describe('aviso da última medição', () => {
+    const ago = minutes => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+    const show = async (extra, pregnant = null) => {
+      store.setState({ readings: [reading(extra)], about: { birthDate: null, purpose: null, pregnant } });
+      await render(h(Home));
+    };
+
+    test('gravidez e pressão muito alta há pouco: diz o que fazer, e some quando deixa de ser recente', async () => {
+      await show({ systolic: 168, diastolic: 112, created_at: ago(40) }, true);
+      expect(rntl.screen.getByText('Procure atendimento agora')).toBeTruthy();
+      expect(rntl.screen.getByText(/^Sua última medição foi 168\/112, hoje, às 07:20\. Na gravidez/)).toBeTruthy();
+      expect(order()[0]).toBe('Ligar 192');
+      await act(async () => { jest.advanceTimersByTime(12 * 60 * 60_000); });
+      expect(rntl.screen.queryByText('Procure atendimento agora')).toBeNull();
+    });
+
+    test('com sintoma grave, os dois avisos e um só botão de 192', async () => {
+      await show({ systolic: 185, diastolic: 100, symptoms: 'Falta de ar', created_at: ago(5) });
+      expect(rntl.screen.getByText('Procure ajuda agora') && rntl.screen.getByText('Pressão muito alta')).toBeTruthy();
+      expect(rntl.screen.getAllByRole('button', { name: 'Ligar 192' })).toHaveLength(1);
+    });
+
+    test('pressão alta sem urgência, ou uma medição nova melhor, não mostra aviso', async () => {
+      await show({ systolic: 150, diastolic: 95, created_at: ago(5) });
+      expect(rntl.screen.queryByText('Ligar 192')).toBeNull();
+      await act(async () => store.setState({ readings: [reading({ id: 2 }), reading({ systolic: 190, created_at: ago(20) })] }));
+      expect(rntl.screen.queryByText('Ligar 192')).toBeNull();
+    });
+  });
+
+  test('"Só alguns" troca o resumo pela lista, sem repetir os nomes', async () => {
+    store.setState({ doses: [dose(3, 'Losartana', 8), dose(4, 'Anlodipino', 8), dose(5, 'Hidroclorotiazida', 8)] });
+    await render(h(Home));
+    await press(button('Só alguns'));
+    expect(rntl.screen.getAllByText('Losartana')).toHaveLength(1);
+    expect(rntl.screen.getByText('Agora, às 08:00') && button('Não tomei: Anlodipino das 08:00')).toBeTruthy();
+    await press(button('Voltar'));
+    expect(rntl.screen.getAllByText('Losartana') && button(/^Tomei os 3/)).toBeTruthy();
+  });
+
+  describe('quem eu acompanho', () => {
+    const link = { id: 'v1', email: 'mae@example.com', name: 'Mãe', status: 'accepted' };
+    const reminder = (key, hour) => ({ key, name: null, hour, minute: 0, weekdays: 127, since: null, endsOn: null });
+    const summary = { updatedAt: new Date(2026, 11, 22, 7, 50).toISOString(), lastReading: null, reminders: [reminder('a', 6), reminder('b', 7), reminder('c', 20)],
+      doses: [{ reminderKey: 'a', day: '2026-12-22', status: 'taken', at: new Date(2026, 11, 22, 6, 5).toISOString() }] };
+    const show = async () => { await render(h(Home)); await act(async () => {}); };
+
+    beforeEach(() => {
+      family.listFamily.mockResolvedValue({ sharing: [], following: [link, { ...link, id: 'v2', name: 'Convite', status: 'pending' }] });
+      family.getFamilySummary.mockResolvedValue(summary);
+    });
+
+    test('sem conta, nem pergunta ao servidor', async () => {
+      await show();
+      expect(family.listFamily).not.toHaveBeenCalled();
+    });
+
+    test('uma linha por pessoa aceita, sem dizer que não tomou, e abre a Família', async () => {
+      store.setState({ account: { id: 'a' } });
+      await show();
+      const row = rntl.screen.getByRole('link', { name: 'Mãe. Marcou que tomou 1 de 3 doses de hoje, 1 sem marcação. Atualizado hoje às 07:50.' });
+      expect(rntl.screen.queryByText('Convite')).toBeNull();
+      await press(row);
+      expect(mockRouter.push).toHaveBeenCalledWith('/(profile)/familia', { withAnchor: true });
+    });
+
+    test('sem rede: some, ou diz que não deu para ver', async () => {
+      store.setState({ account: { id: 'a' } });
+      family.getFamilySummary.mockRejectedValue(new Error('Sem conexão'));
+      await show();
+      expect(rntl.screen.getByText('Não foi possível ver as doses agora.')).toBeTruthy();
+      family.listFamily.mockRejectedValue(new Error('Sem conexão'));
+      await show();
+      expect(rntl.screen.queryByText('Quem eu acompanho')).toBeNull();
+    });
+  });
+
   test('falha ao abrir o banco oferece tentar de novo', async () => {
     store.setState({ medications: [], loadError: 'Não abriu.' });
     await render(h(Home));
@@ -287,6 +367,15 @@ describe('Nova medição', () => {
     await press(button('Salvar'));
     expect(store.getState().updateReading).toHaveBeenCalledWith(9, { notes: 'depois do café' });
     expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: '/result', params: { id: '9', mode: 'edited' } });
+  });
+
+  test('editar pelo Histórico volta à medição, na mesma aba', async () => {
+    mockParams = { id: '9' };
+    store.setState({ readings: [reading({ id: 9 })] });
+    await render(h(EditInHistory));
+    await type(SYS, '125');
+    await press(button('Salvar'));
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: '/medicao', params: { id: '9', mode: 'edited' } });
   });
 
   test('trocar de conta com o formulário aberto não edita a medição de mesmo id da outra pessoa', async () => {

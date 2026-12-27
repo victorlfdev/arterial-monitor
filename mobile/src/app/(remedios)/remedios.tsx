@@ -18,13 +18,22 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Icon } from "@/components/ui/Icon";
 import { useTwoColumns } from "@/components/use-layout";
 import { confirm } from "@/lib/confirm";
-import { doseDay } from "@/lib/dates";
-import { groupReminders, treatmentDaysUntilOut, type Treatment } from "@/lib/treatments";
+import { addDays, doseDay } from "@/lib/dates";
+import { groupReminders, treatmentDaysUntilOut, treatmentStock, type Treatment } from "@/lib/treatments";
 import useAppStore from "@/store/useAppStore";
 import { spacing, useAppColors, useType } from "@/theme";
 
 /** A partir de quantos dias avisar que o remédio está acabando. */
 const LOW_STOCK_DAYS = 7;
+
+/** `days`: em quantos dias falta para alguma dose, contando de hoje. Por isso a data, e não "mais N dias": a dose de hoje pode já ter sido tomada. */
+function stockWarning(left: number, units: number, days: number, now: Date): string | null {
+  if (left === 0) return "Acabou, pelo que marcou.";
+  if (left < units || days === 0) return "Não há o bastante para a próxima dose.";
+  if (days > LOW_STOCK_DAYS) return null;
+  if (days === 1) return "Não dá para todas as doses de amanhã, pelo que marcou.";
+  return `Dura até ${formatDay(addDays(doseDay(4, now), days - 1)).slice(0, 5)}, pelo que marcou.`;
+}
 
 /** Todos os remédios. Em tela larga, o escolhido abre ao lado da lista. */
 export default function MedicationsScreen() {
@@ -84,15 +93,16 @@ export default function MedicationsScreen() {
     const { name, plan, enabled } = treatment;
     const ended = hasEnded(treatment);
     const days = marks && !ended ? treatmentDaysUntilOut(treatment, marks, now) : null;
+    const left = marks && !ended ? treatmentStock(treatment, marks) : null;
     const nextDay = plan.everyDays ? treatment.reminders.flatMap(item => nextDoseDay([item], item.plan, now) ?? []).sort()[0] : null;
     const lines = [
       plan.dose, ...describeTimes(treatment.reminders, plan),
       nextDay && `Próxima dose: ${describeDay(nextDay, now)}`,
       ended ? `Terminou em ${formatDay(plan.endsOn!)}` : plan.endsOn && `Até ${formatDay(plan.endsOn)}`,
       !ended && !enabled && "Sem aviso",
+      left !== null && left > 0 && `${left === 1 ? "Resta" : "Restam"} ${plural(left, "comprimido", "comprimidos")}`,
     ].filter(Boolean) as string[];
-    const warning = days === null || days > LOW_STOCK_DAYS ? null
-      : days === 0 ? "Não há o bastante para a próxima dose." : `Você tem para mais ${plural(days, "dia", "dias")}, pelo que marcou.`;
+    const warning = left === null || days === null ? null : stockWarning(left, plan.units, days, now);
     const active = treatment.id === selected?.id;
     return (
       <Pressable

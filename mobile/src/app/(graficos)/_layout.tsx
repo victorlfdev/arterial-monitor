@@ -9,6 +9,7 @@ export default function HistoricoLayout() {
     <Stack screenOptions={useStackOptions()}>
       <Stack.Screen name="historico" options={{ title: "Histórico", headerShown: false }} />
       <Stack.Screen name="medicao" options={{ title: "Medição" }} />
+      <Stack.Screen name="editar-medicao" options={{ title: "Editar medição" }} />
       <Stack.Screen name="report" options={{ title: "Relatório" }} />
       <Stack.Screen name="conquistas" options={{ title: "Conquistas" }} />
     </Stack>

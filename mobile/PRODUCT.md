@@ -51,6 +51,9 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Dados separados por conta no mesmo aparelho
 - 4 abas: Hoje, Remédios, Histórico, Ajustes. Conquistas fica dentro do Histórico
 - Hoje muda com a hora: o remédio do horário, com "Tomei" em um toque, ou medir; a última medição está sempre à vista
+- Se a última medição, de até 12 horas, pede atendimento, Hoje repete o aviso do resultado no topo, com "Ligar 192"
+- Quem acompanha alguém vê em Hoje, em uma linha, as doses que a pessoa marcou
+- A lista de remédios diz quantos comprimidos restam e, perto do fim, até que dia duram
 - Cadastro de remédio em três passos: nome, horários e conferência; o resto é opcional
 
 **Constraints:**

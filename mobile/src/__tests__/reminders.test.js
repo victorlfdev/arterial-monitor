@@ -724,8 +724,30 @@ describe('lista de remédios', () => {
     const plan = { ...PLAN, stock: 7, stockAt: '2026-01-01T00:00:00.000Z' };
     const plenty = { ...losartana, id: 8, key: 'k8', name: 'Enalapril', plan: { ...plan, stock: 60 } };
     store.setState({ reminders: [{ ...losartana, plan: { ...plan, stock: 14 } }, { ...losartana, id: 9, key: 'k9', hour: 20 }, plenty] });
+    freeze(9);
     await open(MedicationsScreen);
-    expect(rntl.screen.getAllByText('Você tem para mais 7 dias, pelo que marcou.')).toHaveLength(1);
+    expect(rntl.screen.getAllByText(/^Dura até/).map(node => node.props.children)).toEqual(['Dura até 31/12, pelo que marcou.']);
+    expect(seen('Restam 14 comprimidos') && seen('Restam 60 comprimidos')).toBe(true);
+  });
+
+  test.each([
+    // comprimidos contados às 7h, por dose, tomou hoje?, aviso, quantos restam
+    [3, 1, false, 'Dura até 27/12, pelo que marcou.', 'Restam 3 comprimidos'],
+    [3, 1, true, 'Dura até 27/12, pelo que marcou.', 'Restam 2 comprimidos'],
+    [2, 1, true, 'Dura até 26/12, pelo que marcou.', 'Resta 1 comprimido'],
+    [1, 1, false, 'Não dá para todas as doses de amanhã, pelo que marcou.', 'Resta 1 comprimido'],
+    [1, 1, true, 'Acabou, pelo que marcou.', null],
+    [3, 2, true, 'Não há o bastante para a próxima dose.', 'Resta 1 comprimido'],
+  ])('estoque de %i, %i por dose, tomou hoje: %s', async (stock, units, taken, warning, left) => {
+    freeze(9);
+    const plan = { ...PLAN, stock, units, stockAt: new Date(2026, 11, 25, 7).toISOString() };
+    store.setState({
+      reminders: [{ ...losartana, plan }],
+      loadDoseMarks: jest.fn(async () => (taken ? [{ reminderKey: 'k7', day: '2026-12-25', status: 'taken', at: new Date(2026, 11, 25, 8).toISOString() }] : [])),
+    });
+    await open(MedicationsScreen);
+    expect(seen(warning)).toBe(true);
+    expect(rntl.screen.queryAllByText(/^Resta/).map(node => node.props.children)).toEqual(left ? [left] : []);
   });
 
   test('diz se os alarmes funcionam e resolve ali mesmo o que falta', async () => {
