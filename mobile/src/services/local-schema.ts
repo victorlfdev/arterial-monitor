@@ -262,7 +262,7 @@ export async function migrateLocalDatabase(db: LocalDatabase): Promise<void> {
     if (version < 2) await migrateToV2(db);
     if (version < 3) await migrateToV3(db);
     if (version < 4) await migrateToV4(db);
-    await migrateToV5(db);
+    if (version < 5) await migrateToV5(db);
     await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     await db.execAsync('COMMIT');
   } catch (error) {
