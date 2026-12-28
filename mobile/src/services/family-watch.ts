@@ -1,9 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { requireOptionalNativeModule } from 'expo';
-import { Platform } from 'react-native';
 import { UserError, toUserError } from '../lib/errors';
 import { overdueDoses, recentNotices } from '../lib/family-watch';
 import { getFamily, getFamilySummary } from './api';
+import { INTERVAL_MINUTES, tasks } from './background-tasks';
 import { requireSession } from './connection';
 import { getFileAccount } from './localDB';
 import { getAlertSettings, notifyNow, requirePermission } from './notifications';
@@ -11,8 +10,6 @@ import { readSession } from './session';
 
 const TASK = 'pressaoviva-familia';
 const STORAGE_KEY = '@pressaoviva_acompanhar';
-/** O mínimo; o sistema decide a hora e pode demorar mais. */
-const INTERVAL_MINUTES = 30;
 
 /** Existe só enquanto a pessoa quer os avisos neste aparelho. */
 interface Watch {
@@ -22,26 +19,14 @@ interface Watch {
   notified: string[];
 }
 
-/** Só onde os módulos existem: importá-los sem isso derrubaria a web e o Expo Go. */
-function loadTasks() {
-  if (Platform.OS === 'web' || !requireOptionalNativeModule('ExpoTaskManager') || !requireOptionalNativeModule('ExpoBackgroundTask')) return null;
-  /* eslint-disable @typescript-eslint/no-require-imports -- a tarefa precisa ser definida ao carregar este arquivo, sem espera */
-  return {
-    manager: require('expo-task-manager') as typeof import('expo-task-manager'),
-    background: require('expo-background-task') as typeof import('expo-background-task'),
-  };
-  /* eslint-enable @typescript-eslint/no-require-imports */
-}
-const tasks = loadTasks();
-
 // O sistema abre o app em segundo plano, sem telas: a tarefa precisa existir assim que o código carrega.
+const Result = tasks?.background.BackgroundTaskResult;
 tasks?.manager.defineTask(TASK, async () => {
-  const { BackgroundTaskResult } = tasks.background;
   try {
     await checkFamily();
-    return BackgroundTaskResult.Success;
+    return Result?.Success;
   } catch {
-    return BackgroundTaskResult.Failed; // Sem rede, por exemplo: tenta na próxima vez.
+    return Result?.Failed; // Sem rede, por exemplo: tenta na próxima vez.
   }
 });
 
