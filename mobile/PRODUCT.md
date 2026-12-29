@@ -60,7 +60,8 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Só entram no servidor os e-mails que quem cuida dele autorizou; uma pessoa só vê dados de outra se for convidada por ela, e só o que ela permitir
 - Sair da conta não apaga os dados dela do aparelho
 - Ligar, desligar ou mudar um lembrete de remédio vale em todos os aparelhos da conta; os de medir são de cada aparelho
-- Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app é aberto aqui, com internet
+- Com conta, o app também sincroniza fechado: a dose marcada no alarme sobe assim que houver internet, e o resto, de tempos em tempos, quando o sistema deixar
+- Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app sincroniza aqui: na hora, se for aberto com internet; fechado, pode demorar
 - Alarme em tela cheia e widget só existem no Android; no iPhone, os avisos são notificações
 - "Sem marcação" nunca é apresentado como "não tomou"
 - Os remédios "se necessário" não tocam e não são mostrados à família

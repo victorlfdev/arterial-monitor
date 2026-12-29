@@ -17,8 +17,16 @@ android {
   }
 }
 
+// O Expo entrega este pacote já compilado; só vira projeto do Gradle se for compilado do código.
+def backgroundTaskPackage = new File(["node", "--print", "require.resolve('expo-background-task/package.json')"].execute(null, rootDir).text.trim())
+def backgroundTask = findProject(':expo-background-task')
+  ?: "host.exp.exponent:expo.modules.backgroundtask:${new groovy.json.JsonSlurper().parse(backgroundTaskPackage).version}"
+
 dependencies {
   implementation 'androidx.core:core:1.17.0'
+  // Abrir o app sem telas para enviar a dose. A mesma versão do expo-background-task.
+  implementation 'androidx.work:work-runtime-ktx:2.9.1'
+  implementation backgroundTask
 
   testImplementation 'junit:junit:4.13.2'
   // O org.json do android.jar é só um esqueleto fora do aparelho.

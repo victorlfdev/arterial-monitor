@@ -63,7 +63,16 @@ internal class Central private constructor(private val context: Context) {
   fun take(keys: Set<String>) {
     val before = view().state.lastSeq
     change { state, now, _ -> Engine.take(state, keys, now) }
-    if (view().state.lastSeq != before) guard { onAction?.invoke() }
+    if (view().state.lastSeq == before) return
+    guard { onAction?.invoke() }
+    // Mesmo com o app aberto: o sistema pode congelá-lo antes de ele enviar.
+    send(now = true)
+  }
+
+  /** Antes do primeiro desbloqueio não há como abrir os dados; o BOOT_COMPLETED, que vem depois dele, tenta de novo. */
+  private fun send(now: Boolean) = guard {
+    val view = view()
+    if (view.unlocked && view.state.actions.isNotEmpty()) EnviarWorker.schedule(context, now)
   }
 
   fun snooze(keys: Set<String>) = change { state, now, _ -> Engine.snooze(state, keys, now) }
@@ -84,6 +93,7 @@ internal class Central private constructor(private val context: Context) {
     change(force, fired = { fired }) { state, now, zone ->
       Engine.tick(state, now, zone, restarted = replaced).also { fired = it.fired }.state
     }
+    send(now = false) // O que ainda estiver na fila.
   }
 
   /**

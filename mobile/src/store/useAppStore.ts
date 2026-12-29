@@ -8,6 +8,7 @@ import { countCompletedWeeks, weekProgress, WEEK_LENGTH } from '../lib/measureme
 import { periodOf } from '../lib/readingStats';
 import * as accounts from '../services/account';
 import { readRegistry } from '../services/account-files';
+import { keepSyncing } from '../services/background-sync';
 import { importBackup } from '../services/backup';
 import { exclusively, usingData } from '../services/data-gate';
 import { exportReading, removeFromHealth } from '../services/health';
@@ -389,7 +390,10 @@ const useAppStore = create<AppStore>((set, get) => {
     } finally {
       resumeSync();
       // Os avisos de remédio foram cancelados antes da troca.
-      if (await loadLocal()) alertsInBackground(true);
+      if (await loadLocal()) {
+        alertsInBackground(true);
+        void keepSyncing(!!get().account);
+      }
       syncInBackground();
     }
   }
@@ -432,6 +436,7 @@ const useAppStore = create<AppStore>((set, get) => {
       await usingData(accounts.recoverSession).catch(() => {});
       if (!await loadLocal()) return;
       alertsInBackground(true);
+      void keepSyncing(!!get().account);
       syncInBackground();
     },
 
