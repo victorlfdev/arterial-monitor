@@ -3,6 +3,7 @@ package com.pressaoarterial.alarme
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import com.pressaoarterial.alarme.core.Engine
+import com.pressaoarterial.alarme.core.Line
 import com.pressaoarterial.alarme.core.Occurrence
 import com.pressaoarterial.alarme.core.Plan
 import com.pressaoarterial.alarme.core.State
@@ -28,6 +30,10 @@ internal class Central private constructor(private val context: Context) {
   private val main = Handler(Looper.getMainLooper())
   private val observers = mutableSetOf<() -> Unit>()
 
+  private val volume = AlarmVolume(context)
+  private val speaker = Speaker(context, volume)
+  private val clips = VoiceClips(context, { store.unlocked }) { observers.toList().forEach { guard(it) } }
+
   private var serviceStartedAt = 0L
 
   /** O serviço não pôde tocar: quem faz o som é a notificação. */
@@ -38,20 +44,30 @@ internal class Central private constructor(private val context: Context) {
   data class View(val state: State, val names: Map<String, Private>, val unlocked: Boolean) {
     val snoozeMinutes get() = state.plan?.snoozeMinutes ?: 10
     val hideNames get() = state.plan?.hideNames ?: false
+    val voice get() = state.plan?.voice ?: false
+
+    /** Agora, na tela e na voz, os nomes não aparecem. */
+    fun hidden(context: Context) = !unlocked || (hideNames && context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
   }
 
   fun view(): View = synchronized(this) { View(store.load(), store.names(), store.unlocked) }
 
   // Entradas do JS
 
-  fun setPlan(plan: Plan, names: Map<String, Private>) = change(durable = true) { state, now, zone ->
-    store.saveNames(names)
-    Engine.setPlan(state, plan, now, zone)
+  fun setPlan(plan: Plan, names: Map<String, Private>) {
+    change(durable = true) { state, now, zone ->
+      store.saveNames(names)
+      Engine.setPlan(state, plan, now, zone)
+    }
+    prepareVoice()
   }
 
-  fun clearPlan() = change(durable = true) { state, _, _ ->
-    store.saveNames(emptyMap())
-    Engine.clear(state)
+  fun clearPlan() {
+    change(durable = true) { state, _, _ ->
+      store.saveNames(emptyMap())
+      Engine.clear(state)
+    }
+    prepareVoice()
   }
 
   fun ringTest(seconds: Int) = change { state, now, zone -> Engine.ringTest(state, seconds, now, zone) }
@@ -61,10 +77,13 @@ internal class Central private constructor(private val context: Context) {
   // Respostas
 
   fun take(keys: Set<String>) {
-    val before = view().state.lastSeq
+    val shown = view()
+    val before = shown.state.lastSeq
     change { state, now, _ -> Engine.take(state, keys, now) }
     if (view().state.lastSeq == before) return
     guard { onAction?.invoke() }
+    // Depois de o toque parar, senão ele calaria a confirmação.
+    if (shown.voice) onMain { say(Labels(context, shown, shown.hidden(context)).confirmation(shown.state.live.filter { it.key in keys })) }
     // Mesmo com o app aberto: o sistema pode congelá-lo antes de ele enviar.
     send(now = true)
   }
@@ -79,6 +98,40 @@ internal class Central private constructor(private val context: Context) {
   fun silence(keys: Set<String>) = change { state, now, _ -> Engine.silence(state, keys, now) }
   fun open(keys: Set<String>) = change { state, now, _ -> Engine.open(state, keys, now) }
   fun dismiss(keys: Set<String>) = change { state, now, _ -> Engine.dismiss(state, keys, now) }
+
+  // Voz
+
+  /** Grava antes as falas do plano. Sem voz no aparelho, tudo segue como antes, só com o som. */
+  private fun prepareVoice() = onMain { clips.prepare(view().let { Labels(context, it, false).allSpeech() }) }
+
+  fun ringer(): Ringer {
+    prepareVoice() // O que faltou ainda pode ficar pronto antes da primeira fala.
+    return Ringer(context, volume, speaker, ::announce, ::useReserve)
+  }
+
+  private fun announce() {
+    val view = view()
+    if (view.voice) say(speech(view, view.state.ringing))
+  }
+
+  /** "Ouvir", na tela do alarme: vale mesmo com a voz automática desligada. */
+  fun listen(items: List<Occurrence>) = say(speech(view(), items))
+
+  /** Só quando diz tudo: um remédio sem fala gravada passaria despercebido. */
+  fun canListen(items: List<Occurrence>): Boolean = speech(view(), items).all { clips.file(it) != null }
+
+  fun checkVoice(result: (Boolean) -> Unit) = onMain {
+    clips.check(result)
+    prepareVoice() // A pessoa pode ter acabado de instalar a voz.
+  }
+
+  private fun speech(view: View, items: List<Occurrence>) = Labels(context, view, view.hidden(context)).speech(items)
+
+  private fun say(lines: List<Line>) {
+    val files = lines.map { clips.file(it) }
+    // Dizer só parte dos nomes faria a pessoa esquecer os outros: fica só a primeira frase.
+    speaker.play(if (null in files) listOfNotNull(files.firstOrNull()) else files.filterNotNull())
+  }
 
   // Tempo
 

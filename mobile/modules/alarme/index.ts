@@ -30,6 +30,8 @@ export interface AlarmPlan {
   entries: AlarmEntry[];
   hideNames: boolean;
   snoozeMinutes: number;
+  /** O alarme fala o que está tocando. */
+  voice: boolean;
 }
 
 export interface AlarmAction {
@@ -72,6 +74,9 @@ export declare class AlarmModule extends NativeModule<AlarmEvents> {
   requestBatteryExemption(): Promise<void>;
   /** Alarme de verdade daqui a alguns segundos (1 a 600). Não gera ação. */
   ringTest(seconds: number): Promise<void>;
+  /** O aparelho tem voz em português que funciona sem internet? Se tiver, grava as falas que faltam. */
+  checkVoice(): Promise<boolean>;
+  openVoiceSettings(): Promise<void>;
   /** Esconde a tela do app na lista de recentes. Só no Android 13 ou mais novo; vale até o app fechar. */
   setRecentsHidden(hidden: boolean): Promise<void>;
 }

@@ -29,6 +29,7 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - **Nunca dentro de `src/app`**: o Expo Router trataria o arquivo como rota. Testes de tela vão em `src/__tests__`.
 - Os de dados usam SQLite real em memória (`src/services/__tests__/support`).
 - Antes de entregar: `npm test`, `npm run typecheck`, `npm run lint`. O CI não roda os testes Kotlin: se mudou `modules/`, rode também `./gradlew :alarme:testReleaseUnitTest :visor:testReleaseUnitTest` em `android/`. Precisa do JDK 17 e do Android SDK; se a pasta não existir, crie-a com `npx expo prebuild --platform android`.
+- Teste de uso em um aparelho: `scripts/device.py`, e como fazê-lo depressa em `README.md`, "Testar em um aparelho". Só no app de teste, e só quando a pessoa pedir.
 
 ## Dados
 
@@ -50,7 +51,8 @@ Todo o código do app é TypeScript, sem `any` gratuito. Arquivos novos em `keba
 - **Corrigir dose**: `markDose` aceita hoje e os 7 dias anteriores. A tela mostra o dia e a hora que vai gravar e os passa em `at`; `resolveTaken()` escolhe o dia da hora digitada (a das 23h tomada à 0h10 é do dia seguinte).
 - **Avisos**: um só caminho, `updateAlerts()` em `src/services/notifications.ts`, chamado pelo store depois de qualquer mudança. `src/lib/alarm-plan.ts` monta o plano inteiro; no Android ele vai para o módulo nativo (`setPlan`), e sem o módulo vira `expo-notifications`. Repetir o mesmo plano não faz nada. O sync nunca pede permissão; sem ela, mostre `BlockedNotice`.
 - **Alarme nativo** (`modules/alarme`): `Central` é o dono do estado: grava, rearma o AlarmManager e só depois mostra. Só um disparo do AlarmManager faz tocar, nunca `setPlan`. As doses marcadas na tela do alarme ficam em uma fila durável, com a conta dona; `takeDoses` grava no banco e só então as apaga da fila. Sem registrar nomes de remédio em log.
-- **Ajustes dos avisos** (horários de medir, adiar, esconder nomes) e o bloqueio do app são do aparelho, no AsyncStorage, não da conta.
+- **Voz do alarme**: `VoiceClips` grava as falas em arquivo quando o plano chega, só com voz que não usa a internet; `Speaker` as toca, e `Ringer` cala o som enquanto isso. É um extra: nenhuma falha dela pode impedir o toque. Falas com nome de remédio ficam no armazenamento protegido pela senha e somem com o plano.
+- **Ajustes dos avisos** (horários de medir, adiar, esconder nomes, voz) e o bloqueio do app são do aparelho, no AsyncStorage, não da conta.
 - Marcar dose ou pausa grava o estado que a pessoa escolheu na tela, nunca o inverso do que estiver no banco.
 - `client_id` identifica a medição em todos os aparelhos; `id` é só local. `database_id` identifica o banco do servidor: se mudar, os vínculos são refeitos sem apagar dados, e o app reenvia o que há no arquivo da conta.
 - `sync_error` guarda o motivo da recusa; a pessoa corrige em Ajustes, Mais opções, Conta.

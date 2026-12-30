@@ -29,6 +29,7 @@ object Codec {
           owner = plan.getString("owner"),
           hideNames = plan.getBoolean("hideNames"),
           snoozeMinutes = plan.getInt("snooze"),
+          voice = plan.optBoolean("voice"), // Falta no estado gravado por versões sem voz.
           entries = list(plan, "entries") {
             Entry(
               id = it.getString("id"), kind = Kind.valueOf(it.getString("kind")),
@@ -68,6 +69,7 @@ object Codec {
     .put("owner", plan.owner)
     .put("hideNames", plan.hideNames)
     .put("snooze", plan.snoozeMinutes)
+    .put("voice", plan.voice)
     .put("entries", array(plan.entries) { entry ->
       JSONObject()
         .put("id", entry.id).put("kind", entry.kind.name).put("hour", entry.hour).put("minute", entry.minute)

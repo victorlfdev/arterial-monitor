@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, View } from "react-native";
 import { AlarmCheck } from "@/components/settings/alarm-check";
 import { Screen } from "@/components/settings/screen";
 import { useAlertChanges } from "@/components/settings/use-alert-changes";
+import { VoiceSection } from "@/components/settings/voice-section";
 import { canNotify } from "@/components/settings/use-reminder-state";
 import { Chip } from "@/components/ui/chip";
 import { Section } from "@/components/ui/section";
@@ -45,10 +46,12 @@ export default function AlertsScreen() {
             </Section>
           )}
 
+          {alarm && <VoiceSection value={settings.voice} disabled={disabled} onChange={voice => { void change({ voice }); }} />}
+
           <Section title="Privacidade">
             <SwitchRow
               label="Esconder o nome do remédio"
-              description={alarm ? "Nas notificações e com a tela bloqueada, aparece só “Remédio”." : "A notificação não mostra o nome nem a dose."}
+              description={alarm ? "Nas notificações e com a tela bloqueada, aparece só “Remédio”, e a voz não diz o nome." : "A notificação não mostra o nome nem a dose."}
               value={settings.hideNames}
               disabled={disabled}
               onValueChange={hideNames => { void change({ hideNames }); }}

@@ -20,7 +20,7 @@ const SETTINGS_KEY = '@pressaoviva_avisos';
 
 const DEFAULT_SETTINGS: AlertSettings = {
   morning: { enabled: false, hour: 8, minute: 0 }, evening: { enabled: false, hour: 20, minute: 0 },
-  measurementAlarm: false, hideNames: false, snoozeMinutes: 10,
+  measurementAlarm: false, hideNames: false, voice: false, snoozeMinutes: 10,
 };
 export const SNOOZE_OPTIONS = [5, 10, 15, 30] as const;
 
@@ -154,6 +154,7 @@ function cleanSettings(value: Partial<AlertSettings>): AlertSettings {
     evening: isAlert(value.evening) ? value.evening : DEFAULT_SETTINGS.evening,
     measurementAlarm: value.measurementAlarm === true,
     hideNames: value.hideNames === true,
+    voice: value.voice === true,
     snoozeMinutes: (SNOOZE_OPTIONS as readonly unknown[]).includes(value.snoozeMinutes) ? value.snoozeMinutes! : DEFAULT_SETTINGS.snoozeMinutes,
   };
 }
@@ -425,6 +426,20 @@ export async function openExactAlarmSettings(): Promise<void> {
 /** Pede para a economia de bateria não atrasar os avisos. */
 export async function requestBatteryExemption(): Promise<void> {
   await (alarm ? alarm.requestBatteryExemption() : openAppSettings());
+}
+
+/** O aparelho tem voz em português que funciona sem internet? */
+export async function hasVoice(): Promise<boolean> {
+  try {
+    return !!alarm && await alarm.checkVoice();
+  } catch {
+    return false;
+  }
+}
+
+/** Tela do sistema para instalar ou escolher a voz. */
+export async function openVoiceSettings(): Promise<void> {
+  await (alarm ? alarm.openVoiceSettings() : openAppSettings());
 }
 
 const TEST_ALARM_SECONDS = 5;

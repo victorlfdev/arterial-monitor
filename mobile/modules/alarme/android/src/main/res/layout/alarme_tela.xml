@@ -26,7 +26,7 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:textColor="@color/alarme_label"
-        android:textSize="56sp"
+        android:textSize="32sp"
         android:textStyle="bold" />
 
       <TextView
@@ -35,7 +35,7 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:textColor="@color/alarme_label"
-        android:textSize="26sp"
+        android:textSize="22sp"
         android:textStyle="bold" />
 
       <TextView
@@ -60,6 +60,12 @@
         android:layout_marginTop="12dp"
         android:layout_marginBottom="8dp"
         android:orientation="vertical" />
+
+      <Button
+        android:id="@+id/alarme_ouvir"
+        style="@style/AlarmeBotao"
+        android:contentDescription="@string/alarme_ouvir_sobre"
+        android:text="@string/alarme_ouvir" />
 
       <Button
         android:id="@+id/alarme_tomei_todos"

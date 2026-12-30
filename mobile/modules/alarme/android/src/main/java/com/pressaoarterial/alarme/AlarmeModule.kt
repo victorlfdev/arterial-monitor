@@ -9,6 +9,7 @@ import android.provider.Settings
 import com.pressaoarterial.alarme.core.Entry
 import com.pressaoarterial.alarme.core.Kind
 import com.pressaoarterial.alarme.core.Plan
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -40,6 +41,7 @@ class AlarmPlanRecord : Record {
   @Field @Required val entries: List<AlarmEntryRecord> = emptyList()
   @Field @Required val hideNames: Boolean = false
   @Field @Required val snoozeMinutes: Int = 0
+  @Field val voice: Boolean = false
 }
 
 private class InvalidPlanException(field: String) : CodedException("Plano de avisos inválido: $field")
@@ -77,6 +79,9 @@ class AlarmeModule : Module() {
     AsyncFunction("remindAgain") { ids: List<String>, day: String -> central.remind(ids.toSet(), day(day, "day")) }
     AsyncFunction("getStatus") { central.status() }
     AsyncFunction("ringTest") { seconds: Double -> central.ringTest(seconds.toInt()) }
+
+    AsyncFunction("checkVoice") { promise: Promise -> central.checkVoice { promise.resolve(it) } }
+    AsyncFunction("openVoiceSettings") { openSettings(Intent("com.android.settings.TTS_SETTINGS")) }
 
     // Não é do alarme, mas é o único módulo nativo do app. Antes do Android 13 não existe.
     AsyncFunction("setRecentsHidden") { hidden: Boolean ->
@@ -126,7 +131,7 @@ class AlarmeModule : Module() {
   private fun read(plan: AlarmPlanRecord): Plan {
     if (plan.snoozeMinutes !in 1..60) throw InvalidPlanException("snoozeMinutes")
     if (plan.entries.distinctBy { it.id }.size != plan.entries.size) throw InvalidPlanException("id")
-    return Plan(plan.owner, plan.entries.map(::read), plan.hideNames, plan.snoozeMinutes)
+    return Plan(plan.owner, plan.entries.map(::read), plan.hideNames, plan.snoozeMinutes, plan.voice)
   }
 
   private fun read(entry: AlarmEntryRecord): Entry {
