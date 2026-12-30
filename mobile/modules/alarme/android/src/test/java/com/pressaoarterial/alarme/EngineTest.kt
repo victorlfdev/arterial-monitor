@@ -6,7 +6,9 @@ import com.pressaoarterial.alarme.core.Entry
 import com.pressaoarterial.alarme.core.Kind
 import com.pressaoarterial.alarme.core.Phase
 import com.pressaoarterial.alarme.core.Plan
+import com.pressaoarterial.alarme.core.Line
 import com.pressaoarterial.alarme.core.Schedule
+import com.pressaoarterial.alarme.core.Speech
 import com.pressaoarterial.alarme.core.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -439,6 +441,21 @@ class EngineTest {
     assertEquals(state, Codec.decode(Codec.encode(state)))
     assertEquals(State(), Codec.decode(Codec.encode(State())))
     assertFalse(Codec.encode(state).contains("title"))
+  }
+
+  @Test fun `a voz sobrevive a gravacao e fica desligada no estado de versoes sem ela`() {
+    val state = Engine.setPlan(State(), plan(entry()).copy(voice = true), at("2026-03-02T07:00"), zone)
+    val text = Codec.encode(state)
+    assertTrue(Codec.decode(text).plan!!.voice)
+    assertFalse(Codec.decode(text.replace("\"voice\":true,", "").replace(",\"voice\":true", "")).plan!!.voice)
+  }
+
+  @Test fun `a fala diz nome e dose, sem repetir o remedio nem revelar nomes escondidos`() {
+    val losartana = Speech.medication(" Losartana ", "50 mg.")
+    assertEquals(Line("Losartana, 50 mg.", private = true), losartana)
+    assertEquals("Anlodipino.", Speech.medication("Anlodipino", " ").text)
+    assertEquals(listOf(Line("Hora."), losartana), Speech.announce("Hora.", listOf(losartana, losartana), hide = false))
+    assertEquals(listOf(Line("Hora.")), Speech.announce("Hora.", listOf(losartana), hide = true))
   }
 
   @Test fun `estado gravado por versao sem ciclo continua tocando`() {

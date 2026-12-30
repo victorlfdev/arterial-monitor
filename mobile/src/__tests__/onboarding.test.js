@@ -78,7 +78,7 @@ beforeEach(() => {
     return { remove: () => { backHandlers = backHandlers.filter(item => item !== handler); } };
   });
   isGoogleSignInSupported.mockReturnValue(true);
-  let settings = { morning: at(false, 8), evening: at(false, 20), measurementAlarm: false, hideNames: false, snoozeMinutes: 10 };
+  let settings = { morning: at(false, 8), evening: at(false, 20), measurementAlarm: false, hideNames: false, voice: false, snoozeMinutes: 10 };
   notifications.getAlertSettings.mockImplementation(async () => settings);
   notifications.saveAlertSettings.mockImplementation(async change => (settings = { ...settings, ...change }));
   notifications.getReminderState.mockResolvedValue({ morning: false, evening: false, permission: true });

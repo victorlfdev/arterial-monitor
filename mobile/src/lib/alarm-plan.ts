@@ -13,6 +13,8 @@ export interface AlertSettings {
   measurementAlarm: boolean;
   /** Mostra "Remédio" no lugar do nome */
   hideNames: boolean;
+  /** O alarme fala o nome e a dose do remédio */
+  voice: boolean;
   /** 5, 10, 15 ou 30 */
   snoozeMinutes: number;
 }
@@ -44,7 +46,7 @@ export interface PlannedAlert {
   openUrl: string;
 }
 
-export interface PlannedAlerts { owner: string; entries: PlannedAlert[]; hideNames: boolean; snoozeMinutes: number }
+export interface PlannedAlerts { owner: string; entries: PlannedAlert[]; hideNames: boolean; snoozeMinutes: number; voice: boolean }
 
 export const MEASUREMENT_TITLE = 'Hora de medir a pressão';
 export const MEASUREMENT_DETAIL = 'Sente-se e descanse 5 minutos antes.';
@@ -86,6 +88,6 @@ export function planAlerts(data: AlertData, settings: AlertSettings, link: (path
   }));
   return {
     owner: data.owner, entries: [...medications, ...measurements].sort((a, b) => (a.id < b.id ? -1 : 1)),
-    hideNames: settings.hideNames, snoozeMinutes: settings.snoozeMinutes,
+    hideNames: settings.hideNames, snoozeMinutes: settings.snoozeMinutes, voice: settings.voice,
   };
 }

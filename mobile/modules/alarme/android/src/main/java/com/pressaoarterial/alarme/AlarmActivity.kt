@@ -11,6 +11,7 @@ import android.graphics.Insets
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -101,8 +102,7 @@ class AlarmActivity : Activity() {
 
   private fun render(view: Central.View, items: List<Occurrence>) {
     val ringing = items.any { it.phase == Phase.RINGING }
-    val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    val hidden = !view.unlocked || (view.hideNames && locked)
+    val hidden = view.hidden(this)
     val labels = Labels(this, view, hidden)
     val medications = items.filter { it.kind == Kind.MEDICATION && !it.test }
     val keys = items.keys
@@ -124,6 +124,8 @@ class AlarmActivity : Activity() {
     }
 
     rows(items, labels, hidden, medications.size)
+    // Sem os nomes, ouvir não diria nada que a tela já não mostre: primeiro, desbloquear.
+    button(R.id.alarme_ouvir, !(hidden && medications.isNotEmpty()) && central.canListen(items)) { central.listen(items) }
     button(R.id.alarme_tomei_todos, medications.size > 1) { central.take(medications.keys) }
     button(R.id.alarme_lembrar, items.any { !it.test }, labels.snooze()) { central.snooze(keys) }
     button(R.id.alarme_parar, ringing) { central.silence(keys) }
@@ -145,7 +147,12 @@ class AlarmActivity : Activity() {
       val isMedication = item.kind == Kind.MEDICATION && !item.test
       if (isMedication) number++
       val name = if (isMedication && hidden && medications > 1) getString(R.string.alarme_remedio_numero, number) else base
-      row.findViewById<TextView>(R.id.alarme_nome).text = name
+      row.findViewById<TextView>(R.id.alarme_nome).apply {
+        text = name
+        // Com vários, letra menor: os botões precisam ficar perto.
+        if (items.size > 1) setTextSize(TypedValue.COMPLEX_UNIT_SP, NAME_IN_LIST_SP)
+        fitWords()
+      }
       row.findViewById<TextView>(R.id.alarme_detalhe).show(labels.detail(item))
       row.findViewById<TextView>(R.id.alarme_previsto).text = getString(R.string.alarme_previsto, labels.clock(item.minuteOfDay))
       row.findViewById<Button>(R.id.alarme_acao).apply {
@@ -161,6 +168,13 @@ class AlarmActivity : Activity() {
       }
       list.addView(row)
     }
+  }
+
+  /** Encolhe só o bastante para nenhuma palavra ser cortada ao meio: um nome partido se lê errado. */
+  private fun TextView.fitWords() {
+    val room = resources.displayMetrics.widthPixels - resources.getDimensionPixelSize(R.dimen.alarme_margens)
+    val longest = text.split(' ', '-').maxOf { paint.measureText(it) }
+    if (longest > room) setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * room / longest * 0.98f)
   }
 
   private fun measure(item: Occurrence) {
@@ -211,5 +225,6 @@ class AlarmActivity : Activity() {
 
   private companion object {
     const val SHOWN = "shown"
+    const val NAME_IN_LIST_SP = 28f
   }
 }

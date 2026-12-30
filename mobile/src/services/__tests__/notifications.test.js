@@ -17,7 +17,7 @@ function createAlarm() {
     ackActions: jest.fn(async upTo => { alarm.actions = alarm.actions.filter(({ seq }) => seq > upTo); }),
     getStatus: jest.fn(async () => ({ exact: true, fullScreen: false, notifications: true, batteryFree: false })),
     ringTest: jest.fn(async () => {}), remindAgain: jest.fn(async () => {}),
-    openFullScreenSettings: jest.fn(async () => {}),
+    openFullScreenSettings: jest.fn(async () => {}), checkVoice: jest.fn(async () => true),
     addListener: jest.fn((_, listener) => { alarm.listener = listener; }),
   };
   return alarm;
@@ -167,6 +167,13 @@ describe('com o módulo de alarme', () => {
     native.getPermissionsAsync.mockResolvedValue({ granted: true });
     await alerts.saveAlertSettings({ morning: { enabled: true, hour: 7, minute: 30 }, measurementAlarm: true });
     expect(alarm.plans.at(-1)).toMatchObject({ hideNames: true, entries: [{ id: 'measure-morning', hour: 7, minute: 30, mode: 'alarm' }] });
+    // Quem atualiza o app tem ajustes sem a voz: ela começa desligada.
+    expect(alarm.plans.at(-1).voice).toBe(false);
+    await alerts.saveAlertSettings({ voice: true });
+    expect(alarm.plans.at(-1).voice).toBe(true);
+    expect(await alerts.hasVoice()).toBe(true);
+    alarm.checkVoice.mockRejectedValueOnce(new Error('nativo'));
+    expect(await alerts.hasVoice()).toBe(false);
     alarm.failPlan = true;
     await expect(alerts.saveAlertSettings({ snoozeMinutes: 30 })).rejects.toThrow('Não foi possível mudar os avisos');
     expect(JSON.parse(storage.get(SETTINGS)).snoozeMinutes).toBe(10);

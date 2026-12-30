@@ -12,7 +12,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:textColor="@color/alarme_label"
-    android:textSize="22sp"
+    android:textSize="38sp"
     android:textStyle="bold" />
 
   <TextView
@@ -20,14 +20,14 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:textColor="@color/alarme_label"
-    android:textSize="18sp" />
+    android:textSize="26sp" />
 
   <TextView
     android:id="@+id/alarme_previsto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:textColor="@color/alarme_secondary_label"
-    android:textSize="16sp" />
+    android:textSize="18sp" />
 
   <Button
     android:id="@+id/alarme_acao"

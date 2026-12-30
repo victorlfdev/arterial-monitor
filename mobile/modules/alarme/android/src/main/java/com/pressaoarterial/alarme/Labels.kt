@@ -4,6 +4,8 @@ import android.content.Context
 import com.pressaoarterial.alarme.core.Kind
 import com.pressaoarterial.alarme.core.Occurrence
 import com.pressaoarterial.alarme.core.Schedule
+import com.pressaoarterial.alarme.core.Line
+import com.pressaoarterial.alarme.core.Speech
 import java.time.ZoneId
 import java.util.Locale
 
@@ -53,6 +55,28 @@ internal class Labels(private val context: Context, private val view: Central.Vi
       else -> R.string.alarme_hora_remedios
     })
   }
+
+  /** O mesmo que a tela mostra, em falas. */
+  fun speech(items: List<Occurrence>): List<Line> =
+    if (items.all { it.test }) listOf(testLine()) else Speech.announce(heading(items) + ".", medicationLines(items), hide)
+
+  fun confirmation(items: List<Occurrence>): List<Line> =
+    Speech.announce(res.getString(R.string.alarme_voz_marcado), medicationLines(items), hide)
+
+  /** Tudo o que o alarme pode precisar dizer com este plano. */
+  fun allSpeech(): Set<Line> {
+    val headings = listOf(R.string.alarme_hora_remedio, R.string.alarme_hora_remedios, R.string.alarme_hora_medir, R.string.alarme_hora_ambos)
+      .map { Line(res.getString(it) + ".") }
+    val medications = view.state.plan?.entries.orEmpty().filter { it.alarm && it.kind == Kind.MEDICATION }
+      .mapNotNull { entry -> view.names[entry.id]?.let { Speech.medication(it.title, it.detail) } }
+    return (headings + testLine() + Line(res.getString(R.string.alarme_voz_marcado)) + medications).toSet()
+  }
+
+  private fun testLine() = Line("${res.getString(R.string.alarme_teste)}. ${res.getString(R.string.alarme_teste_detalhe)}")
+
+  private fun medicationLines(items: List<Occurrence>) = items.filter { it.kind == Kind.MEDICATION && !it.test }
+    .sortedBy { it.minuteOfDay }
+    .mapNotNull { item -> view.names[item.id]?.let { Speech.medication(it.title, it.detail) } }
 
   fun unmarked(items: List<Occurrence>): String =
     if (items.first().kind == Kind.MEASUREMENT) res.getString(R.string.alarme_medicao_nao_registrada)

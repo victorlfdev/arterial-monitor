@@ -28,7 +28,9 @@ data class Plan(
   val owner: String,
   val entries: List<Entry>,
   val hideNames: Boolean,
-  val snoozeMinutes: Int
+  val snoozeMinutes: Int,
+  /** O alarme fala o que está tocando. */
+  val voice: Boolean = false
 )
 
 enum class Phase {

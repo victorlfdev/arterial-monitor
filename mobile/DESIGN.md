@@ -80,7 +80,7 @@ Em `src/components/ui`, salvo o gráfico. Todo alvo de toque tem 48 ou mais.
 
 ### Telas fora do app
 
-A tela do alarme e o widget são nativos (`mobile/modules/alarme`), com as mesmas cores em `res/values/alarme_colors.xml` e na versão `values-night`. Mudou um token usado lá, mude os dois. No alarme, "Tomei" é o único botão de destaque e "Parar o som" fica fixo no rodapé, fora da rolagem.
+A tela do alarme e o widget são nativos (`mobile/modules/alarme`), com as mesmas cores em `res/values/alarme_colors.xml` e na versão `values-night`. Mudou um token usado lá, mude os dois. No alarme, o nome do remédio é o maior texto da tela e encolhe só para nenhuma palavra ser cortada; "Tomei" é o único botão de destaque e "Parar o som" fica fixo no rodapé, fora da rolagem.
 
 ### Primeira abertura
 

@@ -37,6 +37,7 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Histórico, gráfico e relatório em PDF
 - Primeira abertura guiada: entrar ou usar sem conta, nome, nascimento, sexo, gravidez (só se fizer sentido), objetivo, lembretes e como medir
 - Lembretes de medição e de remédios. No Android, o remédio toca como alarme em tela cheia, mesmo com o aparelho bloqueado, com "Tomei", "Lembrar em 10 min" e "Parar o som"; a medição avisa por notificação, ou alarme se a pessoa quiser
+- Voz no alarme, opcional e desligada de início: diz o remédio e a dose e confirma o "Tomei". "Ouvir", na tela do alarme, repete quando a pessoa pedir
 - Remédio com dose em texto livre, horários escolhidos ou de tantas em tantas horas, dias da semana ou a cada N dias, duração ou último dia, e um estoque para todos os horários; dose tomada, pulada com motivo ou sem marcação
 - Correção das doses de hoje e dos 7 dias anteriores, com a hora em que a pessoa tomou
 - Remédios "se necessário", sem horário: marcar que tomou, ver a última vez e, se a pessoa anotou o intervalo da receita, uma confirmação antes dele. Vão no relatório
@@ -62,7 +63,8 @@ Medições em casa que viram um relatório útil para o médico, seguindo a Dire
 - Ligar, desligar ou mudar um lembrete de remédio vale em todos os aparelhos da conta; os de medir são de cada aparelho
 - Com conta, o app também sincroniza fechado: a dose marcada no alarme sobe assim que houver internet, e o resto, de tempos em tempos, quando o sistema deixar
 - Um lembrete mudado em outro aparelho só muda o aviso deste depois que o app sincroniza aqui: na hora, se for aberto com internet; fechado, pode demorar
-- Alarme em tela cheia e widget só existem no Android; no iPhone, os avisos são notificações
+- A voz do alarme depende de o aparelho ter uma em português que funcione sem internet; sem ela, o alarme toca só com o som
+- Alarme em tela cheia, voz e widget só existem no Android; no iPhone, os avisos são notificações
 - "Sem marcação" nunca é apresentado como "não tomou"
 - Os remédios "se necessário" não tocam e não são mostrados à família
 - O intervalo de um remédio "se necessário" é o que a pessoa anotou: o app mostra os fatos, não aconselha nem impede

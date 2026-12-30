@@ -28,5 +28,7 @@
   <style name="AlarmeBotao.Principal">
     <item name="android:background">@drawable/alarme_botao_principal</item>
     <item name="android:textColor">@color/alarme_on_accent</item>
+    <item name="android:minHeight">72dp</item>
+    <item name="android:textSize">24sp</item>
   </style>
 </resources>

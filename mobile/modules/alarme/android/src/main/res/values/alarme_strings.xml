@@ -25,6 +25,9 @@
   <string name="alarme_parar_som">Parar o som</string>
   <string name="alarme_nao_tocar">Não tocar de novo</string>
   <string name="alarme_nao_lembrar">Não lembrar de novo</string>
+  <string name="alarme_ouvir">Ouvir</string>
+  <string name="alarme_ouvir_sobre">Ouvir o que está nesta tela</string>
+  <string name="alarme_voz_marcado">Marcado como tomado.</string>
   <string name="alarme_fechar">Fechar</string>
   <string name="alarme_desbloquear">Desbloquear para ver os nomes</string>
 

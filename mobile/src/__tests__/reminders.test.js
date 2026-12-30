@@ -14,7 +14,7 @@ jest.mock('@/components/ui/snackbar', () => ({ showToast: jest.fn() }));
 jest.mock('@/services/notifications', () => ({
   SNOOZE_OPTIONS: [5, 10, 15, 30], isAlarmSupported: jest.fn(), getReminderState: jest.fn(), getAlertSettings: jest.fn(), saveAlertSettings: jest.fn(),
   askPermission: jest.fn(), openFullScreenSettings: jest.fn(async () => {}), openExactAlarmSettings: jest.fn(async () => {}),
-  requirePermission: jest.fn(async () => {}), requestBatteryExemption: jest.fn(async () => {}), testAlarm: jest.fn(async () => {}), remindAgain: jest.fn(),
+  requirePermission: jest.fn(async () => {}), requestBatteryExemption: jest.fn(async () => {}), testAlarm: jest.fn(async () => {}), hasVoice: jest.fn(async () => true), openVoiceSettings: jest.fn(async () => {}), remindAgain: jest.fn(),
 }));
 jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: require('zustand').create(() => ({})) }));
 
@@ -40,7 +40,7 @@ const ReminderScreen = require('../app/(remedios)/remedio').default;
 const PLAN = { dose: null, weekdays: 127, since: null, endsOn: null, alarm: true, stock: null, stockAt: null, units: 1, everyDays: null, cycleStart: null };
 const losartana = { id: 7, key: 'k7', name: 'Losartana', hour: 8, minute: 0, enabled: true, plan: PLAN };
 const FREE = { morning: false, evening: false, permission: true, fullScreen: true, exact: true, batteryFree: true };
-const SETTINGS = { morning: { enabled: false, hour: 8, minute: 0 }, evening: { enabled: true, hour: 20, minute: 0 }, measurementAlarm: false, hideNames: false, snoozeMinutes: 10 };
+const SETTINGS = { morning: { enabled: false, hour: 8, minute: 0 }, evening: { enabled: true, hour: 20, minute: 0 }, measurementAlarm: false, hideNames: false, voice: false, snoozeMinutes: 10 };
 const doseOf = (reminder, extra) => ({ ...reminder, takenAt: null, skippedAt: null, skipReason: null, left: null, ...extra });
 const today = () => dayKey(new Date());
 /** O mesmo remédio em vários horários: ids 7, 8, 9… e keys k7, k8, k9… */
@@ -855,6 +855,18 @@ describe('Alarmes e avisos', () => {
     expect(notifications.saveAlertSettings.mock.calls).toEqual([[{ measurementAlarm: true }], [{ snoozeMinutes: 15 }], [{ hideNames: true }]]);
   });
 
+  test('voz do alarme: liga, e diz quando o aparelho não tem uma que sirva', async () => {
+    await open(AlertsScreen);
+    await tap('switch', 'Falar o nome do remédio');
+    expect(notifications.saveAlertSettings).toHaveBeenLastCalledWith({ voice: true });
+    expect(missing('button', 'Abrir ajustes de voz')).toBe(true);
+    notifications.hasVoice.mockResolvedValueOnce(false);
+    await open(AlertsScreen);
+    expect(seen(/^Este aparelho não tem uma voz em português/)).toBe(true);
+    await press('Abrir ajustes de voz');
+    expect(notifications.openVoiceSettings).toHaveBeenCalled();
+  });
+
   test('a falha fica dita e nada muda na tela', async () => {
     notifications.saveAlertSettings.mockRejectedValue(new Error('Ative as notificações.'));
     await open(TimesScreen);
@@ -868,6 +880,7 @@ describe('Alarmes e avisos', () => {
     await open(AlertsScreen);
     expect(seen(/^No iPhone, o PressãoViva não tem alarme em tela cheia\./)).toBe(true);
     expect(missing('radio', '15 min')).toBe(true);
+    expect(missing('switch', 'Falar o nome do remédio')).toBe(true);
     expect(by('button', 'Ouvir um teste')).toBeTruthy();
     await open(TimesScreen);
     expect(missing('switch', 'Medição com alarme em tela cheia')).toBe(true);

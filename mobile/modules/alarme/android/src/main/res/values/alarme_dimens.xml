@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Os dois lados: 20dp da tela (alarme_tela.xml) e 16dp do cartão (alarme_linha.xml). -->
+  <dimen name="alarme_margens">72dp</dimen>
+</resources>

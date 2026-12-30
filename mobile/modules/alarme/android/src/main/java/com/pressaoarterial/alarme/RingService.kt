@@ -55,7 +55,7 @@ class RingService : Service() {
       wakeLock = wakeLock ?: getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pressaoviva:toque").apply { setReferenceCounted(false) }
     }
-    if (ringer == null) ringer = Ringer(this) { central.useReserve() }.also { it.start() }
+    if (ringer == null) ringer = central.ringer().also { it.start() }
     schedule()
     return START_STICKY
   }

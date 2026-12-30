@@ -2,7 +2,7 @@ const { planAlerts } = require('../alarm-plan');
 
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
 const off = { enabled: false, hour: 8, minute: 0 };
-const settings = { morning: off, evening: off, measurementAlarm: false, hideNames: true, snoozeMinutes: 15 };
+const settings = { morning: off, evening: off, measurementAlarm: false, hideNames: true, voice: true, snoozeMinutes: 15 };
 const data = { owner: 'guest', reminders: [], marks: [], readings: [] };
 const plan = (extra, change = {}, now = at(24, 12)) => planAlerts({ ...data, ...extra }, { ...settings, ...change }, path => `app://${path}`, now);
 
@@ -13,7 +13,7 @@ test('remédios ligados viram alarme ou notificação, com as doses recentes já
     reminders: [reminder('b', { plan: { dose: null, weekdays: 127, endsOn: null, everyDays: 3, cycleStart: '2026-12-20', alarm: false } }), reminder('a'), reminder('c', { enabled: false })],
     marks: [mark('a', '2026-12-24'), mark('a', '2026-12-23'), mark('a', '2026-12-01'), mark('c', '2026-12-24')],
   });
-  expect(result).toMatchObject({ owner: 'guest', hideNames: true, snoozeMinutes: 15 });
+  expect(result).toMatchObject({ owner: 'guest', hideNames: true, voice: true, snoozeMinutes: 15 });
   expect(result.entries).toEqual([
     { id: 'a', kind: 'medication', title: 'R-a', detail: '1 comprimido', hour: 8, minute: 5, weekdays: 42, endsOn: '2026-12-30', everyDays: null, cycleStart: null, mode: 'alarm', doneDays: ['2026-12-23', '2026-12-24'], openUrl: 'app://' },
     { id: 'b', kind: 'medication', title: 'R-b', detail: null, hour: 8, minute: 5, weekdays: 127, endsOn: null, everyDays: 3, cycleStart: '2026-12-20', mode: 'notification', doneDays: [], openUrl: 'app://' },

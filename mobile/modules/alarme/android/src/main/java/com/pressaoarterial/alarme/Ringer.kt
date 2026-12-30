@@ -15,13 +15,20 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import kotlin.math.ceil
 
-/** Som crescente em repetição e vibração. Durante uma ligação, só vibra. */
-internal class Ringer(private val context: Context, private val onSoundFailed: () -> Unit) {
+/**
+ * Som crescente em repetição e vibração, que se cala enquanto a voz fala. Durante uma ligação, só vibra.
+ * @param announce pede a fala do que está tocando; pode não dizer nada.
+ */
+internal class Ringer(
+  private val context: Context,
+  private val volume: AlarmVolume,
+  private val speaker: Speaker,
+  private val announce: () -> Unit,
+  private val onSoundFailed: () -> Unit
+) {
   private val handler = Handler(Looper.getMainLooper())
   private val audio = context.getSystemService(AudioManager::class.java)
-  private val prefs = context.createDeviceProtectedStorageContext().getSharedPreferences("alarme-volume", Context.MODE_PRIVATE)
   private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
   private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -38,20 +45,24 @@ internal class Ringer(private val context: Context, private val onSoundFailed: (
   private var openedAt = 0L
   private var soundingSince = 0L
   private var failed = false
+  private var speakAt = 0L
   private val beat = Runnable { step() }
 
   fun start() {
-    restoreVolume()
+    speakAt = SystemClock.elapsedRealtime() + FIRST_SPEECH_MILLIS
+    speaker.onChange = { step() }
     vibrate()
     step()
   }
 
   fun stop() {
     handler.removeCallbacks(beat)
+    speaker.onChange = null
+    speaker.stop()
     drop()
     guard { vibrator()?.cancel() }
     guard { audio.abandonAudioFocusRequest(focus) }
-    restoreVolume()
+    volume.release(this)
   }
 
   /** Uma vez por segundo: sobe o volume, cala em ligação e troca de som se um não abrir. */
@@ -62,22 +73,33 @@ internal class Ringer(private val context: Context, private val onSoundFailed: (
     when {
       failed -> return
       Notices.inCall(context) -> {
+        // Só o que o alarme dizia: "Ouvir" durante a ligação é escolha da pessoa.
+        if (current != null) speaker.stop()
         drop()
         next = 0
         soundingSince = 0
+        speakAt = now + FIRST_SPEECH_MILLIS
       }
       current == null -> open(now)
       ready -> guard {
         val elapsed = now - soundingSince
-        val volume = (FIRST_VOLUME + (1 - FIRST_VOLUME) * elapsed / RISE_MILLIS).coerceAtMost(1f)
-        current.setVolume(volume, volume)
+        val loudness = if (speaker.speaking) 0f
+          else (FIRST_VOLUME + (1 - FIRST_VOLUME) * elapsed / RISE_MILLIS).coerceAtMost(1f)
+        current.setVolume(loudness, loudness)
       }
       now - openedAt > OPEN_TIMEOUT_MILLIS -> {
         drop()
         open(now)
       }
     }
-    if (!failed) handler.postDelayed(beat, 1_000)
+    if (failed) return
+    handler.postDelayed(beat, 1_000)
+    if (speaker.speaking) {
+      speakAt = now + SPEECH_GAP_MILLIS
+    } else if (ready && now >= speakAt) {
+      speakAt = now + SPEECH_GAP_MILLIS
+      announce()
+    }
   }
 
   private fun open(now: Long) {
@@ -106,7 +128,7 @@ internal class Ringer(private val context: Context, private val onSoundFailed: (
       created.setOnPreparedListener {
         if (player !== created) return@setOnPreparedListener
         try {
-          raiseVolume()
+          volume.hold(this)
           guard { audio.requestAudioFocus(focus) }
           created.start()
           ready = true
@@ -126,27 +148,6 @@ internal class Ringer(private val context: Context, private val onSoundFailed: (
     player = null
     ready = false
     guard { old?.release() }
-  }
-
-  // Volume do alarme da pessoa, com um mínimo audível
-
-  private fun raiseVolume() = guard {
-    val current = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-    val floor = ceil(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * MIN_VOLUME).toInt()
-    if (current >= floor) return@guard
-    // Em disco, para devolver o volume mesmo se o processo morrer durante o toque.
-    prefs.edit().putInt("before", current).putInt("raised", floor).commit()
-    audio.setStreamVolume(AudioManager.STREAM_ALARM, floor, 0)
-  }
-
-  private fun restoreVolume() = guard {
-    val before = prefs.getInt("before", -1)
-    if (before < 0) return@guard
-    // Se a pessoa mexeu no volume durante o toque, vale o que ela escolheu.
-    if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == prefs.getInt("raised", -1)) {
-      audio.setStreamVolume(AudioManager.STREAM_ALARM, before, 0)
-    }
-    prefs.edit().clear().apply()
   }
 
   // Vibração
@@ -171,7 +172,9 @@ internal class Ringer(private val context: Context, private val onSoundFailed: (
   private companion object {
     const val FIRST_VOLUME = 0.25f
     const val RISE_MILLIS = 20_000f
-    const val MIN_VOLUME = 0.4f
+    /** O som chama a atenção antes de a voz começar. */
+    const val FIRST_SPEECH_MILLIS = 4_000L
+    const val SPEECH_GAP_MILLIS = 12_000L
     const val OPEN_TIMEOUT_MILLIS = 4_000L
   }
 }
