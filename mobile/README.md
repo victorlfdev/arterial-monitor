@@ -51,6 +51,36 @@ cd android && ./gradlew :alarme:testReleaseUnitTest :visor:testReleaseUnitTest
 
 Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O teste de contrato abre o servidor real e precisa de `npm ci` em `../server`; sem isso, é pulado. Login do Google, cofre de senhas, notificações e apps de saúde são simulados: permissões, entrega de avisos e aparência precisam ser vistas em um aparelho.
 
+### Testar em um aparelho
+
+`scripts/device.py` controla o "PressãoViva Teste" pelo `adb`: compila, instala, cadastra, toca nos botões e acompanha o som. Precisa de Python 3, `rsync`, Android SDK (`ANDROID_HOME`), JDK 17 (`JAVA_HOME`) e um aparelho com a depuração ligada. Só age com o app de teste na frente e nunca mexe no app real nem nos dados dele.
+
+```bash
+python3 scripts/device.py compilar          # em ~/.cache/pressaoviva-teste, fora do repositório
+python3 scripts/device.py instalar          # e libera os avisos
+python3 scripts/device.py zerar             # apaga os dados do app de teste e passa pela primeira abertura
+python3 scripts/device.py abrir alertas
+python3 scripts/device.py tocar "Falar o nome" "15 min"
+python3 scripts/device.py remedio Losartana +2 "1 comprimido de 50 mg"   # toca daqui a 2 minutos
+python3 scripts/device.py som 150           # diz quando o alarme e a voz começam e param
+python3 scripts/device.py ver               # lista textos, botões e campos da tela
+python3 scripts/device.py foto tela.png
+```
+
+Para ser rápido:
+
+- **Escolha o teste mais barato que responde à pergunta.** Regra pura: Jest ou JUnit, em segundos. Tela: teste de tela do Jest. No aparelho, só o que ele tem de próprio: som, voz, tela bloqueada, permissões, câmera e aparência.
+- **Junte os passos em um comando só**, com `&&`. Ler a tela leva de 2 a 3 segundos; decidir cada passo à parte leva bem mais.
+- **Abra a tela pela rota** (`abrir alertas`, `abrir remedio`) em vez de navegar até ela.
+- **Mudou só o código?** `compilar` aproveita o que já existe. Use `compilar --limpo` só depois de mudar `app.json` ou uma dependência nativa.
+- **Só quer ver a tela do alarme ou ouvir o som?** `tocar "Ouvir um teste"`, em `abrir alertas`, toca em 5 segundos, sem cadastrar nada.
+- **Vários casos no mesmo alarme:** cadastre dois remédios para o mesmo minuto e responda a um de cada vez.
+- **Deixe a tela bloqueada por último**: com senha, só a pessoa desbloqueia. O alarme aparece e responde por cima do bloqueio.
+
+Letra grande: `adb shell settings put system font_scale 2.0`; ao terminar, volte ao valor que estava (`settings get system font_scale`, antes). Avise quem está com o aparelho: o alarme toca alto, e um toque da pessoa muda o resultado.
+
+As falas do alarme ficam em `no_backup/alarme-voz` e podem ser copiadas com `adb exec-out run-as com.pressaoarterial.app.teste cat ...` para ouvir ou transcrever no computador.
+
 ## Onde está cada coisa
 
 | Pasta | Conteúdo |
@@ -63,5 +93,6 @@ Os testes de dados executam SQL real em um SQLite em memória (`node:sqlite`). O
 | `modules/alarme` | Alarme em tela cheia e widget do Android, em Kotlin |
 | `modules/visor` | Reconhecimento do visor por foto no Android, em Kotlin |
 | `src/theme` | Cores, tipografia e espaçamento |
+| `scripts/device.py` | Testes de uso em um aparelho Android |
 
 Regras de código em [AGENTS.md](AGENTS.md), visual em [DESIGN.md](DESIGN.md), produto em [PRODUCT.md](PRODUCT.md).
